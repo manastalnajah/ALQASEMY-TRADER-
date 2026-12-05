@@ -269,28 +269,25 @@ async def analyze_symbol(
 
         account_id = str(account["id"])
 
-        for strategy_name in config.enabled_strategies:
-            result = await evaluate_and_execute_strategy(
-                db,
-                account_id,
-                strategy_name,
-                market_for_account,
-            )
+        result = await evaluate_and_execute_strategy(
+            db,
+            account_id,
+            "",
+            market_for_account,
+        )
 
-            if result.get("decision") in VALID_DECISIONS:
-                system_logger.info(
-                    "🎯 Account %s | MTF %s H1=%s M15=%s M5=%s -> %s %s",
-                    account["account_number"],
-                    symbol,
-                    market_bias,
-                    confirmation["bullish"] and "BUY" or (
-                        confirmation["bearish"] and "SELL" or "NEUTRAL"
-                    ),
-                    config.entry_timeframe,
-                    strategy_name,
-                    result,
-                )
-                break
+        if result.get("decision") in VALID_DECISIONS:
+            system_logger.info(
+                "🎯 Account %s | MTF %s H1=%s M15=%s M5=%s -> %s",
+                account["account_number"],
+                symbol,
+                market_bias,
+                confirmation["bullish"] and "BUY" or (
+                    confirmation["bearish"] and "SELL" or "NEUTRAL"
+                ),
+                config.entry_timeframe,
+                result,
+            )
 
 
 async def run_cycle():
