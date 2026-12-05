@@ -591,6 +591,7 @@ class PositionManagementCommand(Base):
     # ✅ القيم المنفذة فعليًا (قد تختلف عن المقترحة بسبب الوسيط)
     executed_sl = Column(Numeric, nullable=True)
     executed_tp = Column(Numeric, nullable=True)
+    executed_volume = Column(Numeric, nullable=True)
 
     # ✅ وقت انتهاء صلاحية الأمر
     expires_at = Column(
