@@ -580,7 +580,7 @@ async def sync_positions(
 
             open_time = pos.open_time or pos.updated_at or None
 
-            await db.execute(text("""
+            result = await db.execute(text("""
                 INSERT INTO open_positions (
                     ticket, account_number, identifier, magic,
                     symbol, position_type, volume,
@@ -615,7 +615,7 @@ async def sync_positions(
                 "ticket": int(pos.ticket),
                 "account_number": account,
                 "identifier": int(pos.identifier) if pos.identifier else None,
-                "magic": int(pos.magic) if pos.magic else None,
+                "magic": int(pos.magic) if pos.magic is not None else None,
                 "sym": pos.symbol,
                 "type": pos.side,
                 "vol": pos.volume,
@@ -626,6 +626,8 @@ async def sync_positions(
                 "profit": pos.profit,
                 "open_time": open_time,
             })
+            if result.rowcount == 0:
+                raise HTTPException(409, "Position ticket belongs to a different account")
 
         # --------------------------------------------------------
         # 2. Scope-aware cleanup. Partial EA snapshots must never
@@ -698,20 +700,14 @@ async def sync_pending_orders(
     sync_scope = (req.sync_scope or "ALL_ACCOUNT_POSITIONS").upper()
     if sync_scope not in {"ALL_ACCOUNT_POSITIONS", "EA_POSITIONS_ONLY"}:
         raise HTTPException(400, "Invalid sync_scope")
-    if sync_scope == "EA_POSITIONS_ONLY" and req.magic is None:
-        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY")
-
-    sync_scope = (getattr(req, "sync_scope", "ALL_ACCOUNT_POSITIONS") or "ALL_ACCOUNT_POSITIONS").upper()
     partial_scope = sync_scope == "EA_POSITIONS_ONLY"
-    if sync_scope not in {"EA_POSITIONS_ONLY", "ALL_ACCOUNT_POSITIONS"}:
-        raise HTTPException(400, "Unsupported sync_scope")
     if partial_scope and req.magic is None:
-        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY snapshot sync")
+        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY")
 
     try:
         # 1. UPSERT
         for o in req.orders:
-            await db.execute(text("""
+            result = await db.execute(text("""
                 INSERT INTO pending_orders (
                     ticket, account_number, magic, symbol, side, volume,
                     price_open, stop_loss, take_profit, updated_at
@@ -742,6 +738,8 @@ async def sync_pending_orders(
                 "sl": o.stop_loss,
                 "tp": o.take_profit,
             })
+            if result.rowcount == 0:
+                raise HTTPException(409, "Pending-order ticket belongs to a different account")
 
         # 2. Scope-aware cleanup for pending orders.
         from sqlalchemy import bindparam
