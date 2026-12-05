@@ -224,8 +224,8 @@ void Report(string command_id,string status,ulong order_ticket,ulong deal_ticket
    if(command_id=="") return;
    string out;
    string body=StringFormat(
-      "{\"status\":\"%s\",\"mt5_order_ticket\":%I64d,\"mt5_deal_ticket\":%I64d,\"fill_price\":%.10f,\"message\":\"%s\",\"ea_id\":\"%s\"}",
-      EscapeJson(status),(long)order_ticket,(long)deal_ticket,fill_price,EscapeJson(message),EscapeJson(EAId));
+      "{\"status\":\"%s\",\"mt5_order_ticket\":%I64d,\"mt5_deal_ticket\":%I64d,\"fill_price\":%.10f,\"message\":\"%s\",\"ea_id\":\"%s\",\"account_number\":%I64d}",
+      EscapeJson(status),(long)order_ticket,(long)deal_ticket,fill_price,EscapeJson(message),EscapeJson(EAId),(long)AccountInfoInteger(ACCOUNT_LOGIN));
    Http("POST","/api/v1/mt5/commands/"+command_id+"/report",body,out);
 }
 
@@ -570,7 +570,11 @@ void Poll()
    string response;
    long login=(long)AccountInfoInteger(ACCOUNT_LOGIN);
    string endpoint="/api/v1/mt5/commands?limit=10&ea_id="+EAId+"&account_number="+IntegerToString(login);
-   if(!Http("GET",endpoint,"",response)) return;
+   if(!Http("GET",endpoint,"",response))
+   {
+      PollPositionCommands();
+      return;
+   }
 
    int p=0;
    int processed=0;
