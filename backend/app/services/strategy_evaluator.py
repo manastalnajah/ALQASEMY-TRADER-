@@ -17,6 +17,7 @@ from app.services.quant_analyzer import QuantAnalyzer
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.strategy_layers import evaluate_strategy_layers
 from app.services.consensus_engine import evaluate_consensus
+from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
 
 quant_analyzer = QuantAnalyzer()
 msce = MarketStructureEngine(quant_analyzer)
@@ -35,55 +36,33 @@ def _price(market_data: dict, decision: str) -> float:
 
 def _build_protection(market_data: dict, decision: str, entry: float, sl: float, tp: float):
     if sl > 0 and tp > 0:
-        calculated_sl, calculated_tp = sl, tp
-    else:
-        atr = _safe_float(market_data.get("atr"), 0.0)
-        symbol = str(market_data.get("symbol", "")).upper()
-        if atr <= 0: atr = 2.0 if "XAU" in symbol else 0.0030
+        return sl, tp
+    return build_atr_protection(
+        direction=decision,
+        entry=entry,
+        atr=_safe_float(market_data.get("atr"), 0.0),
+        atr_multiplier=float(getattr(config, "atr_sl_multiplier", 1.5)),
+        reward_risk=float(getattr(config, "reward_risk", 2.0)),
+        point=_safe_float(market_data.get("point"), 0.0),
+        stops_level_points=int(market_data.get("stops_level_points") or 0),
+        digits=int(market_data.get("digits", 0)),
+    )
 
-        risk_distance = atr * getattr(config, "atr_sl_multiplier", 1.5)
-        rr = getattr(config, "reward_risk", 1.5)
-
-        if decision.startswith("BUY"):
-            calculated_sl = entry - risk_distance
-            calculated_tp = entry + (risk_distance * rr)
-        elif decision.startswith("SELL"):
-            calculated_sl = entry + risk_distance
-            calculated_tp = entry - (risk_distance * rr)
-        else:
-            return 0.0, 0.0
-
-    # 🛡️ صمام الأمان الرياضي (Minimum Stop Loss Distance)
-    symbol = str(market_data.get("symbol", "")).upper()
-    point_size = 0.01 if "XAU" in symbol or "JPY" in symbol else 0.00001
-    
-    min_distance = 150.0 * point_size
-    current_distance = abs(entry - calculated_sl)
-
-    if current_distance < min_distance:
-        system_logger.warning(f"🛡️ Protection Adjusted: SL distance expanded to minimum safe distance for {symbol}.")
-        if decision.startswith("BUY"): calculated_sl = entry - min_distance
-        elif decision.startswith("SELL"): calculated_sl = entry + min_distance
-
-    return round(calculated_sl, 5), round(calculated_tp, 5)
 
 def _calculate_dynamic_lot(symbol: str, entry: float, sl: float, market_data: dict) -> float:
     balance = _safe_float(market_data.get("balance") or market_data.get("equity"))
-    if balance <= 0: return 0.0
-
-    risk_amount = balance * (getattr(config, "risk_per_trade_pct", 1.0) / 100.0)
-    sl_distance = abs(entry - sl)
-    if sl_distance <= 0: return 0.01
-
-    tick_size = _safe_float(market_data.get("tick_size"), 0.0)
-    tick_value = _safe_float(market_data.get("tick_value"), 0.0)
-
-    if tick_size > 0 and tick_value > 0:
-        lot_size = risk_amount / ((sl_distance / tick_size) * tick_value)
-    else:
-        lot_size = risk_amount / (sl_distance * (100 if "XAU" in symbol else 1000 if "JPY" in symbol else 100000))
-
-    return max(0.01, min(round(lot_size, 2), getattr(config, "max_symbol_exposure_lots", 5.0)))
+    return calculate_volume_by_risk(
+        balance=balance,
+        risk_pct=float(getattr(config, "risk_per_trade_pct", 0.5)),
+        entry=entry,
+        stop_loss=sl,
+        tick_size=_safe_float(market_data.get("tick_size"), 0.0),
+        tick_value=_safe_float(market_data.get("tick_value"), 0.0),
+        volume_min=_safe_float(market_data.get("volume_min"), 0.0),
+        volume_max=_safe_float(market_data.get("volume_max"), 0.0),
+        volume_step=_safe_float(market_data.get("volume_step"), 0.0),
+        max_volume=float(getattr(config, "max_symbol_exposure_lots", 1.0)),
+    )
 
 def calculate_rsi(prices: list, period: int = 14) -> float:
     if len(prices) < period + 1: return 50.0

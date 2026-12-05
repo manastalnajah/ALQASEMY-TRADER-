@@ -781,6 +781,49 @@ async def sync_pending_orders(
         raise HTTPException(500, "Pending orders synchronization failed")
 
 # =====================================================================
+# Live market quote ingestion
+# =====================================================================
+
+@router.post("/quotes/sync")
+async def sync_market_quotes(
+    req: schemas.MarketQuotesSyncRequest,
+    x_mt5_key: Optional[str] = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    _authorize(x_mt5_key)
+    try:
+        for quote in req.quotes:
+            if quote.ask < quote.bid:
+                raise HTTPException(422, "Crossed quote rejected")
+            await db.execute(text("""
+                INSERT INTO market_quotes (
+                    account_number, ea_id, symbol, bid, ask, quote_time, received_at
+                ) VALUES (
+                    :account, :ea_id, :symbol, :bid, :ask, :quote_time, NOW()
+                )
+                ON CONFLICT (account_number, ea_id, symbol) DO UPDATE SET
+                    bid = EXCLUDED.bid,
+                    ask = EXCLUDED.ask,
+                    quote_time = EXCLUDED.quote_time,
+                    received_at = NOW()
+                WHERE EXCLUDED.quote_time >= market_quotes.quote_time
+            """), {
+                "account": quote.account_number, "ea_id": quote.ea_id,
+                "symbol": quote.symbol.upper(), "bid": quote.bid, "ask": quote.ask,
+                "quote_time": quote.quote_time,
+            })
+        await db.commit()
+        return {"status": "success", "count": len(req.quotes)}
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as exc:
+        await db.rollback()
+        logger.exception("Market quote sync failed: %s", exc)
+        raise HTTPException(500, "Market quote synchronization failed")
+
+
+# =====================================================================
 # 7. Symbol Specs Sync
 # =====================================================================
 
@@ -811,16 +854,22 @@ async def sync_symbol_specs(
             if not symbol:
                 continue
 
-            point = float(s.get("point", 0.00001))
-            digits = int(s.get("digits", 5))
-
-            tick_value = float(s.get("tick_value", 1.0))
-            tick_size = float(s.get("tick_size", 0.00001))
-            contract_size = float(s.get("contract_size", 100000.0))
-
-            volume_min = float(s.get("volume_min") or s.get("min_lot") or 0.01)
-            volume_max = float(s.get("volume_max") or s.get("max_lot") or 100.0)
-            volume_step = float(s.get("volume_step") or s.get("lot_step") or 0.01)
+            required = ("point", "digits", "tick_value", "tick_size",
+                        "contract_size", "volume_min", "volume_max", "volume_step")
+            if any(s.get(key) is None for key in required):
+                raise HTTPException(422, f"Incomplete symbol specification: {symbol}")
+            point = float(s["point"])
+            digits = int(s["digits"])
+            tick_value = float(s["tick_value"])
+            tick_size = float(s["tick_size"])
+            contract_size = float(s["contract_size"])
+            volume_min = float(s["volume_min"])
+            volume_max = float(s["volume_max"])
+            volume_step = float(s["volume_step"])
+            if (point <= 0 or digits < 0 or tick_value <= 0 or tick_size <= 0
+                    or contract_size <= 0 or volume_min <= 0
+                    or volume_max < volume_min or volume_step <= 0):
+                raise HTTPException(422, f"Invalid symbol specification: {symbol}")
 
             stops_level_points = int(
                 s.get("stops_level_points") or s.get("stops") or 0

@@ -725,3 +725,16 @@ class MessageResponse(BaseModel):
     success: bool
 
     message: Optional[str] = None
+
+
+class MarketQuoteItem(BaseModel):
+    account_number: int = Field(gt=0)
+    ea_id: str = Field(default="", max_length=128)
+    symbol: str = Field(min_length=1, max_length=32)
+    bid: float = Field(gt=0)
+    ask: float = Field(gt=0)
+    quote_time: datetime
+
+
+class MarketQuotesSyncRequest(BaseModel):
+    quotes: list[MarketQuoteItem] = Field(min_length=1, max_length=100)
