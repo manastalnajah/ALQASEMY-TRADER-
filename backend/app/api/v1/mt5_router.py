@@ -40,8 +40,8 @@ router = APIRouter(prefix="/api/v1/mt5", tags=["MT5 Gateway"])
 # نماذج داخلية
 # =====================================================================
 class CommandAck(BaseModel):
-    ea_id: Optional[str] = None
-    account_number: Optional[int] = None
+    ea_id: str
+    account_number: int
 
 
 class CommandReport(BaseModel):
@@ -59,8 +59,8 @@ class CommandReport(BaseModel):
 
 
 class PositionCommandAck(BaseModel):
-    ea_id: Optional[str] = None
-    account_number: Optional[int] = None
+    ea_id: str
+    account_number: int
 
 
 class PositionCommandReport(BaseModel):
@@ -86,12 +86,9 @@ def _authorize(x_mt5_key: Optional[str]):
     ⚠️ ملاحظة أمنية: لا يوجد مفتاح ثابت مُضمَّن في الكود.
     المفتاح يجب أن يكون في config (بيئة الإنتاج).
     """
-    if config.require_control_api_key:
+    if config.require_mt5_api_key:
         valid_keys = [
-            k for k in [
-                getattr(config, "mt5_api_key", None),
-                getattr(config, "control_api_key", None),
-            ] if k
+            k for k in [getattr(config, "mt5_api_key", None)] if k
         ]
         if not valid_keys:
             raise HTTPException(500, "Server misconfigured: no API key set")
@@ -418,13 +415,16 @@ async def process_candles_background_task(
                 """), chunk)
                 await db.commit()
 
-            latest = req.candles[-1]
-            await run_strategy_in_background(
-                symbol=req.symbol,
-                timeframe=req.timeframe,
-                latest_candle=latest,
-                ea_id=ea_id,
-            )
+            # Higher timeframes are context only; entry evaluation is triggered
+            # exclusively by a newly synchronized closed entry-timeframe candle.
+            if req.timeframe.upper() == config.entry_timeframe.upper():
+                latest = req.candles[-1]
+                await run_strategy_in_background(
+                    symbol=req.symbol,
+                    timeframe=req.timeframe,
+                    latest_candle=latest,
+                    ea_id=ea_id,
+                )
 
         except Exception as exc:
             await db.rollback()
@@ -912,9 +912,15 @@ async def acknowledge_command(
             UPDATE trade_commands
             SET status = 'processing', updated_at = NOW()
             WHERE id = CAST(:cmd_id AS UUID)
+              AND account_number = :account_number
+              AND ea_id = :ea_id
               AND status = 'pending'
             RETURNING id
-        """), {"cmd_id": command_id})).first()
+        """), {
+            "cmd_id": command_id,
+            "account_number": payload.account_number,
+            "ea_id": payload.ea_id,
+        })).first()
 
         await db.commit()
 
