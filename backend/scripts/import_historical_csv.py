@@ -1,7 +1,7 @@
 """Import a prepared historical OHLCV CSV into the existing candles table.
 
-The script is deliberately an offline importer: download data outside the API
-request path, validate it, then bulk-upsert it into PostgreSQL in bounded batches.
+The importer streams and validates the source file, then bulk-upserts bounded
+batches. Run it as an operator task, never inside the live trading request path.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import os
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Iterable
+from typing import Iterator
 
 UPSERT_SQL = """
 INSERT INTO candles
@@ -36,8 +36,6 @@ def parse_timestamp(value: str) -> datetime:
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
     stamp = datetime.fromisoformat(raw)
-    # Historical Dukascopy exports are UTC. Naive CSV timestamps are explicitly
-    # interpreted as UTC; do not apply the server's local timezone.
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     return stamp.astimezone(timezone.utc)
@@ -63,25 +61,41 @@ def parse_row(row: dict[str, str], symbol: str, timeframe: str):
     return (symbol, timeframe, open_time, opening, high, low, closing, volume)
 
 
-def read_csv(path: Path, symbol: str, timeframe: str):
+def iter_csv_batches(path: Path, symbol: str, timeframe: str,
+                     batch_size: int) -> Iterator[list[tuple]]:
+    """Yield chronological batches without loading a multi-year CSV into RAM."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         if not reader.fieldnames:
             raise ValueError("CSV has no header")
-        required = {"open", "high", "low", "close"}
-        if not required.issubset({name.strip() for name in reader.fieldnames}):
+        fields = {name.strip() for name in reader.fieldnames}
+        if not {"open", "high", "low", "close"}.issubset(fields):
             raise ValueError("CSV must contain open, high, low, close columns")
-        rows = [parse_row(row, symbol, timeframe) for row in reader]
-    if not rows:
-        raise ValueError("CSV contains no candles")
-    rows.sort(key=lambda item: item[2])
-    timestamps = [item[2] for item in rows]
-    if len(set(timestamps)) != len(timestamps):
-        raise ValueError("CSV contains duplicate candle timestamps")
-    return rows
+        batch = []
+        previous = None
+        count = 0
+        for raw in reader:
+            item = parse_row(raw, symbol, timeframe)
+            stamp = item[2]
+            if previous is not None and stamp <= previous:
+                reason = "duplicate" if stamp == previous else "out-of-order"
+                raise ValueError(f"{reason} candle timestamp in CSV")
+            previous = stamp
+            batch.append(item)
+            count += 1
+            if len(batch) >= batch_size:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+        if count == 0:
+            raise ValueError("CSV contains no candles")
 
 
-async def import_rows(database_url: str, rows: list[tuple], batch_size: int) -> int:
+async def import_csv(database_url: str, path: Path, symbol: str,
+                     timeframe: str, batch_size: int) -> int:
     try:
         import asyncpg
     except ImportError as exc:
@@ -91,8 +105,7 @@ async def import_rows(database_url: str, rows: list[tuple], batch_size: int) -> 
     connection = await asyncpg.connect(url)
     try:
         total = 0
-        for offset in range(0, len(rows), batch_size):
-            batch = rows[offset:offset + batch_size]
+        for batch in iter_csv_batches(path, symbol, timeframe, batch_size):
             await connection.executemany(UPSERT_SQL, batch)
             total += len(batch)
         return total
@@ -104,7 +117,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", required=True, type=Path)
     parser.add_argument("--symbol", required=True)
-    parser.add_argument("--timeframe", required=True, choices=("M1", "M5", "M15", "M30", "H1", "H4", "D1"))
+    parser.add_argument("--timeframe", required=True,
+                        choices=("M1", "M5", "M15", "M30", "H1", "H4", "D1"))
     parser.add_argument("--batch-size", type=int, default=1000)
     args = parser.parse_args()
 
@@ -115,8 +129,9 @@ def main():
         parser.error("DATABASE_URL environment variable is required")
 
     symbol = args.symbol.strip().upper()
-    rows = read_csv(args.csv, symbol, args.timeframe)
-    count = asyncio.run(import_rows(database_url, rows, args.batch_size))
+    count = asyncio.run(import_csv(
+        database_url, args.csv, symbol, args.timeframe, args.batch_size
+    ))
     print(f"Imported/upserted {count} {symbol} {args.timeframe} candles")
 
 
