@@ -2,37 +2,44 @@
 
 ## Current architectural finding
 
-The evaluator iterates configured strategies and breaks after the first candidate
-accepted by the market-structure/quant filters. This is a sequential first-approved
-strategy selector, not a multi-strategy consensus system. The strategy manager
-registers only Golden Setup and Smart Limits. RSI Reversion is handled in a
-separate evaluator branch; MA Crossover and Scalping are not registered there.
+The former evaluator selected the first configured strategy that passed a permissive
+market-structure gate, then broke from the loop. That was strategy selection, not
+unanimous consensus. The old manager registered only Golden Setup and Smart Limits;
+RSI was handled separately, while MA Crossover and Scalping were not wired into it.
+The MA file was explicitly labelled as a relaxed test implementation.
 
-## Target independent analytical layers
+## Phase 2 implementation
 
-1. Regime: classify directional, ranging, and transition conditions on higher timeframes.
-2. Structure: validate swings, BOS/CHoCH, and structural context.
-3. Momentum: confirm directional impulse and avoid late or weak entries.
-4. Entry: validate execution location, spread, volatility, and market/pending suitability.
-5. Quant: provide an independently computed statistical/regime check.
+app.services.strategy_layers now runs five distinct analytical roles on one
+closed-candle input snapshot:
 
-These are analytical roles, not a claim that five profitable implementations
-already exist. Each must be implemented and empirically validated.
+1. **Regime** — H1 EMA20/EMA50 direction with ADX strength confirmation.
+2. **Structure** — H1 and M15 structure alignment, with M5 not opposing.
+3. **Momentum** — M5 RSI zone plus closed-candle directional impulse.
+4. **Entry** — M5 EMA20 pullback distance measured against ATR, candle direction,
+   and spread ceiling.
+5. **Quant** — QuantAnalyzer regime; mean-reversion signal when its model classifies
+   mean reversion, or H1 slope when it classifies a trending market.
 
-## Contract introduced
+Each role emits the normalized StrategyVote contract. The evaluator now invokes
+all five layers, evaluates unanimous consensus, and returns HOLD before command
+creation on any veto. The old first-approved-strategy loop is no longer used in
+this evaluator path. Approved commands are labelled consensus_v1.
 
-The consensus service defines a normalized StrategyVote and a fail-closed
-evaluate_consensus function. It requires one vote from every required layer,
-readiness, non-HOLD direction, and identical symbol, timeframe, snapshot ID,
-and closed-candle timestamp. All directions must unanimously be BUY or SELL.
+## Fail-closed data rules
 
-The entry layer may supply an order type such as BUY_LIMIT. Order type is
-execution metadata and does not count as a different directional vote.
+H1, M15, and M5 histories must each contain at least 60 valid closed candles.
+The requested candle key must match the newest stored closed entry candle.
+All votes carry the same symbol, entry timeframe, snapshot ID, and candle time.
+Missing or weak evidence emits HOLD; HOLD vetoes consensus. A limit order type
+remains execution metadata, not a directional vote.
 
-## Rollout and safety
+## Important limitations
 
-This commit introduces and tests the consensus contract only. It does not yet
-wire the evaluator to this contract or enable new layers for live trading.
-The legacy evaluator path must be replaced in a separate integration change;
-that change must fail closed until all five real layer implementations exist.
-No backtest, MT5 terminal test, or live trading result is claimed.
+The analytical thresholds are initial engineering rules, not optimized parameters
+or evidence of a profitable edge. Existing Golden Setup, Smart Limits, RSI
+Reversion, MA Crossover, and Scalping implementations remain in the repository
+for compatibility, but are no longer selected by this automated evaluator.
+No backtest, broker execution test, MT5 terminal test, or live trading result is
+claimed. The next required work is realistic historical validation, symbol-aware
+spread/tick/contract risk verification, and Demo execution tests.

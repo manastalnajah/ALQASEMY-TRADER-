@@ -15,6 +15,8 @@ from app.config import config
 # 🚀 استدعاء المحركات المؤسسية
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.market_structure_engine import MarketStructureEngine
+from app.services.strategy_layers import evaluate_strategy_layers
+from app.services.consensus_engine import evaluate_consensus
 
 quant_analyzer = QuantAnalyzer()
 msce = MarketStructureEngine(quant_analyzer)
@@ -204,53 +206,47 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
             return {"status": "managing", "decision": "HOLD", "message": "Managing existing open position"}
 
     try:
-        active_strategies = list(config.enabled_strategies)
-        final_decision, final_result, executed_strategy = "HOLD", {}, ""
+        # The request candle must be the same closed candle loaded from storage.
+        last_candle = candles_list[-1] if candles_list else None
+        if not last_candle:
+            return {"status": "blocked", "decision": "HOLD", "message": "No closed entry candles"}
+        candle_time = str(last_candle.get("open_time") or "")
+        if not candle_time:
+            return {"status": "blocked", "decision": "HOLD", "message": "Closed candle timestamp missing"}
+        if candle_key and candle_key != candle_time:
+            return {"status": "ignored", "decision": "HOLD", "message": "Request candle does not match latest closed candle"}
 
-        for strat in active_strategies:
-            decision, result = "HOLD", {}
+        market_data["candles_h1"] = candles_h1
+        market_data["candles_m15"] = candles_m15
+        market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 350.0))
+        snapshot_id = f"{symbol}|{timeframe}|{candle_time}"
 
-            if strat == "smart_limits" and not getattr(config, "allow_smart_limits", True): continue
-            if strat == "golden_setup" and not getattr(config, "allow_golden_setup", True): continue
+        # Every analytical layer receives this exact closed-candle snapshot.
+        votes = evaluate_strategy_layers(
+            market=market_data,
+            structure=structure_report,
+            quant=quant_report,
+            snapshot_id=snapshot_id,
+            candle_time=candle_time,
+        )
+        consensus = evaluate_consensus(votes)
+        if not consensus.approved:
+            system_logger.info(
+                "CONSENSUS VETO [%s] | reason=%s | votes=%s",
+                symbol, consensus.reason,
+                {vote.layer: vote.direction for vote in consensus.votes},
+            )
+            return {
+                "status": "blocked",
+                "decision": "HOLD",
+                "message": consensus.reason,
+                "votes": {vote.layer: vote.direction for vote in consensus.votes},
+                "snapshot_id": snapshot_id,
+            }
 
-            # توليد الإشارة الأولية
-            if strat == "rsi_reversion":
-                if len(candles_list) >= 15:
-                    rsi_value = calculate_rsi(close_prices, period=14)
-                    if 0 < rsi_value <= getattr(config, "rsi_oversold_level", 30.0): decision = "BUY"
-                    elif rsi_value >= getattr(config, "rsi_overbought_level", 70.0): decision = "SELL"
-            else:
-                result = strategy_manager.execute(strat, market_data)
-                decision = str(result.get("decision", "HOLD")).upper() if isinstance(result, dict) else str(result).upper()
-
-            # --------------------------------------------------
-            # 🛡️ الحراسة المعمارية (MSCE Gatekeeper)
-            # --------------------------------------------------
-            if decision != "HOLD":
-                candidate = {"signal": decision, "strategy": strat}
-                
-                # 1. التقييم البنيوي الصارم (H1, M15, M5, BOS)
-                eval_res = msce.evaluate_candidate(candidate, structure_report, quant_report)
-                if not eval_res.get("approved", False):
-                    system_logger.info(
-                        f"🚫 MSCE [{symbol}] | Strat: {strat} | Signal: {decision} | "
-                        f"H1: {structure_report['H1']['trend']} | M15: {structure_report['M15']['trend']} | "
-                        f"Action: REJECTED | Reason: {eval_res.get('reason')}"
-                    )
-                    continue # فشل، انتقل للاستراتيجية التالية
-
-                # 2. درع زِد سكور الكمي للذهب
-                if "XAU" in symbol:
-                    if decision.startswith("BUY") and z_score > -1.0:
-                        system_logger.warning(f"🛡️ Quant Block [{symbol}]: BUY rejected (Z-Score {z_score:.2f} not low enough)")
-                        continue
-                    elif decision.startswith("SELL") and z_score < 1.0:
-                        system_logger.warning(f"🛡️ Quant Block [{symbol}]: SELL rejected (Z-Score {z_score:.2f} not high enough)")
-                        continue
-
-                # تم اجتياز كافة الدروع بنجاح
-                final_decision, final_result, executed_strategy = decision, result if isinstance(result, dict) else {}, strat
-                break 
+        final_decision = consensus.direction
+        final_result = {}
+        executed_strategy = "consensus_v1"
 
         # ==================================================
         # 🎯 مرحلة بناء الأمر وإرساله
