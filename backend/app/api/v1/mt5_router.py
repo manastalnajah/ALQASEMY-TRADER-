@@ -402,6 +402,21 @@ async def process_candles_background_task(
 ):
     async with AsyncSessionLocal() as db:
         try:
+            # Read the persisted watermark BEFORE inserting this batch.
+            # Reading it afterwards makes every newly received candle look old.
+            previous_latest_time = None
+            if req.timeframe.upper() == config.entry_timeframe.upper():
+                previous_latest = (await db.execute(text("""
+                    SELECT MAX(open_time) AS latest
+                    FROM candles
+                    WHERE symbol_name = :sym
+                      AND timeframe = :tf
+                      AND is_closed = true
+                """), {"sym": req.symbol, "tf": req.timeframe})).mappings().first()
+                previous_latest_time = (
+                    previous_latest["latest"] if previous_latest else None
+                )
+
             parameters = [{
                 "sym": req.symbol,
                 "tf": req.timeframe,
@@ -433,21 +448,11 @@ async def process_candles_background_task(
                         volume = EXCLUDED.volume,
                         is_closed = EXCLUDED.is_closed
                 """), chunk)
-                await db.commit()
+            await db.commit()
 
-            # Trigger only on a genuinely NEW closed entry candle.
-            # The EA sends the current forming candle last (is_closed=False);
-            # recovery batches may also contain old closed candles.
+            # Trigger once for the newest closed candle newer than the
+            # pre-insert watermark. Forming and recovery candles are ignored.
             if req.timeframe.upper() == config.entry_timeframe.upper():
-                previous_latest = (await db.execute(text("""
-                    SELECT MAX(open_time) AS latest
-                    FROM candles
-                    WHERE symbol_name = :sym
-                      AND timeframe = :tf
-                      AND is_closed = true
-                """), {"sym": req.symbol, "tf": req.timeframe})).mappings().first()
-                previous_latest_time = previous_latest["latest"] if previous_latest else None
-
                 latest = _latest_new_closed_candle(
                     req.candles, previous_latest_time
                 )
@@ -558,6 +563,13 @@ async def sync_positions(
     if not account or account <= 0:
         raise HTTPException(400, "account_number مطلوب")
 
+    sync_scope = (getattr(req, "sync_scope", "ALL_ACCOUNT_POSITIONS") or "ALL_ACCOUNT_POSITIONS").upper()
+    partial_scope = sync_scope == "EA_POSITIONS_ONLY"
+    if sync_scope not in {"EA_POSITIONS_ONLY", "ALL_ACCOUNT_POSITIONS"}:
+        raise HTTPException(400, "Unsupported sync_scope")
+    if partial_scope and req.magic is None:
+        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY snapshot sync")
+
     try:
         # --------------------------------------------------------
         # 1. UPSERT لكل صفقة
@@ -633,22 +645,34 @@ async def sync_positions(
                     bindparam("tickets", expanding=True)
                 )
 
-                await db.execute(stmt, {
-                    "acc": account,
-                    "tickets": live_tickets,
-                })
-            else:
-                # لا تذاكر صالحة — احذف كل صفوف الحساب
-                await db.execute(text("""
+                delete_sql = """
                     DELETE FROM open_positions
                     WHERE account_number = :acc
-                """), {"acc": account})
+                      AND ticket NOT IN :tickets
+                """
+                if partial_scope:
+                    delete_sql += " AND magic = :magic"
+                stmt = text(delete_sql).bindparams(
+                    bindparam("tickets", expanding=True)
+                )
+                params = {"acc": account, "tickets": live_tickets}
+                if partial_scope:
+                    params["magic"] = req.magic
+                await db.execute(stmt, params)
+            else:
+                delete_sql = "DELETE FROM open_positions WHERE account_number = :acc"
+                params = {"acc": account}
+                if partial_scope:
+                    delete_sql += " AND magic = :magic"
+                    params["magic"] = req.magic
+                await db.execute(text(delete_sql), params)
         else:
-            # لا صفقات — احذف كل صفوف الحساب
-            await db.execute(text("""
-                DELETE FROM open_positions
-                WHERE account_number = :acc
-            """), {"acc": account})
+            delete_sql = "DELETE FROM open_positions WHERE account_number = :acc"
+            params = {"acc": account}
+            if partial_scope:
+                delete_sql += " AND magic = :magic"
+                params["magic"] = req.magic
+            await db.execute(text(delete_sql), params)
 
         await db.commit()
 
@@ -658,10 +682,11 @@ async def sync_positions(
         try:
             command_repo = PositionCommandRepository(db)
             open_tickets = {int(p.ticket) for p in req.positions if p.ticket}
-            await command_repo.cleanup_states_for_closed_positions(
-                account_number=account,
-                open_tickets=open_tickets,
-            )
+            if not partial_scope:
+                await command_repo.cleanup_states_for_closed_positions(
+                    account_number=account,
+                    open_tickets=open_tickets,
+                )
         except Exception as cleanup_exc:
             logger.warning("State cleanup failed: %s", cleanup_exc)
 
