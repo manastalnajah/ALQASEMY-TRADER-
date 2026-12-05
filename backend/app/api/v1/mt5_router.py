@@ -637,14 +637,6 @@ async def sync_positions(
             if live_tickets:
                 from sqlalchemy import bindparam
 
-                stmt = text("""
-                    DELETE FROM open_positions
-                    WHERE account_number = :acc
-                      AND ticket NOT IN :tickets
-                """).bindparams(
-                    bindparam("tickets", expanding=True)
-                )
-
                 delete_sql = """
                     DELETE FROM open_positions
                     WHERE account_number = :acc
@@ -717,20 +709,28 @@ async def sync_pending_orders(
     if not account or account <= 0:
         raise HTTPException(400, "account_number مطلوب")
 
+    sync_scope = (getattr(req, "sync_scope", "ALL_ACCOUNT_POSITIONS") or "ALL_ACCOUNT_POSITIONS").upper()
+    partial_scope = sync_scope == "EA_POSITIONS_ONLY"
+    if sync_scope not in {"EA_POSITIONS_ONLY", "ALL_ACCOUNT_POSITIONS"}:
+        raise HTTPException(400, "Unsupported sync_scope")
+    if partial_scope and req.magic is None:
+        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY snapshot sync")
+
     try:
         # 1. UPSERT
         for o in req.orders:
             await db.execute(text("""
                 INSERT INTO pending_orders (
-                    ticket, account_number, symbol, side, volume,
+                    ticket, account_number, magic, symbol, side, volume,
                     price_open, stop_loss, take_profit, updated_at
                 )
                 VALUES (
-                    :ticket, :account_number, :sym, :side, :vol,
+                    :ticket, :account_number, :magic, :sym, :side, :vol,
                     :price_open, :sl, :tp, NOW()
                 )
                 ON CONFLICT (ticket) DO UPDATE SET
                     account_number = EXCLUDED.account_number,
+                    magic = EXCLUDED.magic,
                     symbol = EXCLUDED.symbol,
                     side = EXCLUDED.side,
                     volume = EXCLUDED.volume,
@@ -741,6 +741,7 @@ async def sync_pending_orders(
             """), {
                 "ticket": int(o.ticket),
                 "account_number": account,
+                "magic": req.magic,
                 "sym": o.symbol,
                 "side": o.side,
                 "vol": o.volume,
@@ -757,28 +758,34 @@ async def sync_pending_orders(
             if live_tickets:
                 from sqlalchemy import bindparam
 
-                stmt = text("""
+                delete_sql = """
                     DELETE FROM pending_orders
                     WHERE account_number = :acc
                       AND ticket NOT IN :tickets
-                """).bindparams(
+                """
+                if partial_scope:
+                    delete_sql += " AND magic = :magic"
+                stmt = text(delete_sql).bindparams(
                     bindparam("tickets", expanding=True)
                 )
-
-                await db.execute(stmt, {
-                    "acc": account,
-                    "tickets": live_tickets,
-                })
+                params = {"acc": account, "tickets": live_tickets}
+                if partial_scope:
+                    params["magic"] = req.magic
+                await db.execute(stmt, params)
             else:
-                await db.execute(text("""
-                    DELETE FROM pending_orders
-                    WHERE account_number = :acc
-                """), {"acc": account})
+                delete_sql = "DELETE FROM pending_orders WHERE account_number = :acc"
+                params = {"acc": account}
+                if partial_scope:
+                    delete_sql += " AND magic = :magic"
+                    params["magic"] = req.magic
+                await db.execute(text(delete_sql), params)
         else:
-            await db.execute(text("""
-                DELETE FROM pending_orders
-                WHERE account_number = :acc
-            """), {"acc": account})
+            delete_sql = "DELETE FROM pending_orders WHERE account_number = :acc"
+            params = {"acc": account}
+            if partial_scope:
+                delete_sql += " AND magic = :magic"
+                params["magic"] = req.magic
+            await db.execute(text(delete_sql), params)
 
         await db.commit()
         return {"status": "success", "count": len(req.orders)}
