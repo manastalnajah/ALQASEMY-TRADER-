@@ -109,16 +109,18 @@ def evaluate_strategy_layers(market: dict, structure: dict, quant: dict,
         atr = float(atr_series.iloc[-1])
         price = float(m5["close"].iloc[-1])
         ema = float(ema20.iloc[-1])
-        spread = float(market.get("spread_points") or 0.0)
+        spread_raw = market.get("spread_points")
+        spread = float(spread_raw) if spread_raw is not None else math.inf
         max_spread = float(market.get("max_spread_points") or 350.0)
         distance_ok = math.isfinite(atr) and atr > 0 and abs(price - ema) <= atr * 0.8
-        spread_ok = spread >= 0 and spread <= max_spread
+        # Missing live spread is not interpreted as zero: it vetoes entry.
+        spread_ok = math.isfinite(spread) and spread >= 0 and spread <= max_spread
         candle_up = price > float(m5["open"].iloc[-1])
         candle_down = price < float(m5["open"].iloc[-1])
         direction = "BUY" if distance_ok and spread_ok and candle_up else (
             "SELL" if distance_ok and spread_ok and candle_down else "HOLD")
         votes.append(_make_vote("entry", direction, market, snapshot_id, candle_time, True,
-                                f"EMA20 pullback; ATR={atr:.8g}; spread_points={spread:g}"))
+                                f"EMA20 pullback; ATR={atr:.8g}; spread_points={spread:g}; spread_present={spread_raw is not None}"))
 
     # 5) Quant: only trust a complete quant report; direction from its independent model.
     if not isinstance(quant, dict) or quant.get("status") != "success":

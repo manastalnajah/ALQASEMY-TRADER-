@@ -62,6 +62,7 @@ async def _load_candles(
         FROM candles
         WHERE symbol_name = :symbol
           AND timeframe = :timeframe
+          AND is_closed = true
         ORDER BY open_time DESC
         LIMIT :limit
     """), {
