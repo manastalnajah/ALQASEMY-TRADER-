@@ -204,7 +204,7 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
             return {"status": "managing", "decision": "HOLD", "message": "Managing existing open position"}
 
     try:
-        active_strategies = ["rsi_reversion", "golden_setup", "smart_limits"]
+        active_strategies = list(config.enabled_strategies)
         final_decision, final_result, executed_strategy = "HOLD", {}, ""
 
         for strat in active_strategies:
