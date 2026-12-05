@@ -400,6 +400,7 @@ class PendingOrderItem(BaseModel):
     """
 
     ticket: int
+    magic: Optional[int] = None
 
     symbol: str
 
