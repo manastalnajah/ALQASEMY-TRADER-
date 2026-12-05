@@ -72,6 +72,22 @@ PROTECTION_SETTINGS = {
         "default_rsi_period": 14,
         "default_ema_period": 20,
     },
+    # Initial GBPUSD baseline mirrors EURUSD until symbol-specific backtesting.
+    "GBPUSD": {
+        "break_even_r": 0.70,
+        "profit_lock_r": 1.00,
+        "min_profit_lock_r": 0.25,
+        "trailing_start_r": 1.30,
+        "atr_multiplier": 1.50,
+        "atr_period": 14,
+        "tp_protection_pct": 0.75,
+        "giveback_activation_r": 0.80,
+        "max_giveback_r": 0.50,
+        "reversal_activation_r": 0.70,
+        "reversal_min_score": 70,
+        "default_rsi_period": 14,
+        "default_ema_period": 20,
+    },
 }
 
 # إعدادات افتراضية إذا لم يوجد الرمز
@@ -216,7 +232,7 @@ class SmartPositionManager:
                    identifier, magic, open_time
             FROM open_positions
             WHERE account_number = :acc
-              AND symbol IN ('XAUUSD', 'EURUSD')
+              AND symbol IN ('XAUUSD', 'EURUSD', 'GBPUSD')
         """)
         result = await self.db.execute(stmt, {"acc": account_number})
         rows = result.mappings().all()
