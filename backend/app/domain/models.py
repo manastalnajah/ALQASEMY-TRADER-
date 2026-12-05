@@ -477,6 +477,8 @@ class PendingOrder(Base):
         index=True,
     )
 
+    magic = Column(BigInteger, nullable=True, index=True)
+
     symbol = Column(String, nullable=False, index=True)
 
     side = Column(String, nullable=False)
