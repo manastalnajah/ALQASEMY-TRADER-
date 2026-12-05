@@ -710,6 +710,8 @@ async def sync_pending_orders(
     try:
         # 1. UPSERT
         for o in req.orders:
+            if partial_scope and o.magic != req.magic:
+                raise HTTPException(400, "Pending order magic does not match EA scope")
             result = await db.execute(text("""
                 INSERT INTO pending_orders (
                     ticket, account_number, magic, symbol, side, volume,
@@ -733,7 +735,7 @@ async def sync_pending_orders(
             """), {
                 "ticket": int(o.ticket),
                 "account_number": account,
-                "magic": req.magic,
+                "magic": int(o.magic) if o.magic is not None else None,
                 "sym": o.symbol,
                 "side": o.side,
                 "vol": o.volume,
