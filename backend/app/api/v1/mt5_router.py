@@ -383,6 +383,19 @@ async def account_heartbeat(
 # 3. Candles Sync
 # =====================================================================
 
+def _latest_new_closed_candle(candles, previous_latest_time):
+    """Return the newest closed candle newer than the last stored closed candle."""
+    candidates = [
+        candle for candle in candles
+        if getattr(candle, "is_closed", True)
+        and (
+            previous_latest_time is None
+            or candle.open_time > previous_latest_time
+        )
+    ]
+    return max(candidates, key=lambda candle: candle.open_time) if candidates else None
+
+
 async def process_candles_background_task(
     req: schemas.CandlesSyncRequest,
     ea_id: str,
@@ -435,16 +448,10 @@ async def process_candles_background_task(
                 """), {"sym": req.symbol, "tf": req.timeframe})).mappings().first()
                 previous_latest_time = previous_latest["latest"] if previous_latest else None
 
-                newly_closed = [
-                    candle for candle in req.candles
-                    if getattr(candle, "is_closed", True)
-                    and (
-                        previous_latest_time is None
-                        or candle.open_time > previous_latest_time
-                    )
-                ]
-                if newly_closed:
-                    latest = max(newly_closed, key=lambda candle: candle.open_time)
+                latest = _latest_new_closed_candle(
+                    req.candles, previous_latest_time
+                )
+                if latest is not None:
                     await run_strategy_in_background(
                         symbol=req.symbol,
                         timeframe=req.timeframe,
