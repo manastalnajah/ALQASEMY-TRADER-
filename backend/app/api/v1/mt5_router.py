@@ -957,6 +957,18 @@ async def report_execution_single(
     _authorize(x_mt5_key)
 
     try:
+        identity = (await db.execute(text("""
+            SELECT account_number, ea_id
+            FROM trade_commands
+            WHERE id = CAST(:cmd_id AS UUID)
+        """), {"cmd_id": command_id})).mappings().first()
+        if (
+            identity is None
+            or identity["account_number"] != report.account_number
+            or (identity["ea_id"] or "") != (report.ea_id or "")
+        ):
+            raise HTTPException(404, "Command not found for this EA/account")
+
         repo = TradeRepository(db)
         updated = await repo.update_command_result(
             command_id=command_id,
