@@ -621,6 +621,97 @@ void Poll()
       processed++;
       if(processed>=10) break;
    }
+   PollPositionCommands();
+}
+
+// ------------------------------------------------------------------
+// Backend position-management command polling
+// ------------------------------------------------------------------
+void PollPositionCommands()
+{
+   long login=(long)AccountInfoInteger(ACCOUNT_LOGIN);
+   string endpoint="/api/v1/mt5/position-commands?limit=10&ea_id="+EAId+"&account_number="+IntegerToString(login);
+   string response;
+   if(!Http("GET",endpoint,"",response)) return;
+
+   int p=0;
+   int processed=0;
+   while((p=StringFind(response,"{",p))>=0 && processed<10)
+   {
+      int e=StringFind(response,"}",p);
+      if(e<0) break;
+      string object=StringSubstr(response,p,e-p+1);
+      p=e+1;
+
+      string id=JStr(object,"id");
+      if(id=="") id=JStr(object,"command_id");
+      string action=JStr(object,"action");
+      StringToUpper(action);
+      ulong ticket=(ulong)JNum(object,"position_ticket");
+      string expected_symbol=Canonical(JStr(object,"symbol"));
+      double requested_sl=JNum(object,"new_sl");
+      double requested_tp=JNum(object,"new_tp");
+      double close_volume=JNum(object,"close_volume");
+
+      if(id=="" || ticket==0 || expected_symbol=="") continue;
+
+      string ack_body=StringFormat("{\"ea_id\":\"%s\",\"account_number\":%I64d}",EscapeJson(EAId),login);
+      string ack_response;
+      if(!Http("POST","/api/v1/mt5/position-commands/"+id+"/ack",ack_body,ack_response))
+         continue;
+
+      bool ok=false;
+      string error="";
+      double executed_sl=0.0;
+      double executed_tp=0.0;
+      double executed_volume=0.0;
+      int retcode=0;
+
+      if(!PositionSelectByTicket(ticket))
+         error="POSITION_NOT_FOUND";
+      else if((long)PositionGetInteger(POSITION_MAGIC)!=Magic)
+         error="POSITION_MAGIC_MISMATCH";
+      else if(Canonical(PositionGetString(POSITION_SYMBOL))!=expected_symbol)
+         error="POSITION_SYMBOL_MISMATCH";
+      else
+      {
+         double current_sl=PositionGetDouble(POSITION_SL);
+         double current_tp=PositionGetDouble(POSITION_TP);
+         double current_volume=PositionGetDouble(POSITION_VOLUME);
+
+         if(action=="MODIFY_SL_TP")
+         {
+            double target_sl=(requested_sl>0 ? requested_sl : current_sl);
+            double target_tp=(requested_tp>0 ? requested_tp : current_tp);
+            ok=trade.PositionModify(ticket,target_sl,target_tp);
+            executed_sl=target_sl;
+            executed_tp=target_tp;
+         }
+         else if(action=="CLOSE_POSITION")
+            ok=trade.PositionClose(ticket,DeviationPoints);
+         else if(action=="PARTIAL_CLOSE")
+         {
+            if(close_volume>0 && close_volume<current_volume)
+            {
+               ok=trade.PositionClosePartial(ticket,close_volume,DeviationPoints);
+               executed_volume=(ok ? close_volume : 0.0);
+            }
+            else error="INVALID_PARTIAL_CLOSE_VOLUME";
+         }
+         else error="UNSUPPORTED_POSITION_ACTION";
+
+         retcode=(int)trade.ResultRetcode();
+         if(!ok && error=="") error=trade.ResultRetcodeDescription();
+      }
+
+      string status=(ok ? "executed" : "failed");
+      string report_body=StringFormat(
+         "{\"status\":\"%s\",\"position_ticket\":%I64d,\"executed_sl\":%.10f,\"executed_tp\":%.10f,\"executed_volume\":%.8f,\"mt5_retcode\":%d,\"error_message\":\"%s\",\"ea_id\":\"%s\",\"account_number\":%I64d}",
+         status,(long)ticket,executed_sl,executed_tp,executed_volume,retcode,EscapeJson(error),EscapeJson(EAId),login);
+      string report_response;
+      Http("POST","/api/v1/mt5/position-commands/"+id+"/report",report_body,report_response);
+      processed++;
+   }
 }
 
 // ------------------------------------------------------------------
