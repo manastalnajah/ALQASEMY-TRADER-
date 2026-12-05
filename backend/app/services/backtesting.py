@@ -95,7 +95,11 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
             elif i==len(bars)-1: reason,level="end_of_data",float(b["close"])
             if reason:
                 side=pos["direction"]
-                fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
+                if reason == "end_of_data":
+                    fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
+                else:
+                    # SL/TP levels are executable-side prices; do not charge spread twice.
+                    fill=level-c.slippage if side=="BUY" else level+c.slippage
                 move=fill-pos["entry"] if side=="BUY" else pos["entry"]-fill
                 gross=move/c.tick_size*c.tick_value*pos["volume"]
                 commission=c.commission_per_lot_round_turn*pos["volume"]
