@@ -471,8 +471,6 @@ class PendingOrder(Base):
 
     ticket = Column(BigInteger, primary_key=True)
 
-    magic = Column(BigInteger, nullable=True, index=True)
-
     account_number = Column(
         BigInteger,
         nullable=False,
