@@ -295,6 +295,7 @@ class PositionCommandRepository:
         error_message: Optional[str] = None,
         executed_sl: Optional[float] = None,
         executed_tp: Optional[float] = None,
+        executed_volume: Optional[float] = None,
     ) -> Optional[PositionManagementCommand]:
         """
         تحديث نتيجة تنفيذ أمر الإدارة.
@@ -333,6 +334,9 @@ class PositionCommandRepository:
 
         if executed_tp is not None:
             command.executed_tp = executed_tp
+
+        if executed_volume is not None:
+            command.executed_volume = executed_volume
 
         await self.db.commit()
         await self.db.refresh(command)
