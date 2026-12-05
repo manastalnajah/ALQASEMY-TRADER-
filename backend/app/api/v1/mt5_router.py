@@ -673,6 +673,9 @@ async def sync_positions(
 
         return {"status": "success", "count": len(req.positions)}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
         logger.exception("Sync positions failed: %s", exc)
@@ -767,6 +770,9 @@ async def sync_pending_orders(
         await db.commit()
         return {"status": "success", "count": len(req.orders)}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
         logger.exception("Pending orders sync failed: %s", exc)
