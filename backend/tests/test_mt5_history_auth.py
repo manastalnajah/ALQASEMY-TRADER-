@@ -25,6 +25,7 @@ def _payload():
             HistoryDeal(
                 deal_ticket=1,
                 order_ticket=2,
+                magic=654321,
                 position_ticket=3,
                 symbol="EURUSD",
                 side="BUY",
@@ -71,3 +72,9 @@ def test_history_sync_accepts_configured_mt5_key(monkeypatch):
         )
     )
     assert response["status"] == "success"
+
+
+
+def test_history_payload_keeps_per_deal_magic():
+    deal = _payload().deals[0]
+    assert deal.magic == 654321
