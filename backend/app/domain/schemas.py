@@ -381,6 +381,10 @@ class PositionsSyncRequest(BaseModel):
 
     magic: Optional[int] = None
 
+    # EA_POSITIONS_ONLY is a filtered snapshot and must never delete other
+    # magic numbers belonging to the same trading account.
+    sync_scope: str = Field(default="ALL_ACCOUNT_POSITIONS")
+
     positions: list[PositionItem] = Field(
         default_factory=list,
     )
@@ -426,6 +430,8 @@ class PendingOrdersSyncRequest(BaseModel):
     ea_id: str = ""
 
     magic: Optional[int] = None
+
+    sync_scope: str = Field(default="ALL_ACCOUNT_POSITIONS")
 
     orders: list[PendingOrderItem] = Field(
         default_factory=list,
