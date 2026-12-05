@@ -1101,6 +1101,13 @@ async def acknowledge_position_command(
 
     try:
         repo = PositionCommandRepository(db)
+        existing = await repo.get_command_by_id(command_id)
+        if (
+            existing is None
+            or existing.account_number != payload.account_number
+            or (existing.ea_id or "") != payload.ea_id
+        ):
+            raise HTTPException(404, "Position command not found for this EA/account")
         cmd = await repo.claim_command(command_id)
 
         if cmd is None:
@@ -1133,6 +1140,13 @@ async def report_position_command(
 
     try:
         repo = PositionCommandRepository(db)
+        existing = await repo.get_command_by_id(command_id)
+        if (
+            existing is None
+            or existing.account_number != report.account_number
+            or (existing.ea_id or "") != (report.ea_id or "")
+        ):
+            raise HTTPException(404, "Position command not found for this EA/account")
         updated = await repo.update_command_result(
             command_id=command_id,
             status=report.status,
