@@ -336,7 +336,7 @@ async def account_heartbeat(
                 if account_data.margin > 0 else 0
             )
         )
-        await db.execute(text("""
+        result = await db.execute(text("""
             UPDATE trading_accounts
             SET balance = CAST(:balance AS NUMERIC),
                 equity = CAST(:equity AS NUMERIC),
@@ -1192,6 +1192,7 @@ async def report_position_command(
             error_message=report.error_message,
             executed_sl=report.executed_sl,
             executed_tp=report.executed_tp,
+            executed_volume=report.executed_volume,
         )
 
         if updated is None:
