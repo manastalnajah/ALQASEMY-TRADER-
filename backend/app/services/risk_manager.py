@@ -75,6 +75,7 @@ async def _get_or_create_risk_state(db: AsyncSession, account_id: str, equity: f
             await db.execute(text("""
                 INSERT INTO risk_state (account_id, day_key, day_start_equity, high_water_equity, trading_halted, halt_reason, updated_at)
                 VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
+                ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
             """), {"account_id": account_id, "day_key": day_key, "equity": equity, "now": _utcnow()})
             await db.commit()
         except Exception as insert_err:
