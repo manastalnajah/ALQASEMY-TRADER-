@@ -4,3 +4,6 @@ ALTER TABLE pending_orders
 
 CREATE INDEX IF NOT EXISTS ix_pending_orders_magic
     ON pending_orders (magic);
+
+CREATE INDEX IF NOT EXISTS idx_pending_orders_account_magic
+    ON pending_orders (account_number, magic);
