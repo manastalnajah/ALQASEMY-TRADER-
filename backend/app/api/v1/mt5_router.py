@@ -364,11 +364,18 @@ async def account_heartbeat(
             "ea_version": account_data.ea_version or "",
             "account": account_data.account_number,
         })
+        if result.rowcount == 0:
+            raise HTTPException(404, "Trading account not found; sync account before heartbeat")
+
         await db.commit()
         return {"status": "success", "account_number": account_data.account_number}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
+        logger.exception("Heartbeat failed: %s", exc)
         raise HTTPException(500, "Heartbeat failed")
 
 
@@ -415,16 +422,35 @@ async def process_candles_background_task(
                 """), chunk)
                 await db.commit()
 
-            # Higher timeframes are context only; entry evaluation is triggered
-            # exclusively by a newly synchronized closed entry-timeframe candle.
+            # Trigger only on a genuinely NEW closed entry candle.
+            # The EA sends the current forming candle last (is_closed=False);
+            # recovery batches may also contain old closed candles.
             if req.timeframe.upper() == config.entry_timeframe.upper():
-                latest = req.candles[-1]
-                await run_strategy_in_background(
-                    symbol=req.symbol,
-                    timeframe=req.timeframe,
-                    latest_candle=latest,
-                    ea_id=ea_id,
-                )
+                previous_latest = (await db.execute(text("""
+                    SELECT MAX(open_time) AS latest
+                    FROM candles
+                    WHERE symbol_name = :sym
+                      AND timeframe = :tf
+                      AND is_closed = true
+                """), {"sym": req.symbol, "tf": req.timeframe})).mappings().first()
+                previous_latest_time = previous_latest["latest"] if previous_latest else None
+
+                newly_closed = [
+                    candle for candle in req.candles
+                    if getattr(candle, "is_closed", True)
+                    and (
+                        previous_latest_time is None
+                        or candle.open_time > previous_latest_time
+                    )
+                ]
+                if newly_closed:
+                    latest = max(newly_closed, key=lambda candle: candle.open_time)
+                    await run_strategy_in_background(
+                        symbol=req.symbol,
+                        timeframe=req.timeframe,
+                        latest_candle=latest,
+                        ea_id=ea_id,
+                    )
 
         except Exception as exc:
             await db.rollback()
