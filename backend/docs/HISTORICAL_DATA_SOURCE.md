@@ -19,16 +19,16 @@ a practical Git-tracked application asset.
 Install the downloader in a separate data-preparation environment:
 
 ```bash
-python -m pip install Dukascopy_downloader
+python -m pip install dukascopy-downloader
 ```
 
 Example commands (adjust the date range to the research period):
 
 ```bash
-duka download EURUSD XAUUSD GBPUSD --tf m1 --from 2018-01-01 --to 2025-12-31 --sides both
-duka export EURUSD --from 2018-01-01 --to 2025-12-31 --side BID -o EURUSD_m1.csv
-duka export XAUUSD --from 2018-01-01 --to 2025-12-31 --side BID -o XAUUSD_m1.csv
-duka export GBPUSD --from 2018-01-01 --to 2025-12-31 --side BID -o GBPUSD_m1.csv
+duka download EURUSD XAUUSD GBPUSD --from 2018-01-01 --to 2025-12-31 --side both
+duka export EURUSD --tf m1 --from 2018-01-01 --to 2025-12-31 --side BID -o EURUSD_m1.csv
+duka export XAUUSD --tf m1 --from 2018-01-01 --to 2025-12-31 --side BID -o XAUUSD_m1.csv
+duka export GBPUSD --tf m1 --from 2018-01-01 --to 2025-12-31 --side BID -o GBPUSD_m1.csv
 ```
 
 The exact CLI flags should be checked against the installed downloader version
