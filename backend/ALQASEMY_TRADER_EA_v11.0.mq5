@@ -568,7 +568,8 @@ bool Execute(string command_id,string side,string canonical,double volume,double
 void Poll()
 {
    string response;
-   string endpoint="/api/v1/mt5/commands?limit=10&ea_id="+EAId;
+   long login=(long)AccountInfoInteger(ACCOUNT_LOGIN);
+   string endpoint="/api/v1/mt5/commands?limit=10&ea_id="+EAId+"&account_number="+IntegerToString(login);
    if(!Http("GET",endpoint,"",response)) return;
 
    int p=0;
@@ -609,7 +610,8 @@ void Poll()
       }
 
       string ack;
-      if(!Http("POST","/api/v1/mt5/commands/"+id+"/ack?ea_id="+EAId,"",ack))
+      string ack_body=StringFormat("{\"ea_id\":\"%s\",\"account_number\":%I64d}",EscapeJson(EAId),login);
+      if(!Http("POST","/api/v1/mt5/commands/"+id+"/ack",ack_body,ack))
       {
          // If another EA/process already claimed it, do not execute it.
          continue;
@@ -719,8 +721,8 @@ bool SyncTimeframe(string symbol,ENUM_TIMEFRAMES timeframe)
       if(candles=="") return true;
 
       string candle_body=StringFormat(
-         "{\"candles\":[%s],\"source\":\"MT5_EA\",\"ea_id\":\"%s\"}",
-         candles,EscapeJson(EAId));
+         "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
+         EscapeJson(Canonical(symbol)),EscapeJson(TimeframeName(timeframe)),candles,EscapeJson(EAId));
       string out;
       if(!Http("POST","/api/v1/mt5/candles/sync",candle_body,out)) return false;
 
@@ -781,9 +783,12 @@ void SyncPositions()
       double tp=PositionGetDouble(POSITION_TP);
       double profit=PositionGetDouble(POSITION_PROFIT);
       datetime opened=(datetime)PositionGetInteger(POSITION_TIME);
+      double current_price=PositionGetDouble(POSITION_PRICE_CURRENT);
+      long identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      long magic=PositionGetInteger(POSITION_MAGIC);
       string item=StringFormat(
-         "{\"ticket\":\"%I64d\",\"symbol\":\"%s\",\"side\":\"%s\",\"volume\":%.8f,\"price_open\":%.10f,\"stop_loss\":%.10f,\"take_profit\":%.10f,\"profit\":%.4f}",
-         (long)ticket,EscapeJson(symbol),side,volume,entry,sl,tp,profit);
+         "{\"ticket\":%I64d,\"identifier\":%I64d,\"magic\":%I64d,\"symbol\":\"%s\",\"side\":\"%s\",\"volume\":%.8f,\"price_open\":%.10f,\"current_price\":%.10f,\"stop_loss\":%.10f,\"take_profit\":%.10f,\"profit\":%.4f,\"open_time\":\"%s\"}",
+         (long)ticket,identifier,magic,EscapeJson(symbol),side,volume,entry,current_price,sl,tp,profit,IsoTime(opened));
       if(positions!="") positions+=",";
       positions+=item;
    }
@@ -837,8 +842,8 @@ void SyncAccount()
    double margin_level=(margin>0 ? equity/margin*100.0 : 0.0);
 
    string body=StringFormat(
-      "{\"account\":{\"account_number\":%I64d,\"login\":%I64d,\"equity\":%.4f,\"balance\":%.4f,\"margin\":%.4f,\"free_margin\":%.4f,\"profit\":%.4f,\"is_connected\":true,\"margin_level\":%.4f,\"captured_at\":\"%s\",\"ea_id\":\"%s\",\"server\":\"%s\",\"currency\":\"%s\",\"leverage\":%d}}",
-      login,login,equity,balance,margin,free_margin,profit,margin_level,IsoTime(TimeCurrent()),
+      "{\"account_number\":%I64d,\"balance\":%.4f,\"equity\":%.4f,\"margin\":%.4f,\"free_margin\":%.4f,\"profit\":%.4f,\"is_connected\":true,\"margin_level\":%.4f,\"ea_id\":\"%s\",\"server\":\"%s\",\"currency\":\"%s\",\"leverage\":%d}",
+      login,balance,equity,margin,free_margin,profit,margin_level,
       EscapeJson(EAId),EscapeJson(AccountInfoString(ACCOUNT_SERVER)),EscapeJson(AccountInfoString(ACCOUNT_CURRENCY)),(int)AccountInfoInteger(ACCOUNT_LEVERAGE));
    string out;
    Http("POST","/api/v1/mt5/account/sync",body,out);
