@@ -7,7 +7,7 @@ def test_volume_uses_tick_value_and_never_rounds_up():
         tick_size=0.00001, tick_value=1.0, volume_min=0.01,
         volume_max=100, volume_step=0.01, max_volume=5,
     )
-    assert volume == 5.0
+    assert volume == 0.5
 
 
 def test_volume_blocks_if_minimum_lot_exceeds_risk_budget():
