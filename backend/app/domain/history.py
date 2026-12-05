@@ -17,6 +17,7 @@ class HistoryDeal(BaseModel):
     commission: float
     swap: float
     comment: Optional[str] = ""
+    magic: Optional[int] = None
     # 🛠️ السر هنا: السماح للباك إند بقبول التاريخ كنص أو كـ رقم أو كـ datetime
     open_time: Union[str, datetime, int, float] 
     close_time: Union[str, datetime, int, float]
