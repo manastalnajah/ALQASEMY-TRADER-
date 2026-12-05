@@ -565,15 +565,9 @@ async def sync_positions(
     sync_scope = (req.sync_scope or "ALL_ACCOUNT_POSITIONS").upper()
     if sync_scope not in {"ALL_ACCOUNT_POSITIONS", "EA_POSITIONS_ONLY"}:
         raise HTTPException(400, "Invalid sync_scope")
-    if sync_scope == "EA_POSITIONS_ONLY" and req.magic is None:
-        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY")
-
-    sync_scope = (getattr(req, "sync_scope", "ALL_ACCOUNT_POSITIONS") or "ALL_ACCOUNT_POSITIONS").upper()
     partial_scope = sync_scope == "EA_POSITIONS_ONLY"
-    if sync_scope not in {"EA_POSITIONS_ONLY", "ALL_ACCOUNT_POSITIONS"}:
-        raise HTTPException(400, "Unsupported sync_scope")
     if partial_scope and req.magic is None:
-        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY snapshot sync")
+        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY")
 
     try:
         # --------------------------------------------------------
