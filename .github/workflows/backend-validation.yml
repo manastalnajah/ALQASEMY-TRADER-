@@ -1,0 +1,44 @@
+name: Backend validation
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SUPABASE_DB_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/alqasemy_test
+      MT5_API_KEY: ci-test-key
+      REQUIRE_MT5_API_KEY: "true"
+      CONTROL_API_KEY: ci-control-key
+      REQUIRE_CONTROL_API_KEY: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+      - name: Compile Python sources
+        run: python -m compileall -q app
+      - name: Run test suite
+        run: PYTHONPATH=. pytest -q
