@@ -1,0 +1,53 @@
+{
+  "profile_name": "MetaQuotes-Demo GBPUSD — pending broker verification",
+  "broker": "MetaQuotes Ltd.",
+  "server": "MetaQuotes-Demo",
+  "account_type": "DEMO",
+  "account_currency": "USD",
+  "leverage_snapshot": 100,
+  "account_snapshot_date": "2026-10-13",
+  "account_snapshot_note": "Historical database snapshot only; re-verify the current MT5 demo account before execution.",
+  "symbol": "GBPUSD",
+  "status": "BLOCKED_PENDING_MT5_SYMBOL_SPECIFICATION",
+  "specification_source_required": "Current MetaQuotes-Demo MT5 Market Watch > GBPUSD > Specification, plus EA v15.5 SymbolInfo* values.",
+  "data_source_note": "Dukascopy BID/ASK historical candles are a separate feed and do not establish MetaQuotes-Demo contract specifications or execution costs.",
+  "contract": {
+    "broker_symbol": null,
+    "digits": null,
+    "point": null,
+    "tick_size": null,
+    "tick_value_per_lot_account_currency": null,
+    "contract_size": null,
+    "volume_min": null,
+    "volume_max": null,
+    "volume_step": null,
+    "stops_level_points": null,
+    "freeze_level_points": null
+  },
+  "execution_costs": {
+    "spread_price": null,
+    "spread_source": null,
+    "slippage_price_per_side": null,
+    "commission_per_lot_round_turn_account_currency": null,
+    "swap_long_per_lot": null,
+    "swap_short_per_lot": null,
+    "triple_swap_day": null
+  },
+  "risk_limits_reference_only": {
+    "risk_pct_per_trade": 2.0,
+    "daily_loss_limit_pct": 5.0,
+    "max_drawdown_pct": 10.0,
+    "max_symbol_exposure_lots": 2.0
+  },
+  "run_policy": {
+    "allow_quantitative_pnl_backtest": false,
+    "reason": "Required GBPUSD contract specifications and broker-specific commission/slippage assumptions are unknown. Null values are intentional and must not be replaced with EURUSD values.",
+    "required_before_unblocking": [
+      "Export current GBPUSD MT5 Symbol Specification from the MetaQuotes-Demo terminal.",
+      "Capture SYMBOL_DIGITS, SYMBOL_POINT, SYMBOL_TRADE_TICK_SIZE, SYMBOL_TRADE_TICK_VALUE, SYMBOL_TRADE_CONTRACT_SIZE.",
+      "Capture SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_VOLUME_STEP, SYMBOL_TRADE_STOPS_LEVEL and SYMBOL_TRADE_FREEZE_LEVEL.",
+      "Verify commission, swap and realistic slippage assumptions for the account.",
+      "Record the exact broker symbol name, including any suffix."
+    ]
+  }
+}
