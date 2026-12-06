@@ -26,14 +26,22 @@ WITH grouped AS (
         MIN(low) AS l,
         (array_agg(close ORDER BY open_time DESC))[1] AS c,
         SUM(volume)::bigint AS v,
-        (array_agg(bid_open ORDER BY open_time))[1] AS bo,
-        MAX(bid_high) AS bh,
-        MIN(bid_low) AS bl,
-        (array_agg(bid_close ORDER BY open_time DESC))[1] AS bc,
-        (array_agg(ask_open ORDER BY open_time))[1] AS ao,
-        MAX(ask_high) AS ah,
-        MIN(ask_low) AS al,
-        (array_agg(ask_close ORDER BY open_time DESC))[1] AS ac,
+        (array_agg(COALESCE(bid_open, open) ORDER BY open_time))[1] AS bo,
+        MAX(COALESCE(bid_high, high)) AS bh,
+        MIN(COALESCE(bid_low, low)) AS bl,
+        (array_agg(COALESCE(bid_close, close) ORDER BY open_time DESC))[1] AS bc,
+        CASE WHEN BOOL_AND(ask_open IS NOT NULL AND ask_high IS NOT NULL
+                           AND ask_low IS NOT NULL AND ask_close IS NOT NULL)
+             THEN (array_agg(ask_open ORDER BY open_time))[1] END AS ao,
+        CASE WHEN BOOL_AND(ask_open IS NOT NULL AND ask_high IS NOT NULL
+                           AND ask_low IS NOT NULL AND ask_close IS NOT NULL)
+             THEN MAX(ask_high) END AS ah,
+        CASE WHEN BOOL_AND(ask_open IS NOT NULL AND ask_high IS NOT NULL
+                           AND ask_low IS NOT NULL AND ask_close IS NOT NULL)
+             THEN MIN(ask_low) END AS al,
+        CASE WHEN BOOL_AND(ask_open IS NOT NULL AND ask_high IS NOT NULL
+                           AND ask_low IS NOT NULL AND ask_close IS NOT NULL)
+             THEN (array_agg(ask_close ORDER BY open_time DESC))[1] END AS ac,
         BOOL_AND(date_trunc('minute', open_time) = open_time) AS minute_aligned
     FROM candles
     WHERE symbol_name = $2
