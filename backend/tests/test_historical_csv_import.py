@@ -22,19 +22,19 @@ def test_parse_z_timestamp():
 
 def test_parse_unix_epoch_milliseconds_from_dukascopy():
     assert parse_timestamp("1578010140000") == datetime(
-        2020, 1, 3, 2, 49, tzinfo=timezone.utc
+        2020, 1, 3, 0, 9, tzinfo=timezone.utc
     )
 
 
 def test_parse_unix_epoch_seconds():
     assert parse_timestamp("1578010140") == datetime(
-        2020, 1, 3, 2, 49, tzinfo=timezone.utc
+        2020, 1, 3, 0, 9, tzinfo=timezone.utc
     )
 
 
 def test_parse_fractional_epoch_seconds_without_float_rounding():
     assert parse_timestamp("1578010140.125") == datetime(
-        2020, 1, 3, 2, 49, 0, 125000, tzinfo=timezone.utc
+        2020, 1, 3, 0, 9, 0, 125000, tzinfo=timezone.utc
     )
 
 
