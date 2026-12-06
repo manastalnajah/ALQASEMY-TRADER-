@@ -12,10 +12,11 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
-from database import initialize_database
+from database import engine, initialize_database
 from app.api.v1.trades_router import router as trades_router
 from app.api.v1.bot_router import router as bot_router
 from app.api.v1.mt5_router import router as mt5_router
@@ -51,19 +52,26 @@ async def lifespan(app: FastAPI):
     # --------------------------------------------------------
     # 2. تشغيل العمال (Background Workers)
     # --------------------------------------------------------
-    worker_task = asyncio.create_task(
-        start_background_worker(),
-        name="trading_worker",
-    )
+    workers_enabled = os.getenv("ENABLE_TRADING_WORKERS", "false").strip().lower() == "true"
+    worker_task = None
+    position_manager_task = None
 
-    position_manager_task = asyncio.create_task(
-        start_position_manager_worker(),
-        name="position_manager_worker",
-    )
-
-    logger.info(
-        "Background workers started: trading_worker, position_manager_worker"
-    )
+    if workers_enabled:
+        worker_task = asyncio.create_task(
+            start_background_worker(),
+            name="trading_worker",
+        )
+        position_manager_task = asyncio.create_task(
+            start_position_manager_worker(),
+            name="position_manager_worker",
+        )
+        logger.warning(
+            "Trading workers explicitly enabled: trading_worker, position_manager_worker"
+        )
+    else:
+        logger.info(
+            "Trading workers remain disabled; set ENABLE_TRADING_WORKERS=true only after test approval"
+        )
 
     try:
         yield
@@ -166,14 +174,23 @@ def read_root():
 
 
 @app.get("/health")
-def health_check():
+async def health_check():
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.exception("Database health probe failed")
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+
+    workers_enabled = os.getenv("ENABLE_TRADING_WORKERS", "false").strip().lower() == "true"
     return {
         "status": "healthy",
-        "database": "initialized",
-        "workers": [
-            "trading_worker",
-            "position_manager_worker",
-        ],
+        "database": "connected",
+        "workers_enabled": workers_enabled,
+        "workers": (
+            ["trading_worker", "position_manager_worker"]
+            if workers_enabled else []
+        ),
     }
 
 
