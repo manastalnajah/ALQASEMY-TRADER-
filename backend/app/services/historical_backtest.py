@@ -46,6 +46,35 @@ def validate_closed_bars(rows, timeframe: str):
     if "volume" not in frame:
         frame["volume"] = 0
     frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce").fillna(0)
+    quote_columns = [
+        "bid_open", "bid_high", "bid_low", "bid_close",
+        "ask_open", "ask_high", "ask_low", "ask_close",
+    ]
+    present_quote_columns = [key for key in quote_columns if key in frame.columns]
+    if present_quote_columns and len(present_quote_columns) != len(quote_columns):
+        raise ValueError("historical BID/ASK data must include all eight OHLC fields")
+    if present_quote_columns:
+        complete_quotes = frame[quote_columns].notna().all(axis=1)
+        if complete_quotes.any() and not complete_quotes.all():
+            raise ValueError("historical BID/ASK coverage is incomplete within timeframe")
+        if complete_quotes.all():
+            for key in quote_columns:
+                frame[key] = pd.to_numeric(frame[key], errors="coerce")
+            quote_prices = frame[quote_columns]
+            if quote_prices.isna().any().any() or (quote_prices <= 0).any().any():
+                raise ValueError("non-positive or non-numeric historical BID/ASK OHLC")
+            for side in ("bid", "ask"):
+                opening, high, low, closing = (
+                    frame[f"{side}_{part}"] for part in ("open", "high", "low", "close")
+                )
+                invalid_side = (high < pd.concat([opening, closing, low], axis=1).max(axis=1)) | (
+                    low > pd.concat([opening, closing, high], axis=1).min(axis=1)
+                )
+                if invalid_side.any():
+                    raise ValueError(f"inconsistent historical {side.upper()} OHLC")
+            for part in ("open", "high", "low", "close"):
+                if (frame[f"ask_{part}"] < frame[f"bid_{part}"]).any():
+                    raise ValueError("historical ASK quote below BID quote")
     frame = frame.sort_values("open_time").reset_index(drop=True)
     if frame["open_time"].duplicated().any():
         raise ValueError("duplicate candle timestamps")
@@ -86,11 +115,24 @@ def resolve_historical_data_source(rows_by_timeframe):
 
 
 def _as_candles(frame):
-    return [
-        {k: (v.isoformat() if k == "open_time" else float(v) if k != "volume" else int(v))
-         for k, v in row.items() if k in {"open_time", "open", "high", "low", "close", "volume"}}
-        for row in frame.to_dict("records")
-    ]
+    base_fields = {"open_time", "open", "high", "low", "close", "volume"}
+    quote_fields = {
+        "bid_open", "bid_high", "bid_low", "bid_close",
+        "ask_open", "ask_high", "ask_low", "ask_close",
+    }
+    candles = []
+    for row in frame.to_dict("records"):
+        item = {
+            key: (value.isoformat() if key == "open_time"
+                  else float(value) if key != "volume" else int(value))
+            for key, value in row.items() if key in base_fields
+        }
+        for key in quote_fields:
+            value = row.get(key)
+            if value is not None and not pd.isna(value):
+                item[key] = float(value)
+        candles.append(item)
+    return candles
 
 
 def build_consensus_signals(m5_rows, m15_rows, h1_rows, symbol: str,
@@ -125,7 +167,11 @@ def build_consensus_signals(m5_rows, m15_rows, h1_rows, symbol: str,
         market = {
             "symbol": symbol, "timeframe": "M5", "candles": candles_m5,
             "candles_m15": candles_m15, "candles_h1": candles_h1,
-            "spread_points": spread_price / point,
+            "spread_points": (
+                (float(current["ask_open"]) - float(current["bid_open"])) / point
+                if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
+                else spread_price / point
+            ),
             "max_spread_points": max_spread_points,
         }
         candle_time = current["open_time"].isoformat()
@@ -168,7 +214,9 @@ async def run_symbol_historical_report(
     for tf in ("M5", "M15", "H1"):
         if tf == "M5":
             query = """
-                SELECT open_time, open, high, low, close, volume, data_source
+                SELECT open_time, open, high, low, close, volume, data_source,
+                           bid_open, bid_high, bid_low, bid_close,
+                           ask_open, ask_high, ask_low, ask_close
                 FROM candles
                 WHERE symbol_name = :symbol AND timeframe = :timeframe
                   AND is_closed = true AND open_time >= :start AND open_time < :end
@@ -181,13 +229,17 @@ async def run_symbol_historical_report(
             # discarded early-period HTF context on long backtests.
             query = """
                 WITH warmup AS (
-                    SELECT open_time, open, high, low, close, volume, data_source
+                    SELECT open_time, open, high, low, close, volume, data_source,
+                           bid_open, bid_high, bid_low, bid_close,
+                           ask_open, ask_high, ask_low, ask_close
                     FROM candles
                     WHERE symbol_name = :symbol AND timeframe = :timeframe
                       AND is_closed = true AND open_time < :start
                     ORDER BY open_time DESC LIMIT 300
                 ), period AS (
-                    SELECT open_time, open, high, low, close, volume, data_source
+                    SELECT open_time, open, high, low, close, volume, data_source,
+                           bid_open, bid_high, bid_low, bid_close,
+                           ask_open, ask_high, ask_low, ask_close
                     FROM candles
                     WHERE symbol_name = :symbol AND timeframe = :timeframe
                       AND is_closed = true AND open_time >= :start AND open_time < :end
@@ -254,7 +306,8 @@ async def run_symbol_historical_report(
                         "equity_curve": list(full.equity_curve)},
         "walk_forward": {"fold_count": len(folds), "folds": folds},
         "limitations": [
-            "Historical spread is not stored in candles; spread_price is an explicit assumption.",
+            "Complete historical BID/ASK OHLC is used for executable-side fills; if quote-side data is absent, spread_price is an explicit fallback assumption.",
+            "BID/ASK OHLC is bar-level data, not tick-by-tick execution replay.",
             "Current symbol_specs are used for the selected historical period.",
             "Swap/financing is not modeled by the OHLC backtester.",
             "Walk-forward folds are chronological out-of-sample slices; no parameter optimizer is run.",
