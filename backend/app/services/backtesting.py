@@ -17,6 +17,8 @@ class BacktestConfig:
     spread: float = 0.0
     slippage: float = 0.0
     commission_per_lot_round_turn: float = 0.0
+    daily_loss_limit_pct: float = 3.0
+    max_drawdown_pct: float = 10.0
     max_trades: int = 100000
 
 @dataclass(frozen=True)
@@ -37,6 +39,8 @@ def _validate(c):
         raise ValueError("risk and contract values must be positive and finite")
     if c.volume_max < c.volume_min or c.spread < 0 or c.slippage < 0 or c.commission_per_lot_round_turn < 0 or c.max_trades <= 0:
         raise ValueError("invalid execution configuration")
+    if not (0 < c.daily_loss_limit_pct <= 100) or not (0 < c.max_drawdown_pct <= 100):
+        raise ValueError("daily loss and maximum drawdown limits must be in (0, 100]")
 
 _QUOTE_FIELDS = (
     "bid_open", "bid_high", "bid_low", "bid_close",
@@ -110,8 +114,15 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     if len(signals)!=len(bars): raise ValueError("signals length must equal bars length")
     equity=c.initial_balance; trades=[]; curve=[{"time":str(bars[0].get("time",0)),"equity":equity}]
     pos=None; half=c.spread/2
+    day_key=None; day_start_equity=equity; high_water_equity=equity
+    daily_halted=False; max_drawdown_halted=False; daily_halt_days=0
     for i,b in enumerate(bars):
         stamp=str(b.get("time",i))
+        current_day = stamp[:10] if len(stamp) >= 10 and stamp[4:5] == "-" else "UNKNOWN"
+        if current_day != day_key:
+            day_key=current_day
+            day_start_equity=equity
+            daily_halted=False
         if pos is not None:
             if has_bid_ask:
                 if pos["direction"]=="BUY":
@@ -142,8 +153,17 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                 net=gross-commission; equity+=net
                 trades.append({**pos,"exit_time":stamp,"exit_price":fill,"exit_reason":reason,
                   "gross_pnl":gross,"commission":commission,"net_pnl":net,"equity_after":equity})
+                high_water_equity=max(high_water_equity,equity)
+                daily_loss_pct=max(0.0, (day_start_equity-equity)/day_start_equity*100.0) if day_start_equity > 0 else 100.0
+                drawdown_pct=max(0.0, (high_water_equity-equity)/high_water_equity*100.0) if high_water_equity > 0 else 100.0
+                if daily_loss_pct >= c.daily_loss_limit_pct and not daily_halted:
+                    daily_halted=True
+                    daily_halt_days+=1
+                if drawdown_pct >= c.max_drawdown_pct:
+                    max_drawdown_halted=True
                 pos=None
-        if pos is None and i<len(bars)-1 and signals[i] is not None and len(trades)<c.max_trades:
+        if (pos is None and not daily_halted and not max_drawdown_halted
+                and i<len(bars)-1 and signals[i] is not None and len(trades)<c.max_trades):
             s=signals[i]; direction=str(s.get("direction","")).upper()
             if direction in ("BUY","SELL"):
                 sd=float(s.get("stop_distance",0)); td=float(s.get("target_distance",0))
@@ -161,9 +181,15 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                         pos={"direction":direction,"signal_time":stamp,"entry_time":str(nb.get("time",i+1)),
                              "entry":entry,"sl":sl,"tp":tp,"volume":vol}
         curve.append({"time":stamp,"equity":equity})
+    metrics=_metrics(trades,curve,c.initial_balance,equity)
+    metrics.update({
+      "daily_loss_halt_days": daily_halt_days,
+      "max_drawdown_halted": max_drawdown_halted,
+      "daily_loss_limit_pct": c.daily_loss_limit_pct,
+      "max_drawdown_limit_pct": c.max_drawdown_pct,
+    })
     return BacktestResult(c.initial_balance,equity,equity-c.initial_balance,
-      (equity/c.initial_balance-1)*100,tuple(trades),tuple(curve),
-      _metrics(trades,curve,c.initial_balance,equity))
+      (equity/c.initial_balance-1)*100,tuple(trades),tuple(curve),metrics)
 
 def walk_forward_splits(length: int, train_size: int, test_size: int, step: int|None=None) -> tuple[dict,...]:
     """Build expanding chronological train/test folds with no overlap."""
