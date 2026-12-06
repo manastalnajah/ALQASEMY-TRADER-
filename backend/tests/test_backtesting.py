@@ -21,6 +21,37 @@ def test_stop_wins_if_both_levels_hit():
     r=run_backtest(b,[{"direction":"BUY","stop_distance":2,"target_distance":3},None,None],cfg())
     assert r.trades[0]["exit_reason"]=="stop_loss" and r.net_profit<0
 
+def test_bid_ask_bars_use_executable_sides_without_double_charging_spread():
+    bars = [
+        {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100,
+         "bid_open":100,"bid_high":101,"bid_low":99,"bid_close":100,
+         "ask_open":100.2,"ask_high":101.2,"ask_low":99.2,"ask_close":100.2},
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":102.5,"low":99.5,"close":102,
+         "bid_open":100,"bid_high":102.5,"bid_low":99.5,"bid_close":102,
+         "ask_open":100.2,"ask_high":102.7,"ask_low":99.7,"ask_close":102.2},
+        {"time":"2026-01-01T00:10:00Z","open":102,"high":103,"low":101,"close":102,
+         "bid_open":102,"bid_high":103,"bid_low":101,"bid_close":102,
+         "ask_open":102.2,"ask_high":103.2,"ask_low":101.2,"ask_close":102.2},
+    ]
+    signals = [{"direction":"BUY","stop_distance":1,"target_distance":2},None,None]
+    result = run_backtest(bars, signals, cfg(spread=0.5, tick_size=0.01, tick_value=1))
+    trade = result.trades[0]
+    assert trade["entry"] == pytest.approx(100.2)  # next-bar ASK open
+    assert trade["exit_price"] == pytest.approx(102.2)  # BID-side target fill
+    assert trade["net_pnl"] == pytest.approx(200.0)
+
+
+def test_backtest_rejects_incomplete_bid_ask_quote_coverage():
+    bars = [
+        {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100,
+         "bid_open":100,"bid_high":101,"bid_low":99,"bid_close":100,
+         "ask_open":100.2,"ask_high":101.2,"ask_low":99.2,"ask_close":100.2},
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":101,"low":99,"close":100},
+    ]
+    with pytest.raises(ValueError, match="BID/ASK OHLC coverage"):
+        run_backtest(bars, [None,None], cfg())
+
+
 def test_costs_reduce_profit():
     b=make_bars([(100,101,99,100),(100,106,99,105),(105,106,104,105)])
     s=[{"direction":"BUY","stop_distance":2,"target_distance":4},None,None]
