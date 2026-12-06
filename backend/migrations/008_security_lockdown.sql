@@ -3,8 +3,6 @@
 -- Backend uses direct PostgreSQL access; preserve postgres and service_role grants.
 -- The EA talks to the backend API, not to Supabase Data API tables directly.
 
-BEGIN;
-
 -- 1) Remove public Data API table access for anon/authenticated.
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
@@ -30,8 +28,8 @@ BEGIN
 END
 $$;
 
--- 4) Remove the development-wide policies (all existing public policies were permissive
--- and used USING (true), including the symbols read policy).
+-- 4) Remove all development-wide public policies.
+-- All 20 existing public policies were permissive and used USING (true).
 DO $$
 DECLARE
     item record;
@@ -55,4 +53,5 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
     REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
-COMMIT;
+-- Note: the platform-owned supabase_admin default ACLs are not modified because
+-- the application postgres role is not a member of supabase_admin.
