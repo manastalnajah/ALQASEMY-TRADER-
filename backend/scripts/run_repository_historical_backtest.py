@@ -145,7 +145,8 @@ def run_local_symbol_report(
     m1 = load_paired_m1(data_dir, symbol, start=warmup_start, end=end_stamp)
     frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
     profile = dict(profile)
-    spread_stats = _spread_statistics(m1, profile["point"])
+    spread_window = m1[(m1["open_time"] >= pd.Timestamp(start)) & (m1["open_time"] < pd.Timestamp(end))]
+    spread_stats = _spread_statistics(spread_window, profile["point"])
     if profile.get("spread_price") is None:
         profile["spread_price"] = spread_stats["median_price"]
     if profile["spread_price"] < 0:
