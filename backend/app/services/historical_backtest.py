@@ -143,28 +143,58 @@ async def run_symbol_historical_report(
     if not required_costs.issubset(costs):
         raise ValueError("per-symbol spread, slippage and commission assumptions are required")
     rows = {}
+    source_by_timeframe = {}
     for tf in ("M5", "M15", "H1"):
         if tf == "M5":
             query = """
-                SELECT open_time, open, high, low, close, volume FROM candles
+                SELECT open_time, open, high, low, close, volume, data_source
+                FROM candles
                 WHERE symbol_name = :symbol AND timeframe = :timeframe
                   AND is_closed = true AND open_time >= :start AND open_time < :end
                 ORDER BY open_time ASC
             """
         else:
-            # Pre-period closed HTF bars are needed for indicator warm-up.
+            # Keep a bounded warm-up immediately BEFORE the requested period,
+            # then include every closed HTF candle INSIDE the requested period.
+            # Limiting the whole query to the latest 300 bars before :end silently
+            # discarded early-period HTF context on long backtests.
             query = """
-                SELECT open_time, open, high, low, close, volume FROM (
-                    SELECT open_time, open, high, low, close, volume FROM candles
+                WITH warmup AS (
+                    SELECT open_time, open, high, low, close, volume, data_source
+                    FROM candles
                     WHERE symbol_name = :symbol AND timeframe = :timeframe
-                      AND is_closed = true AND open_time < :end
+                      AND is_closed = true AND open_time < :start
                     ORDER BY open_time DESC LIMIT 300
-                ) history ORDER BY open_time ASC
+                ), period AS (
+                    SELECT open_time, open, high, low, close, volume, data_source
+                    FROM candles
+                    WHERE symbol_name = :symbol AND timeframe = :timeframe
+                      AND is_closed = true AND open_time >= :start AND open_time < :end
+                )
+                SELECT * FROM warmup
+                UNION ALL
+                SELECT * FROM period
+                ORDER BY open_time ASC
             """
         result = await db.execute(text(query), {
             "symbol": symbol, "timeframe": tf, "start": start, "end": end
         })
         rows[tf] = result.mappings().all()
+        source_by_timeframe[tf] = {
+            str(row.get("data_source") or "LEGACY").upper() for row in rows[tf]
+        }
+        if len(source_by_timeframe[tf]) != 1:
+            raise ValueError(
+                f"{tf} candles are empty or mix data sources: "
+                f"{sorted(source_by_timeframe[tf])}"
+            )
+    all_sources = set().union(*source_by_timeframe.values())
+    if len(all_sources) != 1:
+        raise ValueError(
+            "M5/M15/H1 candles must use the same data source; "
+            f"found {sorted(all_sources)}"
+        )
+    data_source = next(iter(all_sources))
     specs_result = await db.execute(text("""
         SELECT digits, point, tick_size, tick_value, volume_min, volume_max,
                volume_step, stops_level_points, contract_size
@@ -210,7 +240,7 @@ async def run_symbol_historical_report(
         "period": {"start": m5.iloc[0]["open_time"].isoformat(),
                    "end": m5.iloc[-1]["open_time"].isoformat()},
         "data": {"m5_bars": len(m5), "m15_bars": len(rows["M15"]),
-                 "h1_bars": len(rows["H1"]), "source": "closed MT5-synced candles"},
+                 "h1_bars": len(rows["H1"]), "source": data_source},
         "contract_specs": dict(specs),
         "cost_assumptions": dict(costs),
         "full_period": {"metrics": full.metrics, "trades": list(full.trades),
