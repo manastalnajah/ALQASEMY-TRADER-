@@ -427,6 +427,7 @@ async def process_candles_background_task(
                 "c": candle.close,
                 "v": candle.volume,
                 "ic": getattr(candle, "is_closed", True),
+                "ds": "MT5",
             } for candle in req.candles]
 
             chunk_size = 100
@@ -436,9 +437,9 @@ async def process_candles_background_task(
                     INSERT INTO candles (
                         symbol_name, timeframe, open_time,
                         open, high, low, close, volume,
-                        is_closed, created_at
+                        is_closed, data_source, created_at
                     )
-                    VALUES (:sym, :tf, :ot, :o, :h, :l, :c, :v, :ic, NOW())
+                    VALUES (:sym, :tf, :ot, :o, :h, :l, :c, :v, :ic, :ds, NOW())
                     ON CONFLICT (symbol_name, timeframe, open_time)
                     DO UPDATE SET
                         open = EXCLUDED.open,
@@ -446,7 +447,8 @@ async def process_candles_background_task(
                         low = EXCLUDED.low,
                         close = EXCLUDED.close,
                         volume = EXCLUDED.volume,
-                        is_closed = EXCLUDED.is_closed
+                        is_closed = EXCLUDED.is_closed,
+                        data_source = EXCLUDED.data_source
                 """), chunk)
             await db.commit()
 
