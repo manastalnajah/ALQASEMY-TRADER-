@@ -99,6 +99,16 @@ async def process_new_command(
     6. تشغيل محرك المخاطر (يحدد lot_size النهائي).
     7. حفظ الأمر في قاعدة البيانات.
     """
+    # Central fail-closed gate: applies to every caller (EA evaluator and control API).
+    if not getattr(config, "enable_new_trade_commands", False):
+        system_logger.warning(
+            "New trade command rejected: ENABLE_NEW_TRADE_COMMANDS is disabled"
+        )
+        raise HTTPException(
+            status_code=423,
+            detail="New trade commands are disabled by server safety control",
+        )
+
     command.symbol = command.symbol.upper()
     command.order_type = command.order_type.upper()
     command.account_id = account_id
