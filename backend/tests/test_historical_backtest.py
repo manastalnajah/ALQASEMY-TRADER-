@@ -1,6 +1,8 @@
 import pytest
 from datetime import datetime, timezone
-from app.services.historical_backtest import validate_closed_bars, build_consensus_signals
+from app.services.historical_backtest import (
+    validate_closed_bars, build_consensus_signals, resolve_historical_data_source,
+)
 
 
 def _bars(start, count, minutes, base=1.1):
@@ -48,3 +50,42 @@ def test_replay_requires_symbol_point_specification():
             _bars(start, 60, 5), _bars(start, 60, 15),
             _bars(start, 60, 60), "EURUSD", 0.0001, point=0.0,
         )
+
+
+
+def test_historical_replay_requires_one_matching_source_across_timeframes():
+    rows = {
+        "M5": [{"data_source": "DUKASCOPY"}],
+        "M15": [{"data_source": "DUKASCOPY"}],
+        "H1": [{"data_source": "DUKASCOPY"}],
+    }
+    assert resolve_historical_data_source(rows) == "DUKASCOPY"
+
+
+def test_historical_replay_rejects_mixed_sources_within_timeframe():
+    rows = {
+        "M5": [{"data_source": "MT5"}, {"data_source": "DUKASCOPY"}],
+        "M15": [{"data_source": "MT5"}],
+        "H1": [{"data_source": "MT5"}],
+    }
+    with pytest.raises(ValueError, match="mix data sources"):
+        resolve_historical_data_source(rows)
+
+
+def test_historical_replay_rejects_source_mismatch_across_timeframes():
+    rows = {
+        "M5": [{"data_source": "MT5"}],
+        "M15": [{"data_source": "MT5"}],
+        "H1": [{"data_source": "DUKASCOPY"}],
+    }
+    with pytest.raises(ValueError, match="same data source"):
+        resolve_historical_data_source(rows)
+
+
+def test_historical_replay_treats_unlabelled_legacy_rows_consistently():
+    rows = {
+        "M5": [{"data_source": None}],
+        "M15": [{"data_source": None}],
+        "H1": [{"data_source": None}],
+    }
+    assert resolve_historical_data_source(rows) == "LEGACY"
