@@ -213,6 +213,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: metaquotes-demo-eurusd-pnl-baseline
-          path: reports/local_historical_backtests/EURUSD_M5_LOCAL_20251201_20260101.json
+          path: backend/reports/local_historical_backtests/EURUSD_M5_LOCAL_20251201_20260101.json
           if-no-files-found: error
           retention-days: 30
