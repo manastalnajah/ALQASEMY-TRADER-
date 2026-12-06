@@ -1,7 +1,7 @@
-"""Import a prepared historical OHLCV CSV into the existing candles table.
+"""Stream Dukascopy BID/ASK CSV files into the existing candles table.
 
-The importer streams and validates the source file, then bulk-upserts bounded
-batches. Run it as an operator task, never inside the live trading request path.
+Canonical OHLC is BID for backward compatibility with the live strategy code.
+Separate bid_* and ask_* columns retain both quote sides for realistic research.
 """
 from __future__ import annotations
 
@@ -11,22 +11,45 @@ import csv
 import os
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from itertools import zip_longest
 from pathlib import Path
 from typing import Iterator
 
 UPSERT_SQL = """
-INSERT INTO candles
-    (id, symbol_name, timeframe, open_time, open, high, low, close, volume, is_closed)
-VALUES
-    (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, $8, TRUE)
+INSERT INTO candles (
+    id, symbol_name, timeframe, open_time,
+    open, high, low, close, volume,
+    bid_open, bid_high, bid_low, bid_close,
+    ask_open, ask_high, ask_low, ask_close, is_closed
+) VALUES (
+    uuid_generate_v4(), $1, $2, $3,
+    $4, $5, $6, $7, $8,
+    $9, $10, $11, $12,
+    $13, $14, $15, $16, TRUE
+)
 ON CONFLICT (symbol_name, timeframe, open_time) DO UPDATE SET
     open = EXCLUDED.open,
     high = EXCLUDED.high,
     low = EXCLUDED.low,
     close = EXCLUDED.close,
     volume = EXCLUDED.volume,
+    bid_open = EXCLUDED.bid_open,
+    bid_high = EXCLUDED.bid_high,
+    bid_low = EXCLUDED.bid_low,
+    bid_close = EXCLUDED.bid_close,
+    ask_open = COALESCE(EXCLUDED.ask_open, candles.ask_open),
+    ask_high = COALESCE(EXCLUDED.ask_high, candles.ask_high),
+    ask_low = COALESCE(EXCLUDED.ask_low, candles.ask_low),
+    ask_close = COALESCE(EXCLUDED.ask_close, candles.ask_close),
     is_closed = TRUE
 """
+
+_SENTINEL = object()
+
+
+def _normalise_row(row: dict[str, str]) -> dict[str, str]:
+    return {(key or "").strip().lower(): (value or "").strip()
+            for key, value in row.items()}
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -42,12 +65,17 @@ def parse_timestamp(value: str) -> datetime:
 
 
 def parse_row(row: dict[str, str], symbol: str, timeframe: str):
-    timestamp = row.get("time") or row.get("Time") or row.get("Date") or row.get("timestamp")
+    row = _normalise_row(row)
+    timestamp = (row.get("time") or row.get("date") or row.get("timestamp")
+                 or row.get("datetime") or row.get("gmt time"))
     try:
         open_time = parse_timestamp(timestamp or "")
-        prices = [Decimal(str(row[name]).strip()) for name in ("open", "high", "low", "close")]
-        volume_raw = row.get("volume") or row.get("Volume") or row.get("tick_volume") or "0"
-        volume = int(Decimal(str(volume_raw).strip() or "0"))
+        prices = [Decimal(row[name]) for name in ("open", "high", "low", "close")]
+        volume_raw = row.get("volume") or row.get("tick_volume") or "0"
+        volume_decimal = Decimal(volume_raw or "0")
+        if not volume_decimal.is_finite() or volume_decimal < 0:
+            raise ValueError("volume must be finite and non-negative")
+        volume = int(volume_decimal)
     except (KeyError, InvalidOperation, ValueError, TypeError) as exc:
         raise ValueError(f"invalid candle row: {row}") from exc
 
@@ -56,46 +84,85 @@ def parse_row(row: dict[str, str], symbol: str, timeframe: str):
         raise ValueError("OHLC prices must be finite and positive")
     if high < max(opening, closing, low) or low > min(opening, closing, high):
         raise ValueError("inconsistent OHLC range")
-    if volume < 0:
-        raise ValueError("volume cannot be negative")
     return (symbol, timeframe, open_time, opening, high, low, closing, volume)
 
 
-def iter_csv_batches(path: Path, symbol: str, timeframe: str,
-                     batch_size: int) -> Iterator[list[tuple]]:
-    """Yield chronological batches without loading a multi-year CSV into RAM."""
+def _iter_reader(reader, symbol: str, timeframe: str):
+    previous = None
+    count = 0
+    for raw in reader:
+        item = parse_row(raw, symbol, timeframe)
+        stamp = item[2]
+        if previous is not None and stamp <= previous:
+            reason = "duplicate" if stamp == previous else "out-of-order"
+            raise ValueError(f"{reason} candle timestamp in CSV")
+        previous = stamp
+        count += 1
+        yield item
+    if count == 0:
+        raise ValueError("CSV contains no candles")
+
+
+def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
+                     timeframe: str, batch_size: int) -> Iterator[list[tuple]]:
+    """Merge BID/ASK streams by timestamp, with bounded memory and strict alignment."""
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if not reader.fieldnames:
-            raise ValueError("CSV has no header")
-        fields = {name.strip() for name in reader.fieldnames}
-        if not {"open", "high", "low", "close"}.issubset(fields):
-            raise ValueError("CSV must contain open, high, low, close columns")
-        batch = []
-        previous = None
-        count = 0
-        for raw in reader:
-            item = parse_row(raw, symbol, timeframe)
-            stamp = item[2]
-            if previous is not None and stamp <= previous:
-                reason = "duplicate" if stamp == previous else "out-of-order"
-                raise ValueError(f"{reason} candle timestamp in CSV")
-            previous = stamp
-            batch.append(item)
-            count += 1
-            if len(batch) >= batch_size:
+
+    with bid_path.open("r", encoding="utf-8-sig", newline="") as bid_handle:
+        bid_reader = csv.DictReader(bid_handle)
+        if not bid_reader.fieldnames:
+            raise ValueError("BID CSV has no header")
+        bid_fields = {name.strip().lower() for name in bid_reader.fieldnames}
+        if not {"open", "high", "low", "close"}.issubset(bid_fields):
+            raise ValueError("BID CSV must contain open, high, low, close columns")
+
+        if ask_path:
+            ask_handle = ask_path.open("r", encoding="utf-8-sig", newline="")
+        else:
+            ask_handle = None
+
+        try:
+            ask_reader = csv.DictReader(ask_handle) if ask_handle else None
+            if ask_reader:
+                if not ask_reader.fieldnames:
+                    raise ValueError("ASK CSV has no header")
+                ask_fields = {name.strip().lower() for name in ask_reader.fieldnames}
+                if not {"open", "high", "low", "close"}.issubset(ask_fields):
+                    raise ValueError("ASK CSV must contain open, high, low, close columns")
+
+            bid_iter = _iter_reader(bid_reader, symbol, timeframe)
+            ask_iter = _iter_reader(ask_reader, symbol, timeframe) if ask_reader else None
+            batch = []
+            pairs = zip_longest(bid_iter, ask_iter, fillvalue=_SENTINEL) if ask_iter else (
+                (bid, None) for bid in bid_iter
+            )
+            count = 0
+            for bid, ask in pairs:
+                if bid is _SENTINEL or ask is _SENTINEL:
+                    raise ValueError("BID and ASK CSV files have different row counts")
+                if ask is not None and bid[2] != ask[2]:
+                    raise ValueError(
+                        f"BID/ASK timestamp mismatch: {bid[2].isoformat()} != "
+                        f"{ask[2].isoformat()}"
+                    )
+                ask_prices = ask[3:7] if ask else (None, None, None, None)
+                batch.append((*bid, *bid[3:7], *ask_prices))
+                count += 1
+                if len(batch) >= batch_size:
+                    yield batch
+                    batch = []
+            if batch:
                 yield batch
-                batch = []
-        if batch:
-            yield batch
-        if count == 0:
-            raise ValueError("CSV contains no candles")
+            if count == 0:
+                raise ValueError("BID CSV contains no candles")
+        finally:
+            if ask_handle:
+                ask_handle.close()
 
 
-async def import_csv(database_url: str, path: Path, symbol: str,
-                     timeframe: str, batch_size: int) -> int:
+async def import_csv(database_url: str, bid_path: Path, ask_path: Path | None,
+                     symbol: str, timeframe: str, batch_size: int) -> int:
     try:
         import asyncpg
     except ImportError as exc:
@@ -105,8 +172,9 @@ async def import_csv(database_url: str, path: Path, symbol: str,
     connection = await asyncpg.connect(url)
     try:
         total = 0
-        for batch in iter_csv_batches(path, symbol, timeframe, batch_size):
-            await connection.executemany(UPSERT_SQL, batch)
+        for batch in iter_csv_batches(bid_path, ask_path, symbol, timeframe, batch_size):
+            async with connection.transaction():
+                await connection.executemany(UPSERT_SQL, batch)
             total += len(batch)
         return total
     finally:
@@ -115,24 +183,29 @@ async def import_csv(database_url: str, path: Path, symbol: str,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", required=True, type=Path)
+    parser.add_argument("--bid-csv", "--csv", dest="bid_csv", required=True, type=Path)
+    parser.add_argument("--ask-csv", type=Path,
+                        help="Optional aligned ASK export; timestamps must match BID exactly")
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--timeframe", required=True,
                         choices=("M1", "M5", "M15", "M30", "H1", "H4", "D1"))
     parser.add_argument("--batch-size", type=int, default=1000)
     args = parser.parse_args()
 
-    if args.batch_size < 1 or not args.csv.is_file():
-        parser.error("batch-size must be positive and --csv must exist")
+    if args.batch_size < 1 or not args.bid_csv.is_file():
+        parser.error("batch-size must be positive and --bid-csv must exist")
+    if args.ask_csv and not args.ask_csv.is_file():
+        parser.error("--ask-csv must exist when supplied")
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         parser.error("DATABASE_URL environment variable is required")
 
     symbol = args.symbol.strip().upper()
     count = asyncio.run(import_csv(
-        database_url, args.csv, symbol, args.timeframe, args.batch_size
+        database_url, args.bid_csv, args.ask_csv, symbol, args.timeframe, args.batch_size
     ))
-    print(f"Imported/upserted {count} {symbol} {args.timeframe} candles")
+    print(f"Imported/upserted {count} {symbol} {args.timeframe} BID candles"
+          + (" with aligned ASK quotes" if args.ask_csv else " (ASK not supplied)"))
 
 
 if __name__ == "__main__":
