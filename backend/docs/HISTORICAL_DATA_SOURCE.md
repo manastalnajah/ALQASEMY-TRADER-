@@ -74,7 +74,7 @@ Repeat for XAUUSD and GBPUSD. The old `--csv` option remains an alias for
 historical spread information.
 
 The importer:
-- streams bounded batches; it does not load a multi-year file into memory;
+- streams bounded batches from plain `.csv` or compressed `.csv.gz` files; it does not load a multi-year file into memory;
 - accepts common case variants such as `Open` and `open`, and timestamp
   headers including `Gmt time`, `Date`, `time`, and `timestamp`;
 - parses ISO-8601 timestamps, Unix epoch seconds, and Unix epoch milliseconds
