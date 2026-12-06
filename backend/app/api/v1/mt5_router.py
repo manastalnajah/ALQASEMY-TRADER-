@@ -20,7 +20,7 @@ from fastapi import (
 )
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from database import AsyncSessionLocal, get_db
 from app.config import config
@@ -94,6 +94,19 @@ def _authorize(x_mt5_key: Optional[str]):
             raise HTTPException(500, "Server misconfigured: no API key set")
         if not x_mt5_key or x_mt5_key not in valid_keys:
             raise HTTPException(401, "Invalid or missing MT5 authentication key")
+
+
+class TPExtensionReport(BaseModel):
+    """EA report for a completed trailing take-profit extension."""
+
+    account_number: int = Field(gt=0)
+    ea_id: str = Field(min_length=1, max_length=128)
+    magic: int
+    position_identifier: int = Field(gt=0)
+    symbol: str = Field(min_length=1, max_length=64)
+    tp_extension_count: int = Field(ge=1)
+    old_tp: float = Field(gt=0)
+    new_tp: float = Field(gt=0)
 
 
 # =====================================================================
@@ -682,6 +695,72 @@ async def sync_positions(
         await db.rollback()
         logger.exception("Sync positions failed: %s", exc)
         raise HTTPException(500, "Sync positions failed")
+# =====================================================================
+# Position take-profit extension reporting
+# =====================================================================
+
+@router.post("/positions/tp-extension")
+async def report_tp_extension(
+    report: TPExtensionReport,
+    x_mt5_key: Optional[str] = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Persist EA-side trailing-TP extensions. The account/EA pair is checked
+    before accepting the event; the event key makes retries idempotent.
+    """
+    _authorize(x_mt5_key)
+    try:
+        account = (await db.execute(text("""
+            SELECT 1
+            FROM trading_accounts
+            WHERE account_number = :account_number
+              AND ea_id = :ea_id
+            LIMIT 1
+        """), {
+            "account_number": report.account_number,
+            "ea_id": report.ea_id,
+        })).first()
+        if not account:
+            raise HTTPException(404, "Trading account not found for this EA")
+
+        await db.execute(text("""
+            INSERT INTO position_tp_extensions (
+                account_number, ea_id, magic, position_identifier,
+                symbol, tp_extension_count, old_tp, new_tp, reported_at
+            ) VALUES (
+                :account_number, :ea_id, :magic, :position_identifier,
+                :symbol, :tp_extension_count, :old_tp, :new_tp, NOW()
+            )
+            ON CONFLICT (
+                account_number, ea_id, position_identifier,
+                tp_extension_count, new_tp
+            ) DO NOTHING
+        """), {
+            "account_number": report.account_number,
+            "ea_id": report.ea_id,
+            "magic": report.magic,
+            "position_identifier": report.position_identifier,
+            "symbol": report.symbol.upper(),
+            "tp_extension_count": report.tp_extension_count,
+            "old_tp": report.old_tp,
+            "new_tp": report.new_tp,
+        })
+        await db.commit()
+        return {
+            "status": "success",
+            "position_identifier": report.position_identifier,
+            "tp_extension_count": report.tp_extension_count,
+        }
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as exc:
+        await db.rollback()
+        logger.exception("TP extension report failed: %s", exc)
+        raise HTTPException(500, "TP extension report failed") from exc
+
+
 # =====================================================================
 # 6. Pending Orders Sync
 # =====================================================================
