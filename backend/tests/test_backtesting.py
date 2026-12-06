@@ -85,3 +85,53 @@ def test_walk_forward_is_disjoint():
 def test_invalid_risk_rejected():
     b=make_bars([(100,101,99,100),(100,101,99,100)])
     with pytest.raises(ValueError): run_backtest(b,[None,None],cfg(risk_pct=0))
+
+
+def test_daily_loss_cutoff_blocks_entries_until_next_utc_day():
+    bars = [
+        {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":101,"low":97,"close":100},
+        {"time":"2026-01-01T00:10:00Z","open":100,"high":101,"low":97,"close":100},
+        {"time":"2026-01-02T00:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-02T00:05:00Z","open":100,"high":101,"low":99,"close":100},
+    ]
+    signals = [
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        None,
+    ]
+    result = run_backtest(
+        bars, signals,
+        cfg(risk_pct=2, daily_loss_limit_pct=3, max_drawdown_pct=10),
+    )
+    assert result.metrics["daily_loss_halt_days"] == 1
+    assert len(result.trades) == 3
+    assert result.trades[2]["signal_time"] == bars[3]["time"]
+
+
+def test_max_drawdown_halt_prevents_further_entries():
+    bars = make_bars([
+        (100,101,99,100), (100,101,97,100), (100,101,97,100),
+        (100,101,99,100), (100,101,99,100),
+    ])
+    signals = [
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        {"direction":"BUY","stop_distance":2,"target_distance":10},
+        None,
+    ]
+    result = run_backtest(
+        bars, signals,
+        cfg(risk_pct=2, daily_loss_limit_pct=100, max_drawdown_pct=3),
+    )
+    assert result.metrics["max_drawdown_halted"] is True
+    assert len(result.trades) == 2
+
+
+def test_invalid_capital_protection_thresholds_are_rejected():
+    bars = make_bars([(100,101,99,100), (100,101,99,100)])
+    with pytest.raises(ValueError, match="daily loss"):
+        run_backtest(bars, [None,None], cfg(daily_loss_limit_pct=0))
