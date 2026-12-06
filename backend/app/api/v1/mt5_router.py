@@ -1028,6 +1028,11 @@ async def get_pending_commands(
     if not account_number or account_number <= 0:
         raise HTTPException(400, "account_number مطلوب")
 
+    # Fail closed at the delivery boundary as well as command creation.
+    # This prevents legacy/pending commands from reaching EA while trading is disabled.
+    if not getattr(config, "enable_new_trade_commands", False):
+        return []
+
     try:
         repo = TradeRepository(db)
         commands = await repo.get_pending_commands(
@@ -1086,6 +1091,14 @@ async def acknowledge_command(
     تأكيد استلام أمر فتح صفقة.
     """
     _authorize(x_mt5_key)
+
+    # A previously queued command must not be ACKed/executed after the
+    # central new-trade safety gate has been switched off.
+    if not getattr(config, "enable_new_trade_commands", False):
+        raise HTTPException(
+            status_code=423,
+            detail="New trade commands are disabled by server safety control",
+        )
 
     try:
         row = (await db.execute(text("""
