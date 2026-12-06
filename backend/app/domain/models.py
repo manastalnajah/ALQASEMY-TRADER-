@@ -254,6 +254,16 @@ class Candle(Base):
     close = Column(Numeric, nullable=False)
     volume = Column(BigInteger, nullable=False)
 
+    # Historical quote provenance. Canonical OHLC remains BID for compatibility.
+    bid_open = Column(Numeric, nullable=True)
+    bid_high = Column(Numeric, nullable=True)
+    bid_low = Column(Numeric, nullable=True)
+    bid_close = Column(Numeric, nullable=True)
+    ask_open = Column(Numeric, nullable=True)
+    ask_high = Column(Numeric, nullable=True)
+    ask_low = Column(Numeric, nullable=True)
+    ask_close = Column(Numeric, nullable=True)
+
     # ✅ إضافة is_closed لتمييز الشمعة المغلقة عن الحالية
     is_closed = Column(
         Boolean,
