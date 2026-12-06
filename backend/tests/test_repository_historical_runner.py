@@ -30,6 +30,24 @@ def test_local_runner_requires_symbol_specific_contract_and_cost_values(tmp_path
     assert loaded["EURUSD"]["commission_per_lot_round_turn"] == 7.0
 
 
+def test_local_runner_derives_spread_when_profile_omits_it(tmp_path):
+    profile = {
+        "symbols": {
+            "EURUSD": {
+                "point": 0.00001, "tick_size": 0.00001, "tick_value_per_lot": 1.0,
+                "volume_min": 0.01, "volume_max": 500.0, "volume_step": 0.01,
+                "slippage_price_per_side": 0.0, "commission_per_lot_round_turn": 0.0,
+                "max_volume": 2.0,
+            }
+        }
+    }
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    loaded = _load_profile(path, ("EURUSD",))
+    assert "spread_price" not in loaded["EURUSD"]
+    assert loaded["EURUSD"]["max_volume"] == 2.0
+
+
 def test_local_runner_rejects_missing_broker_values(tmp_path):
     path = tmp_path / "profile.json"
     path.write_text('{"symbols":{"EURUSD":{"point":0.00001}}}', encoding="utf-8")
