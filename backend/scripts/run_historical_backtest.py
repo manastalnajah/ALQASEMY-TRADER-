@@ -3,11 +3,12 @@
 Example:
   python scripts/run_historical_backtest.py \
     --symbols EURUSD,GBPUSD --start 2021-01-01T00:00:00Z \
-    --end 2026-01-01T00:00:00Z --spread-price 0.00012 \
-    --slippage-price 0.00002 --commission-per-lot-round-turn 7.0
+    --end 2026-01-01T00:00:00Z --costs-json broker_costs.json
 
-Cost values are price units except commission, which is account currency per lot.
-Use broker-specific values; do not reuse EURUSD assumptions for GBPUSD or XAUUSD.
+broker_costs.json must contain separate spread_price, slippage_price, and
+commission_per_lot_round_turn values for each symbol. Price costs are in price
+units; commission is account currency per lot. Never reuse one symbol's costs
+for another symbol.
 """
 from __future__ import annotations
 
@@ -65,13 +66,14 @@ def parse_args():
 
 async def main():
     args = parse_args()
-    from database import AsyncSessionLocal
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     try:
         costs_by_symbol = json.loads(args.costs_json.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise SystemExit(f"Cannot read --costs-json: {exc}")
+    if not isinstance(costs_by_symbol, dict):
+        raise SystemExit("--costs-json must contain a JSON object keyed by symbol")
     required_costs = {"spread_price", "slippage_price", "commission_per_lot_round_turn"}
     normalized_costs = {str(k).upper(): v for k, v in costs_by_symbol.items()}
     for symbol in args.symbols:
@@ -86,6 +88,7 @@ async def main():
             if not math.isfinite(value) or value < 0:
                 raise SystemExit(f"{key} for {symbol} must be finite and non-negative")
             symbol_costs[key] = value
+    from database import AsyncSessionLocal
     failures = []
     async with AsyncSessionLocal() as db:
         for symbol in args.symbols:
