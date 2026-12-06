@@ -65,7 +65,7 @@ jobs:
                   for line, row in enumerate(reader, 2):
                       row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
                       t = stamp(row["timestamp"])
-                      assert dt.datetime(year, 1, 1, tzinfo=dt.timezone.utc) <= t < dt.datetime(year + 1, 1, 1, tzinfo=dt.timezone.utc), f"{path}:{line}: timestamp outside {year}"
+                      assert dt.datetime(year, 1, 1, tzinfo=dt.timezone.utc) <= t < dt.datetime(year + 1, 1, 1, tzinfo=dt.timezone.utc), f"{path}:{line}: timestamp outside {year}: raw={row['timestamp']!r}, parsed={t.isoformat()}"
                       assert previous is None or t > previous, f"{path}:{line}: duplicate/out-of-order timestamp {t.isoformat()}"
                       prices = [float(row[k]) for k in ("open", "high", "low", "close")]
                       assert all(math.isfinite(x) and x > 0 for x in prices), f"{path}:{line}: invalid/non-positive OHLC"
