@@ -558,7 +558,8 @@ double SymbolSetting(string symbol, double goldValue, double eurValue)
 {
    string s = Canonical(symbol);
    if(s == "XAUUSD") return goldValue;
-   if(s == "EURUSD") return eurValue;
+   // GBPUSD deliberately inherits EURUSD thresholds until separately calibrated.
+   if(s == "EURUSD" || s == "GBPUSD") return eurValue;
    return 0.0;
 }
 
@@ -571,7 +572,8 @@ bool SymbolSettingBool(string symbol, bool goldValue, bool eurValue)
 {
    string s = Canonical(symbol);
    if(s == "XAUUSD") return goldValue;
-   if(s == "EURUSD") return eurValue;
+   // GBPUSD deliberately inherits EURUSD switches until separately calibrated.
+   if(s == "EURUSD" || s == "GBPUSD") return eurValue;
    return false;
 }
 
