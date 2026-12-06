@@ -1,0 +1,232 @@
+{
+  "source": "Dukascopy public historical data feed via dukascopy-node 1.52.0",
+  "symbols": [
+    "EURUSD",
+    "GBPUSD",
+    "XAUUSD"
+  ],
+  "timeframe": "M1",
+  "date_range_utc": "[2020-01-01, 2026-01-01)",
+  "sides": [
+    "BID",
+    "ASK"
+  ],
+  "files": [
+    {
+      "path": "data/dukascopy/eurusd/2020/eurusd_m1_ask_2020.csv.gz",
+      "bytes": 3583094,
+      "sha256": "7bcdd95bd53510358abc89984bb7a010a6ff5d57c646ea855601d7561164848a",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2020/eurusd_m1_bid_2020.csv.gz",
+      "bytes": 3581530,
+      "sha256": "324d7f36030b41f0a8799253f18e6daac97d52be60a770ba12ad0bf6ebd7b9ed",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2021/eurusd_m1_ask_2021.csv.gz",
+      "bytes": 3425967,
+      "sha256": "d55b9761b2262cddb70755d7594e21e73863905202d11e0992ebcc8deaf3d123",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2021/eurusd_m1_bid_2021.csv.gz",
+      "bytes": 3421126,
+      "sha256": "39929baa02c669e19464ddc21e41d56767f0230d1e004c7dcc8484058aa44510",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2022/eurusd_m1_ask_2022.csv.gz",
+      "bytes": 3689319,
+      "sha256": "40b27d97ac4747a97bea333843868817e5263e3138c458f69c72b017ffd96e3a",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2022/eurusd_m1_bid_2022.csv.gz",
+      "bytes": 3681680,
+      "sha256": "19a7ff4431f576ab857612fbf16eedeee61d0fb5c15a9ae0e3b4867958dc683f",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2023/eurusd_m1_ask_2023.csv.gz",
+      "bytes": 3498197,
+      "sha256": "55d8825866ee781649d987d047241974407a4ff91ce5ea2500c3cea7c772ca02",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2023/eurusd_m1_bid_2023.csv.gz",
+      "bytes": 3493401,
+      "sha256": "e3feada207afec5ddcbb2aefcd460c8f8006a3da631133888ffcc8906a0b2d33",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2024/eurusd_m1_ask_2024.csv.gz",
+      "bytes": 3386424,
+      "sha256": "5f0ff899a29322218a452245ef802e160ba59b9a02dc7d6a6ae1d9fb4b30c515",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2024/eurusd_m1_bid_2024.csv.gz",
+      "bytes": 3384294,
+      "sha256": "1e055e3b9c1cf006fb1877d86bfd59ae8e064039cf425723f2a12a036be797db",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2025/eurusd_m1_ask_2025.csv.gz",
+      "bytes": 3591972,
+      "sha256": "9f85429a33f33a6c2d5bce783a1e34101dda05233f18fc5d532659f30dee0f24",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/eurusd/2025/eurusd_m1_bid_2025.csv.gz",
+      "bytes": 3592087,
+      "sha256": "7b64d59c3d353e7d58118700fd934bc9a03b441b0a51827cc50a999e43f1ff02",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2020/gbpusd_m1_ask_2020.csv.gz",
+      "bytes": 3785001,
+      "sha256": "f243bfd693edcd376bb69af2a545f64ca1e43aba67370c83d732def26eb70ac0",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2020/gbpusd_m1_bid_2020.csv.gz",
+      "bytes": 3786855,
+      "sha256": "2aae2b67ba975cf1849cc0a92c044e5b02c8da45ce68497c448687ca6b50cf59",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2021/gbpusd_m1_ask_2021.csv.gz",
+      "bytes": 3592094,
+      "sha256": "88cf236cd610f1d7693b1e336082390804a33f2c46fa313c16e827c7a7187475",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2021/gbpusd_m1_bid_2021.csv.gz",
+      "bytes": 3591374,
+      "sha256": "54bba15c680573f669ad143933334cafa5929b51e519d8a4fb56233a9b3ce4e1",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2022/gbpusd_m1_ask_2022.csv.gz",
+      "bytes": 3803647,
+      "sha256": "eb82849941f42d6e73e8f30367190a619b76b23ef7ef9c16956c2f224220c442",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2022/gbpusd_m1_bid_2022.csv.gz",
+      "bytes": 3804871,
+      "sha256": "d9aa2152050b5fdd6c2ffac08494f4306012339ffe0203c191420857a57fcd98",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2023/gbpusd_m1_ask_2023.csv.gz",
+      "bytes": 3647003,
+      "sha256": "ec44ff3f8cd1355e04e619467630601899cb826b1812835706b264134401279e",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2023/gbpusd_m1_bid_2023.csv.gz",
+      "bytes": 3643897,
+      "sha256": "dfefd8030701f58ceea000a12313d7519b9d37eb0c42de0d9d04054e8f308fa8",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2024/gbpusd_m1_ask_2024.csv.gz",
+      "bytes": 3533338,
+      "sha256": "12b21e392a21c39a4ee394d4e4fd6b1ae5f4de23a5faef10e4a9f94d01f24d0a",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2024/gbpusd_m1_bid_2024.csv.gz",
+      "bytes": 3531495,
+      "sha256": "e8b45d2133f66b1fa6edb5f42a1928ae0345c350b83e3fc780e7c6a09814ffa2",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2025/gbpusd_m1_ask_2025.csv.gz",
+      "bytes": 3642289,
+      "sha256": "8dfcc7e4dde542d30b7bf87f5fdb44f39f08da7d1fe58290c00f9194eccc0e33",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/gbpusd/2025/gbpusd_m1_bid_2025.csv.gz",
+      "bytes": 3644575,
+      "sha256": "0683c63452290ea37b13d21195d6f8911f4c572fa6225c231b98233798ab12eb",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2020/xauusd_m1_ask_2020.csv.gz",
+      "bytes": 4454643,
+      "sha256": "3b937819046da8befb0a0c17a0666185294433a537358bb387d024a51663eb6d",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2020/xauusd_m1_bid_2020.csv.gz",
+      "bytes": 4455645,
+      "sha256": "c2f87583d792b65d10fff5d0c982c39dcbbb6499fecd4e42b86fbe5bafab46d3",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2021/xauusd_m1_ask_2021.csv.gz",
+      "bytes": 4390853,
+      "sha256": "9f25debf8ebc2ef0b5505ac34f8c7c7678afd4bc25e001ce3f551955ee5147a1",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2021/xauusd_m1_bid_2021.csv.gz",
+      "bytes": 4384585,
+      "sha256": "71da0f4a14e0cdabb0026566d2f1e12f0ff1c2085912718dafcbc48c8e6df953",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2022/xauusd_m1_ask_2022.csv.gz",
+      "bytes": 4476684,
+      "sha256": "bb9dca836a5a8473142abc380b449656742680e9654714c5e8663a21fc3a60ed",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2022/xauusd_m1_bid_2022.csv.gz",
+      "bytes": 4481553,
+      "sha256": "6a4ce459f707e389f2e6952f3c75d02f6c3a478311f1fa4672695b6bd4011d53",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2023/xauusd_m1_ask_2023.csv.gz",
+      "bytes": 4257674,
+      "sha256": "c4ea01e8089c75d2643c594cf951a5731c26ed44ed29ec793d8e0b6113f097b7",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2023/xauusd_m1_bid_2023.csv.gz",
+      "bytes": 4252658,
+      "sha256": "d702245a73ab09f8a40de1cd16b7da5c5a7b2893297d468a60647e6a1a2b9783",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2024/xauusd_m1_ask_2024.csv.gz",
+      "bytes": 4501439,
+      "sha256": "04b85b26ddd55c4aeb4d77a2d227d4c949d21862e32deace1ebe198c83bf310a",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2024/xauusd_m1_bid_2024.csv.gz",
+      "bytes": 4490573,
+      "sha256": "34418b125bbc25c9ad5e8513a5eb8476b3b595210ea3da83f0854472bbdf7e76",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2025/xauusd_m1_ask_2025.csv.gz",
+      "bytes": 4674285,
+      "sha256": "a01f65b1d7859b66bf0536d4ea779921b0fa1d0efebd47753d65764bcf97ae6f",
+      "csv_header": "timestamp,open,high,low,close"
+    },
+    {
+      "path": "data/dukascopy/xauusd/2025/xauusd_m1_bid_2025.csv.gz",
+      "bytes": 4673783,
+      "sha256": "05fb8b5c3f80afa139cbd29987663943a14a5ec6aac86ad60e787ceb5d79b4b9",
+      "csv_header": "timestamp,open,high,low,close"
+    }
+  ]
+}\n
