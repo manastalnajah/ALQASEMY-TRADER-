@@ -29,6 +29,25 @@ The current archive is in `data/dukascopy/`:
 The local loader retains only the requested period plus the caller's warm-up window.
 M5/M15/H1 bars are derived locally; they are not uploaded to Supabase.
 
+## MetaQuotes-Demo spread calibration and provisional PnL baseline
+
+The EA v15.5 input `MaxSpreadPoints` is 300. The local historical runners now use
+that same 300-point entry filter. They measure spread from each paired historical
+ASK/BID quote rather than charging one constant spread twice. The PnL report also
+records mean, median, p90, p95, p99 and maximum observed spread for the tested window.
+If `spread_price` is omitted from a local profile, the runner derives its fallback
+from the median observed spread; execution still uses each bar's BID/ASK OHLC.
+
+The repository currently has a recorded MetaQuotes-Demo account snapshot (USD,
+DEMO, 1:100) and an EURUSD symbol-spec snapshot last synced on 2026-10-13. GBPUSD
+has no recorded symbol-spec row in that snapshot, so its PnL run is not fabricated.
+The CI baseline uses EURUSD specs from that snapshot, the EA v15.5 2% per-trade risk,
+5% daily loss and 10% drawdown settings, and a 2.0-lot symbol exposure cap.
+Commission and slippage are set to zero **only for a clearly labelled optimistic
+baseline**; this is not a fully cost-complete broker result. Historical quotes are
+Dukascopy, not MetaQuotes-Demo tick data, so the measured variable spread is a proxy,
+not the exact MetaQuotes server spread. Swap is not modeled.
+
 ## Broker profile is required
 
 From the `backend/` directory, create a private local copy of the template:
@@ -46,7 +65,8 @@ or the EA's corresponding `SymbolInfo*` values:
 
 Do not copy contract values between EURUSD, GBPUSD or another symbol. Tick value must
 be expressed in the account currency. The runner refuses missing or null required
-values rather than inventing broker assumptions. Keep the filled profile out of Git.
+contract and cost values rather than inventing broker assumptions. `spread_price` is
+optional when paired BID/ASK data exists; it is derived from the selected period. Keep the filled profile out of Git.
 
 ## First bounded run
 
@@ -81,7 +101,7 @@ These defaults match the current backend configuration defaults. Override them o
 when the target account's configured values differ:
 
 ```bash
---daily-loss-limit-pct 3.0 --max-drawdown-pct 10.0
+--daily-loss-limit-pct 5.0 --max-drawdown-pct 10.0
 ```
 
 The historical simulator measures these two limits from **closed/realized equity**.
