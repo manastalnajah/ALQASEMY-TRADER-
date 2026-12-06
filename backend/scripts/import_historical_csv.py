@@ -9,7 +9,7 @@ import argparse
 import asyncio
 import csv
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
 from pathlib import Path
@@ -54,9 +54,41 @@ def _normalise_row(row: dict[str, str]) -> dict[str, str]:
 
 
 def parse_timestamp(value: str) -> datetime:
-    raw = value.strip()
+    """Parse ISO-8601 or Unix epoch timestamps (seconds or milliseconds).
+
+    Dukascopy exports may encode candle times as Unix epoch milliseconds,
+    e.g. 1578010140000. Numeric values below the millisecond epoch range are
+    interpreted as epoch seconds. Naive ISO timestamps retain the historical
+    importer contract and are interpreted as UTC.
+    """
+    raw = str(value).strip()
     if not raw:
         raise ValueError("empty candle timestamp")
+
+    # Parse numeric epochs without routing them through fromisoformat().
+    # Decimal avoids float precision loss for millisecond timestamps.
+    try:
+        epoch_value = Decimal(raw)
+    except InvalidOperation:
+        epoch_value = None
+
+    if epoch_value is not None:
+        if not epoch_value.is_finite():
+            raise ValueError(f"invalid numeric candle timestamp: {value!r}")
+        # Current epoch milliseconds are ~1e12; epoch seconds are ~1e9.
+        epoch_seconds = (
+            epoch_value / Decimal(1000)
+            if abs(epoch_value) >= Decimal("100000000000")
+            else epoch_value
+        )
+        try:
+            micros = int(epoch_seconds * Decimal(1_000_000))
+            return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(
+                microseconds=micros
+            )
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(f"candle timestamp is outside datetime range: {value!r}") from exc
+
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
     stamp = datetime.fromisoformat(raw)
