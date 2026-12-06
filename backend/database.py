@@ -2,7 +2,7 @@
 # database.py
 # النسخة: 2.1.0
 # ------------------------------------------------------------
-# - إدارة اتصال Async مع Supabase (PgBouncer في transaction mode)
+# - إدارة اتصال Async مع Supabase PostgreSQL عبر asyncpg
 # - Pool محسّن لـ Render (avoid timeouts)
 # - Diagnostic logs للجداول المُسجَّلة
 # ============================================================
@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import declarative_base
 
+from database_url import normalize_async_database_url
+
 from app.logging.logger import system_logger
 
 
@@ -25,11 +27,12 @@ from app.logging.logger import system_logger
 # Environment
 # ============================================================
 
-load_dotenv(override=True)
+load_dotenv(override=False)
 
-DATABASE_URL = os.getenv("SUPABASE_DB_URL")
-if not DATABASE_URL:
+_RAW_DATABASE_URL = os.getenv("SUPABASE_DB_URL")
+if not _RAW_DATABASE_URL:
     raise ValueError("SUPABASE_DB_URL is required")
+DATABASE_URL = normalize_async_database_url(_RAW_DATABASE_URL)
 
 
 # ============================================================
@@ -37,8 +40,8 @@ if not DATABASE_URL:
 # ============================================================
 
 # Pool settings — تُضبط عبر Environment Variables في Render
-POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
-MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "20"))
+POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "3"))
+MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "2"))
 POOL_TIMEOUT = int(os.getenv("DB_POOL_TIMEOUT", "30"))
 POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "900"))
 ECHO_SQL = os.getenv("DB_ECHO", "false").lower() == "true"
@@ -56,11 +59,10 @@ engine = create_async_engine(
     pool_timeout=POOL_TIMEOUT,
 
     # ========================================================
-    # Supabase PgBouncer في Transaction Mode
+    # Supabase connection compatibility (asyncpg)
     # --------------------------------------------------------
     # - prepared_statement_cache_size=0:
-    #   يمنع asyncpg من إعادة استخدام prepared statements
-    #   عبر جلسات PgBouncer المختلفة.
+    #   يبقي إعدادات الاتصال متوافقة مع transaction poolers.
     #
     # - statement_cache_size=0:
     #   يمنع تخزين prepared statements محليًا.

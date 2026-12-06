@@ -62,6 +62,7 @@ async def _load_candles(
         FROM candles
         WHERE symbol_name = :symbol
           AND timeframe = :timeframe
+          AND is_closed = true
         ORDER BY open_time DESC
         LIMIT :limit
     """), {
@@ -198,7 +199,9 @@ async def analyze_symbol(
     # 4. مواصفات الرمز
     # --------------------------------------------------------
     spec = (await db.execute(text("""
-        SELECT point, digits, tick_size, tick_value
+        SELECT point, digits, tick_size, tick_value, contract_size,
+               volume_min, volume_max, volume_step, stops_level_points,
+               freeze_level_points
         FROM symbol_specs
         WHERE symbol = :symbol
     """), {"symbol": symbol})).mappings().first()
@@ -249,9 +252,15 @@ async def analyze_symbol(
         "ma_14": _get_last_val(ma14),
         "ma_14_prev": _get_last_val(ma14_prev),
         "point": float(spec["point"]),
-        # ✅ مواصفات الرمز (مشتركة بين الحسابات)
         "tick_size": tick_size_val,
         "tick_value": tick_value_val,
+        "digits": int(spec["digits"]),
+        "contract_size": float(spec["contract_size"]),
+        "volume_min": float(spec["volume_min"]),
+        "volume_max": float(spec["volume_max"]),
+        "volume_step": float(spec["volume_step"]),
+        "stops_level_points": int(spec["stops_level_points"]),
+        "freeze_level_points": int(spec["freeze_level_points"]),
     }
 
     # --------------------------------------------------------
@@ -265,32 +274,56 @@ async def analyze_symbol(
         # ✅ جديد: رأس المال لكل حساب
         market_for_account["balance"] = float(account.get("balance") or 0.0)
         market_for_account["equity"] = float(account.get("equity") or 0.0)
-        market_for_account["currency"] = str(account.get("currency") or "USD")
+        market_for_account["currency"] = str(account.get("currency") or "")
+
+        quote = (await db.execute(text("""
+            SELECT bid, ask, quote_time
+            FROM market_quotes
+            WHERE account_number = :account
+              AND ea_id = :ea_id
+              AND symbol = :symbol
+              AND quote_time >= NOW() - INTERVAL '15 seconds'
+            ORDER BY quote_time DESC
+            LIMIT 1
+        """), {
+            "account": int(account["account_number"]),
+            "ea_id": str(account["ea_id"] or ""),
+            "symbol": symbol,
+        })).mappings().first()
+        if not quote or float(spec["point"]) <= 0:
+            system_logger.warning(
+                "🛑 %s account %s: missing/stale live quote; consensus entry blocked",
+                symbol, account["account_number"],
+            )
+            continue
+        bid, ask = float(quote["bid"]), float(quote["ask"])
+        if bid <= 0 or ask < bid:
+            continue
+        market_for_account["bid"] = bid
+        market_for_account["ask"] = ask
+        market_for_account["spread_points"] = (ask - bid) / float(spec["point"])
 
         account_id = str(account["id"])
 
-        for strategy_name in config.enabled_strategies:
-            result = await evaluate_and_execute_strategy(
-                db,
-                account_id,
-                strategy_name,
-                market_for_account,
-            )
+        result = await evaluate_and_execute_strategy(
+            db,
+            account_id,
+            "",
+            market_for_account,
+        )
 
-            if result.get("decision") in VALID_DECISIONS:
-                system_logger.info(
-                    "🎯 Account %s | MTF %s H1=%s M15=%s M5=%s -> %s %s",
-                    account["account_number"],
-                    symbol,
-                    market_bias,
-                    confirmation["bullish"] and "BUY" or (
-                        confirmation["bearish"] and "SELL" or "NEUTRAL"
-                    ),
-                    config.entry_timeframe,
-                    strategy_name,
-                    result,
-                )
-                break
+        if result.get("decision") in VALID_DECISIONS:
+            system_logger.info(
+                "🎯 Account %s | MTF %s H1=%s M15=%s M5=%s -> %s",
+                account["account_number"],
+                symbol,
+                market_bias,
+                confirmation["bullish"] and "BUY" or (
+                    confirmation["bearish"] and "SELL" or "NEUTRAL"
+                ),
+                config.entry_timeframe,
+                result,
+            )
 
 
 async def run_cycle():

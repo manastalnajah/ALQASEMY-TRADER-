@@ -1,0 +1,106 @@
+name: Backend validation
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: alqasemy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d alqasemy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SUPABASE_DB_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/alqasemy_test
+      HISTORICAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alqasemy_test
+      MT5_API_KEY: ci-test-key
+      REQUIRE_MT5_API_KEY: "true"
+      CONTROL_API_KEY: ci-control-key
+      REQUIRE_CONTROL_API_KEY: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+      - name: Compile Python sources
+        run: python -m compileall -q app
+      - name: Run test suite
+        run: PYTHONPATH=. pytest -q
+
+  live-db-health:
+    name: Check deployed backend database connectivity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe deployed backend health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://alqasemy-trader.onrender.com/health"
+          BODY="$(mktemp)"
+          STATUS="000"
+          for attempt in 1 2 3 4 5; do
+            STATUS="$(curl --silent --show-error --max-time 45 \
+              --output "$BODY" --write-out '%{http_code}' "$URL" || true)"
+            if [ "$STATUS" = "200" ]; then
+              break
+            fi
+            echo "Health probe attempt $attempt returned HTTP $STATUS"
+            sleep 10
+          done
+          echo "HTTP status: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "Backend health endpoint did not return HTTP 200."
+            head -c 1000 "$BODY" || true
+            exit 1
+          fi
+          python - "$BODY" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              payload = json.load(stream)
+
+          print("Health response:", json.dumps(payload, ensure_ascii=False))
+          if payload.get("status") != "healthy":
+              raise SystemExit("FAIL: backend status is not healthy")
+          if payload.get("database") != "connected":
+              raise SystemExit(
+                  "FAIL: deployed backend did not confirm a live database connection; "
+                  f"database={payload.get('database')!r}"
+              )
+          if payload.get("workers_enabled") is not False or payload.get("workers") != []:
+              raise SystemExit("FAIL: trading workers are not confirmed disabled")
+          print("PASS: deployed backend confirms PostgreSQL connectivity and no trading workers.")
+          PY

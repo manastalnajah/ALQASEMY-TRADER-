@@ -1,0 +1,68 @@
+# EURUSD / GBPUSD broker profile and historical report gate
+
+Branch: `fix/integration-contracts`
+
+## Profile template
+
+Start with `backend/config/historical_broker_profile.template.json`. It deliberately
+contains null values: it is a checklist, not a broker quote and not valid input
+for a backtest until populated from the target broker.
+
+Record the exact broker name, MT5 server, account currency and account type.
+For each of EURUSD and GBPUSD, capture the broker's exact symbol name (including
+suffixes), digits, point, tick size, tick value in account currency, contract
+size, minimum/maximum volume, volume step, stops level and freeze level.
+
+Obtain these contract values from the target MT5 terminal's Symbol Specification
+and the corresponding `SymbolInfo*` properties. The backend already exposes
+`POST /api/v1/mt5/specs/sync` for EA-originated symbol specification updates.
+Do not substitute generic Forex defaults or reuse one symbol's tick value,
+volume limits, or precision for the other.
+
+## Execution-cost assumptions
+
+For each symbol, record:
+- full spread in price units (not points);
+- adverse slippage per side in price units;
+- round-turn commission per 1.0 lot in account currency;
+- long/short swap and triple-swap weekday for a separate financing-aware
+  evaluation.
+
+The current historical simulator accepts spread, slippage and round-turn
+commission. It does not model swap/financing and it uses the current
+`symbol_specs` values for the whole historical period. Reports must state
+these limitations.
+
+## Data and report readiness gate
+
+A quantitative report may run only after all of the following are verified:
+1. Dukascopy BID and ASK M1 files are complete for the requested period and
+   pass timestamp alignment, OHLC and spread checks.
+2. The paired candles are imported into PostgreSQL after the required additive
+   migrations have been reviewed and applied.
+3. Complete M5, M15 and H1 candles are aggregated from the same labelled source.
+4. The broker's EURUSD and GBPUSD `symbol_specs` rows are present and valid.
+5. Per-symbol spread, slippage and commission assumptions are approved and
+   recorded; no illustrative sample values are used.
+6. The report runner creates one independent report per symbol, followed by
+   chronological walk-forward folds.
+
+Run the report CLI from `backend` only after a PostgreSQL connection and all
+readiness checks above are available. The CLI writes to
+`reports/historical_backtests/`; no report should be described as actual until
+its JSON output and input metadata have been inspected.
+
+## Current blockers (do not bypass)
+
+- The Dukascopy download is still running in GitHub Actions; no completed dataset
+  or import is asserted yet.
+- This repository branch does not contain a configured production database
+  connection, and no database credentials are stored in GitHub.
+- No verified broker contract values or per-symbol execution costs have yet
+  been supplied.
+- The complete EA v15.5 source is not present in this repository tree; the
+  checked-in EA source is v11. Do not treat it as v15.5 or use its values.
+
+No Demo or live execution is authorized by this preparation. Keep all account
+execution disabled until the historical reports, walk-forward review, and a
+separately approved Demo test are complete.

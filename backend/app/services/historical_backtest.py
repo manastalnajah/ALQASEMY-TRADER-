@@ -1,0 +1,316 @@
+"""Historical MT5-candle replay using the production five-layer consensus.
+
+This module is read-only: it loads closed OHLC bars and symbol contract specs,
+replays signals on expanding prefixes, and never creates trading commands.
+Historical spread/slippage/commission must be supplied per symbol.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+from typing import Mapping
+
+import pandas as pd
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.indicators.atr import calculate_atr
+from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
+from app.services.consensus_engine import evaluate_consensus
+from app.services.market_structure_engine import MarketStructureEngine
+from app.services.quant_analyzer import QuantAnalyzer
+from app.services.strategy_layers import evaluate_strategy_layers
+
+
+_TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
+
+
+def _utc(value):
+    stamp = pd.Timestamp(value)
+    if stamp.tzinfo is None:
+        return stamp.tz_localize("UTC")
+    return stamp.tz_convert("UTC")
+
+
+def validate_closed_bars(rows, timeframe: str):
+    """Normalize and validate MT5 bars; reject duplicates, disorder and bad OHLC."""
+    if timeframe not in _TIMEFRAME_MINUTES:
+        raise ValueError(f"unsupported timeframe: {timeframe}")
+    frame = pd.DataFrame([dict(row) for row in rows])
+    required = {"open_time", "open", "high", "low", "close"}
+    if frame.empty or not required.issubset(frame.columns):
+        raise ValueError("historical candle set is empty or missing OHLC fields")
+    frame["open_time"] = frame["open_time"].map(_utc)
+    for key in ("open", "high", "low", "close"):
+        frame[key] = pd.to_numeric(frame[key], errors="coerce")
+    if "volume" not in frame:
+        frame["volume"] = 0
+    frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce").fillna(0)
+    quote_columns = [
+        "bid_open", "bid_high", "bid_low", "bid_close",
+        "ask_open", "ask_high", "ask_low", "ask_close",
+    ]
+    present_quote_columns = [key for key in quote_columns if key in frame.columns]
+    if present_quote_columns and len(present_quote_columns) != len(quote_columns):
+        raise ValueError("historical BID/ASK data must include all eight OHLC fields")
+    if present_quote_columns:
+        complete_quotes = frame[quote_columns].notna().all(axis=1)
+        any_quote_value = frame[quote_columns].notna().any(axis=1)
+        if any_quote_value.any() and not complete_quotes.all():
+            raise ValueError("historical BID/ASK coverage is incomplete within timeframe")
+        if complete_quotes.all():
+            for key in quote_columns:
+                frame[key] = pd.to_numeric(frame[key], errors="coerce")
+            quote_prices = frame[quote_columns]
+            if quote_prices.isna().any().any() or (quote_prices <= 0).any().any():
+                raise ValueError("non-positive or non-numeric historical BID/ASK OHLC")
+            for side in ("bid", "ask"):
+                opening, high, low, closing = (
+                    frame[f"{side}_{part}"] for part in ("open", "high", "low", "close")
+                )
+                invalid_side = (high < pd.concat([opening, closing, low], axis=1).max(axis=1)) | (
+                    low > pd.concat([opening, closing, high], axis=1).min(axis=1)
+                )
+                if invalid_side.any():
+                    raise ValueError(f"inconsistent historical {side.upper()} OHLC")
+            for part in ("open", "high", "low", "close"):
+                if (frame[f"ask_{part}"] < frame[f"bid_{part}"]).any():
+                    raise ValueError("historical ASK quote below BID quote")
+    frame = frame.sort_values("open_time").reset_index(drop=True)
+    if frame["open_time"].duplicated().any():
+        raise ValueError("duplicate candle timestamps")
+    prices = frame[["open", "high", "low", "close"]]
+    if prices.isna().any().any() or (prices <= 0).any().any():
+        raise ValueError("non-positive or non-numeric OHLC")
+    invalid = (frame["high"] < frame[["open", "close", "low"]].max(axis=1)) | (
+        frame["low"] > frame[["open", "close", "high"]].min(axis=1)
+    )
+    if invalid.any():
+        raise ValueError("inconsistent OHLC range")
+    frame["close_time"] = frame["open_time"] + pd.to_timedelta(
+        _TIMEFRAME_MINUTES[timeframe], unit="m"
+    )
+    return frame
+
+
+def resolve_historical_data_source(rows_by_timeframe):
+    """Require non-empty, source-homogeneous and matching M5/M15/H1 datasets."""
+    source_by_timeframe = {}
+    for timeframe in ("M5", "M15", "H1"):
+        rows = rows_by_timeframe.get(timeframe) or []
+        sources = {
+            str(row.get("data_source") or "LEGACY").upper() for row in rows
+        }
+        if len(sources) != 1:
+            raise ValueError(
+                f"{timeframe} candles are empty or mix data sources: "
+                f"{sorted(sources)}"
+            )
+        source_by_timeframe[timeframe] = sources.pop()
+    if len(set(source_by_timeframe.values())) != 1:
+        raise ValueError(
+            "M5/M15/H1 candles must use the same data source; "
+            f"found {source_by_timeframe}"
+        )
+    return source_by_timeframe["M5"]
+
+
+def _as_candles(frame):
+    base_fields = {"open_time", "open", "high", "low", "close", "volume"}
+    quote_fields = {
+        "bid_open", "bid_high", "bid_low", "bid_close",
+        "ask_open", "ask_high", "ask_low", "ask_close",
+    }
+    candles = []
+    for row in frame.to_dict("records"):
+        item = {
+            key: (value.isoformat() if key == "open_time"
+                  else float(value) if key != "volume" else int(value))
+            for key, value in row.items() if key in base_fields
+        }
+        for key in quote_fields:
+            value = row.get(key)
+            if value is not None and not pd.isna(value):
+                item[key] = float(value)
+        candles.append(item)
+    return candles
+
+
+def build_consensus_signals(m5_rows, m15_rows, h1_rows, symbol: str,
+                            spread_price: float, point: float, max_spread_points: float = 350.0,
+                            atr_sl_multiplier: float = 1.5, reward_risk: float = 2.0):
+    """Generate a signal only after each M5 close, using only then-closed HTF bars."""
+    if spread_price < 0 or atr_sl_multiplier <= 0 or reward_risk <= 0:
+        raise ValueError("invalid spread or stop configuration")
+    m5 = validate_closed_bars(m5_rows, "M5")
+    m15 = validate_closed_bars(m15_rows, "M15")
+    h1 = validate_closed_bars(h1_rows, "H1")
+    if point <= 0:
+        raise ValueError("symbol point specification is required")
+    quant = QuantAnalyzer()
+    structure_engine = MarketStructureEngine(quant)
+    signals = [None] * len(m5)
+    spread_points_by_bar = []
+    for i in range(len(m5)):
+        current = m5.iloc[i]
+        decision_time = current["close_time"]
+        closed_m15 = m15[m15["close_time"] <= decision_time].tail(150)
+        closed_h1 = h1[h1["close_time"] <= decision_time].tail(150)
+        window_m5 = m5.iloc[max(0, i - 149):i + 1]
+        if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
+            continue
+        candles_m5 = _as_candles(window_m5)
+        candles_m15 = _as_candles(closed_m15)
+        candles_h1 = _as_candles(closed_h1)
+        closes = [float(x) for x in window_m5["close"]]
+        quant_report = quant.analyze_single_asset(closes)
+        structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
+        market = {
+            "symbol": symbol, "timeframe": "M5", "candles": candles_m5,
+            "candles_m15": candles_m15, "candles_h1": candles_h1,
+            "spread_points": (
+                (float(current["ask_open"]) - float(current["bid_open"])) / point
+                if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
+                else spread_price / point
+            ),
+            "max_spread_points": max_spread_points,
+        }
+        candle_time = current["open_time"].isoformat()
+        snapshot = f"{symbol}|M5|{candle_time}"
+        votes = evaluate_strategy_layers(market, structure, quant_report, snapshot, candle_time)
+        consensus = evaluate_consensus(votes)
+        if not consensus.approved:
+            continue
+        atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
+        if pd.isna(atr) or atr <= 0:
+            continue
+        distance = atr * atr_sl_multiplier
+        signals[i] = {
+            "direction": consensus.direction,
+            "stop_distance": distance,
+            "target_distance": distance * reward_risk,
+            "consensus_snapshot": snapshot,
+        }
+    return signals
+
+
+async def run_symbol_historical_report(
+    db: AsyncSession, *, symbol: str, start: datetime, end: datetime,
+    costs: Mapping[str, float], initial_balance: float = 10000.0,
+    risk_pct: float = 0.5, train_size: int = 2000, test_size: int = 500,
+):
+    """Run one isolated symbol/date report and chronological walk-forward folds.
+
+    costs requires spread_price, slippage_price and commission_per_lot_round_turn.
+    The database candle table contains MT5 OHLC but no historical bid/ask stream;
+    spread_price is therefore an explicit conservative assumption, not observed data.
+    """
+    symbol = symbol.upper().strip()
+    if not symbol or start >= end:
+        raise ValueError("symbol and valid date range are required")
+    required_costs = {"spread_price", "slippage_price", "commission_per_lot_round_turn"}
+    if not required_costs.issubset(costs):
+        raise ValueError("per-symbol spread, slippage and commission assumptions are required")
+    rows = {}
+    for tf in ("M5", "M15", "H1"):
+        if tf == "M5":
+            query = """
+                SELECT open_time, open, high, low, close, volume, data_source,
+                           bid_open, bid_high, bid_low, bid_close,
+                           ask_open, ask_high, ask_low, ask_close
+                FROM candles
+                WHERE symbol_name = :symbol AND timeframe = :timeframe
+                  AND is_closed = true AND open_time >= :start AND open_time < :end
+                ORDER BY open_time ASC
+            """
+        else:
+            # Keep a bounded warm-up immediately BEFORE the requested period,
+            # then include every closed HTF candle INSIDE the requested period.
+            # Limiting the whole query to the latest 300 bars before :end silently
+            # discarded early-period HTF context on long backtests.
+            query = """
+                WITH warmup AS (
+                    SELECT open_time, open, high, low, close, volume, data_source,
+                           bid_open, bid_high, bid_low, bid_close,
+                           ask_open, ask_high, ask_low, ask_close
+                    FROM candles
+                    WHERE symbol_name = :symbol AND timeframe = :timeframe
+                      AND is_closed = true AND open_time < :start
+                    ORDER BY open_time DESC LIMIT 300
+                ), period AS (
+                    SELECT open_time, open, high, low, close, volume, data_source,
+                           bid_open, bid_high, bid_low, bid_close,
+                           ask_open, ask_high, ask_low, ask_close
+                    FROM candles
+                    WHERE symbol_name = :symbol AND timeframe = :timeframe
+                      AND is_closed = true AND open_time >= :start AND open_time < :end
+                )
+                SELECT * FROM warmup
+                UNION ALL
+                SELECT * FROM period
+                ORDER BY open_time ASC
+            """
+        result = await db.execute(text(query), {
+            "symbol": symbol, "timeframe": tf, "start": start, "end": end
+        })
+        rows[tf] = result.mappings().all()
+    data_source = resolve_historical_data_source(rows)
+    specs_result = await db.execute(text("""
+        SELECT digits, point, tick_size, tick_value, volume_min, volume_max,
+               volume_step, stops_level_points, contract_size
+        FROM symbol_specs WHERE symbol = :symbol LIMIT 1
+    """), {"symbol": symbol})
+    specs = specs_result.mappings().first()
+    if not specs:
+        raise ValueError(f"missing broker symbol_specs for {symbol}")
+    if any(float(specs[k] or 0) <= 0 for k in
+           ("point", "tick_size", "tick_value", "volume_min", "volume_max", "volume_step")):
+        raise ValueError(f"incomplete broker contract specifications for {symbol}")
+    m5 = validate_closed_bars(rows["M5"], "M5")
+    if len(m5) < train_size + test_size + 2:
+        raise ValueError(f"not enough M5 bars for requested walk-forward: {len(m5)}")
+    signals = build_consensus_signals(
+        rows["M5"], rows["M15"], rows["H1"], symbol,
+        float(costs["spread_price"]), point=float(specs["point"]),
+    )
+    bars = _as_candles(m5)
+    cfg = BacktestConfig(
+        initial_balance=initial_balance, risk_pct=risk_pct,
+        tick_size=float(specs["tick_size"]), tick_value=float(specs["tick_value"]),
+        volume_min=float(specs["volume_min"]), volume_max=float(specs["volume_max"]),
+        volume_step=float(specs["volume_step"]), max_volume=float(specs["volume_max"]),
+        spread=float(costs["spread_price"]), slippage=float(costs["slippage_price"]),
+        commission_per_lot_round_turn=float(costs["commission_per_lot_round_turn"]),
+    )
+    full = run_backtest(bars, signals, cfg)
+    folds = []
+    for fold in walk_forward_splits(len(bars), train_size, test_size):
+        lo, hi = fold["test_start"], fold["test_end"]
+        test_bars = bars[lo:hi]
+        test_signals = signals[lo:hi]
+        fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
+        result = run_backtest(test_bars, test_signals, fold_cfg)
+        folds.append({
+            **fold, "test_start_time": test_bars[0]["open_time"],
+            "test_end_time": test_bars[-1]["open_time"],
+            "metrics": result.metrics, "trade_count": len(result.trades),
+        })
+    return {
+        "symbol": symbol, "timeframe": "M5",
+        "period": {"start": m5.iloc[0]["open_time"].isoformat(),
+                   "end": m5.iloc[-1]["open_time"].isoformat()},
+        "data": {"m5_bars": len(m5), "m15_bars": len(rows["M15"]),
+                 "h1_bars": len(rows["H1"]), "source": data_source},
+        "contract_specs": dict(specs),
+        "cost_assumptions": dict(costs),
+        "full_period": {"metrics": full.metrics, "trades": list(full.trades),
+                        "equity_curve": list(full.equity_curve)},
+        "walk_forward": {"fold_count": len(folds), "folds": folds},
+        "limitations": [
+            "Complete historical BID/ASK OHLC is used for executable-side fills; if quote-side data is absent, spread_price is an explicit fallback assumption.",
+            "BID/ASK OHLC is bar-level data, not tick-by-tick execution replay.",
+            "Current symbol_specs are used for the selected historical period.",
+            "Swap/financing is not modeled by the OHLC backtester.",
+            "Walk-forward folds are chronological out-of-sample slices; no parameter optimizer is run.",
+        ],
+    }

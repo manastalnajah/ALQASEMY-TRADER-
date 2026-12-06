@@ -9,7 +9,7 @@
 # ============================================================
 
 import logging
-from datetime import date
+from datetime import date, timezone
 import datetime as dt
 
 from sqlalchemy import text
@@ -41,10 +41,14 @@ class PerformanceService:
                     SELECT id, balance, equity
                     FROM trading_accounts
                     WHERE account_number = :account_number
+                      AND ea_id = :ea_id
                 """)
                 result = await db.execute(
                     query_account,
-                    {"account_number": int(request_data.account_number)},
+                    {
+                        "account_number": int(request_data.account_number),
+                        "ea_id": request_data.ea_id,
+                    },
                 )
                 account = result.fetchone()
 
@@ -71,11 +75,11 @@ class PerformanceService:
                     try:
                         if deal.open_time:
                             open_dt = dt.datetime.fromtimestamp(
-                                int(deal.open_time)
+                                int(deal.open_time), tz=timezone.utc
                             )
                         if deal.close_time:
                             close_dt = dt.datetime.fromtimestamp(
-                                int(deal.close_time)
+                                int(deal.close_time), tz=timezone.utc
                             )
                     except Exception as dt_error:
                         logger.error(
@@ -98,7 +102,9 @@ class PerformanceService:
                         "profit": float(deal.profit),
                         "commission": float(deal.commission),
                         "swap": float(deal.swap),
-                        "magic": request_data.magic,
+                        "magic": (
+                            deal.magic if deal.magic is not None else request_data.magic
+                        ),
                         "comment": deal.comment or "",
                         "open_time": open_dt,
                         "close_time": close_dt,

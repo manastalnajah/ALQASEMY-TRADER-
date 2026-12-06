@@ -1,0 +1,116 @@
+name: Download Dukascopy historical candles
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+    paths:
+      - .github/workflows/download-dukascopy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dukascopy-history-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/integration-contracts
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download BID and ASK M1 candles from Dukascopy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p data/dukascopy
+          RAW_DIR="$RUNNER_TEMP/dukascopy-raw"
+          CACHE_DIR="$RUNNER_TEMP/dukascopy-cache"
+          mkdir -p "$RAW_DIR" "$CACHE_DIR"
+
+          for SYMBOL in eurusd gbpusd xauusd; do
+            for YEAR in 2020 2021 2022 2023 2024 2025; do
+              NEXT_YEAR=$((YEAR + 1))
+              for SIDE in bid ask; do
+                echo "Downloading $SYMBOL M1 $SIDE $YEAR"
+                npx --yes dukascopy-node@1.52.0 \
+                  -i "$SYMBOL" \
+                  -from "$YEAR-01-01" \
+                  -to "$NEXT_YEAR-01-01" \
+                  -t m1 -p "$SIDE" -f csv \
+                  -dir "$RAW_DIR" \
+                  -fn "${SYMBOL}_m1_${SIDE}_${YEAR}" \
+                  --batch-size 5 --batch-pause 1500 --retries 3 \
+                  --cache --cache-path "$CACHE_DIR"
+
+                CSV="$RAW_DIR/${SYMBOL}_m1_${SIDE}_${YEAR}.csv"
+                if [ ! -s "$CSV" ]; then
+                  echo "::error::Expected non-empty output not found: $CSV"
+                  find "$RAW_DIR" -maxdepth 1 -type f -printf '%f %s bytes\\n'
+                  exit 1
+                fi
+
+                DEST="data/dukascopy/${SYMBOL}/${YEAR}"
+                mkdir -p "$DEST"
+                gzip -9 -c "$CSV" > "$DEST/${SYMBOL}_m1_${SIDE}_${YEAR}.csv.gz"
+                test -s "$DEST/${SYMBOL}_m1_${SIDE}_${YEAR}.csv.gz"
+                rm -f "$CSV"
+              done
+            done
+          done
+
+      - name: Write dataset manifest
+        shell: bash
+        run: |
+          python - <<'PY'
+          import gzip, hashlib, json
+          from pathlib import Path
+          root = Path("data/dukascopy")
+          files = []
+          for path in sorted(root.rglob("*.csv.gz")):
+              with gzip.open(path, "rt", encoding="utf-8") as f:
+                  header = f.readline().strip()
+              files.append({
+                  "path": str(path),
+                  "bytes": path.stat().st_size,
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                  "csv_header": header,
+              })
+          if len(files) != 36:
+              raise SystemExit(f"Expected 36 symbol/year/side files, found {len(files)}")
+          (root / "manifest.json").write_text(json.dumps({
+              "source": "Dukascopy public historical data feed via dukascopy-node 1.52.0",
+              "symbols": ["EURUSD", "GBPUSD", "XAUUSD"],
+              "timeframe": "M1",
+              "date_range_utc": "[2020-01-01, 2026-01-01)",
+              "sides": ["BID", "ASK"],
+              "files": files,
+          }, indent=2) + "\\n", encoding="utf-8")
+          PY
+
+      - name: Commit dataset to integration branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/dukascopy
+          if git diff --cached --quiet; then
+            echo "No new historical data files to commit."
+            exit 0
+          fi
+          git commit -m "data: import Dukascopy M1 BID/ASK history 2020-2025"
+          # Rebase onto the latest branch head in case another project update landed during download.
+          git pull --rebase origin fix/integration-contracts
+          git push origin HEAD:fix/integration-contracts

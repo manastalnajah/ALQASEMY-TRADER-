@@ -1,0 +1,54 @@
+{
+  "profile_name": "MetaQuotes-Demo",
+  "broker_group": "MetaQuotes-Demo",
+  "mt5_server": "MetaQuotes-Demo",
+  "account_currency": null,
+  "account_type": null,
+  "symbols": {
+    "EURUSD": {
+      "broker_symbol": null,
+      "digits": null,
+      "point": null,
+      "tick_size": null,
+      "tick_value_per_lot": null,
+      "contract_size": null,
+      "volume_min": null,
+      "volume_max": null,
+      "volume_step": null,
+      "stops_level_points": null,
+      "freeze_level_points": null,
+      "spread_price": null,
+      "slippage_price_per_side": null,
+      "commission_per_lot_round_turn": null,
+      "swap_long_per_lot": null,
+      "swap_short_per_lot": null,
+      "triple_swap_day": null
+    },
+    "GBPUSD": {
+      "broker_symbol": null,
+      "digits": null,
+      "point": null,
+      "tick_size": null,
+      "tick_value_per_lot": null,
+      "contract_size": null,
+      "volume_min": null,
+      "volume_max": null,
+      "volume_step": null,
+      "stops_level_points": null,
+      "freeze_level_points": null,
+      "spread_price": null,
+      "slippage_price_per_side": null,
+      "commission_per_lot_round_turn": null,
+      "swap_long_per_lot": null,
+      "swap_short_per_lot": null,
+      "triple_swap_day": null
+    }
+  },
+  "_notes": {
+    "price_cost_units": "spread_price and slippage_price_per_side are price units, not points.",
+    "commission": "Account-currency amount per 1.0 lot round turn.",
+    "tick_value": "Must be the MT5 SYMBOL_TRADE_TICK_VALUE converted to account currency for the symbol and account.",
+    "source": "Populate contract fields from the target broker's MT5 Symbol Specification / EA SymbolInfo* values. Never copy values between symbols.",
+    "null_policy": "Null means unknown; do not run a quantitative report until all required fields and cost assumptions are verified."
+  }
+}

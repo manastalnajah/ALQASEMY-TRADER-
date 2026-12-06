@@ -1,0 +1,46 @@
+name: Diagnose deployed backend routes
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+    paths:
+      - ".github/workflows/backend-live-route-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  route-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe known FastAPI routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://alqasemy-trader.onrender.com"
+          for path in / /health /health/ /docs /openapi.json /api/health /api/v1/health /api/v1/mt5/specs/sync; do
+            body="$(mktemp)"
+            code="$(curl --silent --show-error --location --max-time 45 \
+              --output "$body" --write-out '%{http_code}' "$BASE$path" || true)"
+            echo "PATH=$path HTTP=$code"
+            head -c 350 "$body" | tr '\n' ' '
+            echo
+            if [ "$path" = "/health" ] && [ "$code" = "200" ]; then
+              python - "$body" <<'PY'
+          import json, sys
+          try:
+              payload=json.load(open(sys.argv[1], encoding="utf-8"))
+          except Exception as exc:
+              raise SystemExit(f"Health response is not JSON: {exc}")
+          print("HEALTH_JSON", json.dumps(payload, ensure_ascii=False))
+          if payload.get("database") != "connected":
+              raise SystemExit("Health route is reachable but database is not confirmed connected.")
+          if payload.get("workers_enabled") is not False or payload.get("workers") != []:
+              raise SystemExit("Trading workers are not explicitly confirmed disabled.")
+          print("LIVE_DATABASE_CONNECTION_CONFIRMED")
+          PY
+            fi
+          done

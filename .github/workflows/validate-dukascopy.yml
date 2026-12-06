@@ -1,0 +1,132 @@
+name: Validate Dukascopy historical dataset
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+    paths:
+      - ".github/workflows/validate-dukascopy.yml"
+      - "data/dukascopy/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/integration-contracts
+
+      - name: Validate manifest, hashes, gzip streams, CSV candles and BID/ASK alignment
+        shell: bash
+        run: |
+          python - <<'PY'
+          import csv, datetime as dt, gzip, hashlib, json, math
+          from itertools import zip_longest
+          from pathlib import Path
+
+          ROOT = Path("data/dukascopy")
+          manifest_path = ROOT / "manifest.json"
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          assert manifest["timeframe"] == "M1", manifest.get("timeframe")
+          assert manifest["symbols"] == ["EURUSD", "GBPUSD", "XAUUSD"]
+          assert manifest["sides"] == ["BID", "ASK"]
+          assert manifest["date_range_utc"] == "[2020-01-01, 2026-01-01)"
+          entries = manifest["files"]
+          assert len(entries) == 36, f"manifest has {len(entries)} entries, expected 36"
+          paths = [item["path"] for item in entries]
+          assert len(set(paths)) == 36, "duplicate manifest paths"
+
+          def stamp(value):
+              value = value.strip()
+              if value.isdecimal():
+                  number = int(value)
+                  parsed = dt.datetime.fromtimestamp(number / (1000 if number > 1e11 else 1), tz=dt.timezone.utc)
+              else:
+                  try:
+                      parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                  except ValueError:
+                      number = float(value)
+                      parsed = dt.datetime.fromtimestamp(number / (1000 if abs(number) > 1e11 else 1), tz=dt.timezone.utc)
+              if parsed.tzinfo is None:
+                  parsed = parsed.replace(tzinfo=dt.timezone.utc)
+              return parsed.astimezone(dt.timezone.utc)
+
+          def rows(path, symbol, side, year):
+              with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
+                  reader = csv.DictReader(stream)
+                  assert reader.fieldnames, f"{path}: missing CSV header"
+                  names = {name.strip().lower() for name in reader.fieldnames}
+                  assert {"timestamp", "open", "high", "low", "close"} <= names, f"{path}: unexpected columns {reader.fieldnames}"
+                  previous = None
+                  count = 0
+                  first = last = None
+                  for line, row in enumerate(reader, 2):
+                      row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
+                      t = stamp(row["timestamp"])
+                      assert dt.datetime(year, 1, 1, tzinfo=dt.timezone.utc) <= t < dt.datetime(year + 1, 1, 1, tzinfo=dt.timezone.utc), f"{path}:{line}: timestamp outside {year}: raw={row['timestamp']!r}, parsed={t.isoformat()}"
+                      assert previous is None or t > previous, f"{path}:{line}: duplicate/out-of-order timestamp {t.isoformat()}"
+                      prices = [float(row[k]) for k in ("open", "high", "low", "close")]
+                      assert all(math.isfinite(x) and x > 0 for x in prices), f"{path}:{line}: invalid/non-positive OHLC"
+                      o, h, l, c = prices
+                      assert h >= max(o, c, l) and l <= min(o, c, h), f"{path}:{line}: inconsistent OHLC"
+                      previous = t
+                      first = first or t
+                      last = t
+                      count += 1
+                      yield t, prices
+                  assert count > 0, f"{path}: empty CSV"
+                  rows.stats = (count, first, last)
+
+          lookup = {}
+          total_rows = 0
+          for item in entries:
+              path = Path(item["path"])
+              assert path.is_file(), f"missing file: {path}"
+              size = path.stat().st_size
+              assert size == item["bytes"], f"{path}: size {size} != manifest {item['bytes']}"
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              assert digest == item["sha256"], f"{path}: SHA-256 mismatch"
+              # Fully consume gzip stream and CSV parser to validate gzip CRC/trailer and every row.
+              parts = path.parts
+              symbol = parts[-3].upper()
+              year = int(parts[-2])
+              side = "ASK" if "_ask_" in path.name else "BID"
+              stream = rows(path, symbol, side, year)
+              count = sum(1 for _ in stream)
+              stats = rows.stats
+              total_rows += count
+              lookup[(symbol, year, side)] = (path, stats)
+              assert item["csv_header"] == "timestamp,open,high,low,close", f"{path}: manifest header mismatch"
+
+          expected = {(s, y, side) for s in ("EURUSD", "GBPUSD", "XAUUSD") for y in range(2020, 2026) for side in ("BID", "ASK")}
+          assert set(lookup) == expected, f"dataset matrix mismatch; missing={sorted(expected-set(lookup))}, extra={sorted(set(lookup)-expected)}"
+
+          pair_rows = 0
+          for symbol, year in sorted((s, y) for s in ("EURUSD", "GBPUSD", "XAUUSD") for y in range(2020, 2026)):
+              bid_path = lookup[(symbol, year, "BID")][0]
+              ask_path = lookup[(symbol, year, "ASK")][0]
+              bid_iter = rows(bid_path, symbol, "BID", year)
+              ask_iter = rows(ask_path, symbol, "ASK", year)
+              paired = 0
+              for b, a in zip_longest(bid_iter, ask_iter):
+                  assert b is not None and a is not None, f"{symbol} {year}: BID/ASK row count mismatch"
+                  bt, bp = b
+                  at, ap = a
+                  assert bt == at, f"{symbol} {year}: BID/ASK timestamp mismatch {bt} != {at}"
+                  assert all(ask >= bid for bid, ask in zip(bp, ap)), f"{symbol} {year} {bt}: ASK below BID"
+                  paired += 1
+              assert paired > 0
+              pair_rows += paired
+              bstats = lookup[(symbol, year, "BID")][1]
+              astats = lookup[(symbol, year, "ASK")][1]
+              print(f"PASS {symbol} {year}: {paired:,} aligned M1 rows; UTC {bstats[1].isoformat()} .. {bstats[2].isoformat()}")
+
+          print(f"\nVALIDATION PASSED: {len(entries)} files; {total_rows:,} CSV rows across both sides; {pair_rows:,} matched BID/ASK candles.")
+          print("Checks passed: manifest matrix, file sizes, SHA-256, gzip integrity, CSV schema, timestamp year/order/uniqueness, finite positive OHLC, OHLC consistency, BID/ASK count/time alignment, ASK >= BID.")
+          PY

@@ -381,6 +381,10 @@ class PositionsSyncRequest(BaseModel):
 
     magic: Optional[int] = None
 
+    # EA_POSITIONS_ONLY is a filtered snapshot and must never delete other
+    # magic numbers belonging to the same trading account.
+    sync_scope: str = Field(default="ALL_ACCOUNT_POSITIONS")
+
     positions: list[PositionItem] = Field(
         default_factory=list,
     )
@@ -396,6 +400,7 @@ class PendingOrderItem(BaseModel):
     """
 
     ticket: int
+    magic: Optional[int] = None
 
     symbol: str
 
@@ -426,6 +431,8 @@ class PendingOrdersSyncRequest(BaseModel):
     ea_id: str = ""
 
     magic: Optional[int] = None
+
+    sync_scope: str = Field(default="ALL_ACCOUNT_POSITIONS")
 
     orders: list[PendingOrderItem] = Field(
         default_factory=list,
@@ -718,3 +725,16 @@ class MessageResponse(BaseModel):
     success: bool
 
     message: Optional[str] = None
+
+
+class MarketQuoteItem(BaseModel):
+    account_number: int = Field(gt=0)
+    ea_id: str = Field(default="", max_length=128)
+    symbol: str = Field(min_length=1, max_length=32)
+    bid: float = Field(gt=0)
+    ask: float = Field(gt=0)
+    quote_time: datetime
+
+
+class MarketQuotesSyncRequest(BaseModel):
+    quotes: list[MarketQuoteItem] = Field(min_length=1, max_length=100)

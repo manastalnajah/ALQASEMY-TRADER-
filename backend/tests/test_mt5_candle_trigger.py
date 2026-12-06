@@ -1,0 +1,45 @@
+from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
+
+from app.api.v1.mt5_router import _latest_new_closed_candle
+
+
+def candle(minutes, is_closed):
+    return SimpleNamespace(
+        open_time=datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
+        + timedelta(minutes=minutes),
+        is_closed=is_closed,
+    )
+
+
+def test_ignores_current_forming_candle_and_returns_latest_new_closed():
+    forming = candle(10, False)
+    older_closed = candle(5, True)
+    newest_closed = candle(8, True)
+
+    result = _latest_new_closed_candle(
+        [older_closed, newest_closed, forming],
+        previous_latest_time=candle(4, True).open_time,
+    )
+
+    assert result is newest_closed
+
+
+def test_does_not_retrigger_historical_closed_candles():
+    latest_stored = candle(10, True).open_time
+
+    result = _latest_new_closed_candle(
+        [candle(5, True), candle(10, True), candle(11, False)],
+        previous_latest_time=latest_stored,
+    )
+
+    assert result is None
+
+
+def test_returns_none_when_batch_has_no_closed_candle():
+    result = _latest_new_closed_candle(
+        [candle(1, False), candle(2, False)],
+        previous_latest_time=None,
+    )
+
+    assert result is None

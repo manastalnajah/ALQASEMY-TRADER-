@@ -15,6 +15,9 @@ from app.config import config
 # 🚀 استدعاء المحركات المؤسسية
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.market_structure_engine import MarketStructureEngine
+from app.services.strategy_layers import evaluate_strategy_layers
+from app.services.consensus_engine import evaluate_consensus
+from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
 
 quant_analyzer = QuantAnalyzer()
 msce = MarketStructureEngine(quant_analyzer)
@@ -33,55 +36,33 @@ def _price(market_data: dict, decision: str) -> float:
 
 def _build_protection(market_data: dict, decision: str, entry: float, sl: float, tp: float):
     if sl > 0 and tp > 0:
-        calculated_sl, calculated_tp = sl, tp
-    else:
-        atr = _safe_float(market_data.get("atr"), 0.0)
-        symbol = str(market_data.get("symbol", "")).upper()
-        if atr <= 0: atr = 2.0 if "XAU" in symbol else 0.0030
+        return sl, tp
+    return build_atr_protection(
+        direction=decision,
+        entry=entry,
+        atr=_safe_float(market_data.get("atr"), 0.0),
+        atr_multiplier=float(getattr(config, "atr_sl_multiplier", 1.5)),
+        reward_risk=float(getattr(config, "reward_risk", 2.0)),
+        point=_safe_float(market_data.get("point"), 0.0),
+        stops_level_points=int(market_data.get("stops_level_points") or 0),
+        digits=int(market_data.get("digits", 0)),
+    )
 
-        risk_distance = atr * getattr(config, "atr_sl_multiplier", 1.5)
-        rr = getattr(config, "reward_risk", 1.5)
-
-        if decision.startswith("BUY"):
-            calculated_sl = entry - risk_distance
-            calculated_tp = entry + (risk_distance * rr)
-        elif decision.startswith("SELL"):
-            calculated_sl = entry + risk_distance
-            calculated_tp = entry - (risk_distance * rr)
-        else:
-            return 0.0, 0.0
-
-    # 🛡️ صمام الأمان الرياضي (Minimum Stop Loss Distance)
-    symbol = str(market_data.get("symbol", "")).upper()
-    point_size = 0.01 if "XAU" in symbol or "JPY" in symbol else 0.00001
-    
-    min_distance = 150.0 * point_size
-    current_distance = abs(entry - calculated_sl)
-
-    if current_distance < min_distance:
-        system_logger.warning(f"🛡️ Protection Adjusted: SL distance expanded to minimum safe distance for {symbol}.")
-        if decision.startswith("BUY"): calculated_sl = entry - min_distance
-        elif decision.startswith("SELL"): calculated_sl = entry + min_distance
-
-    return round(calculated_sl, 5), round(calculated_tp, 5)
 
 def _calculate_dynamic_lot(symbol: str, entry: float, sl: float, market_data: dict) -> float:
     balance = _safe_float(market_data.get("balance") or market_data.get("equity"))
-    if balance <= 0: return 0.0
-
-    risk_amount = balance * (getattr(config, "risk_per_trade_pct", 1.0) / 100.0)
-    sl_distance = abs(entry - sl)
-    if sl_distance <= 0: return 0.01
-
-    tick_size = _safe_float(market_data.get("tick_size"), 0.0)
-    tick_value = _safe_float(market_data.get("tick_value"), 0.0)
-
-    if tick_size > 0 and tick_value > 0:
-        lot_size = risk_amount / ((sl_distance / tick_size) * tick_value)
-    else:
-        lot_size = risk_amount / (sl_distance * (100 if "XAU" in symbol else 1000 if "JPY" in symbol else 100000))
-
-    return max(0.01, min(round(lot_size, 2), getattr(config, "max_symbol_exposure_lots", 5.0)))
+    return calculate_volume_by_risk(
+        balance=balance,
+        risk_pct=float(getattr(config, "risk_per_trade_pct", 0.5)),
+        entry=entry,
+        stop_loss=sl,
+        tick_size=_safe_float(market_data.get("tick_size"), 0.0),
+        tick_value=_safe_float(market_data.get("tick_value"), 0.0),
+        volume_min=_safe_float(market_data.get("volume_min"), 0.0),
+        volume_max=_safe_float(market_data.get("volume_max"), 0.0),
+        volume_step=_safe_float(market_data.get("volume_step"), 0.0),
+        max_volume=float(getattr(config, "max_symbol_exposure_lots", 1.0)),
+    )
 
 def calculate_rsi(prices: list, period: int = 14) -> float:
     if len(prices) < period + 1: return 50.0
@@ -204,53 +185,47 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
             return {"status": "managing", "decision": "HOLD", "message": "Managing existing open position"}
 
     try:
-        active_strategies = ["rsi_reversion", "golden_setup", "smart_limits"]
-        final_decision, final_result, executed_strategy = "HOLD", {}, ""
+        # The request candle must be the same closed candle loaded from storage.
+        last_candle = candles_list[-1] if candles_list else None
+        if not last_candle:
+            return {"status": "blocked", "decision": "HOLD", "message": "No closed entry candles"}
+        candle_time = str(last_candle.get("open_time") or "")
+        if not candle_time:
+            return {"status": "blocked", "decision": "HOLD", "message": "Closed candle timestamp missing"}
+        if candle_key and candle_key != candle_time:
+            return {"status": "ignored", "decision": "HOLD", "message": "Request candle does not match latest closed candle"}
 
-        for strat in active_strategies:
-            decision, result = "HOLD", {}
+        market_data["candles_h1"] = candles_h1
+        market_data["candles_m15"] = candles_m15
+        market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 350.0))
+        snapshot_id = f"{symbol}|{timeframe}|{candle_time}"
 
-            if strat == "smart_limits" and not getattr(config, "allow_smart_limits", True): continue
-            if strat == "golden_setup" and not getattr(config, "allow_golden_setup", True): continue
+        # Every analytical layer receives this exact closed-candle snapshot.
+        votes = evaluate_strategy_layers(
+            market=market_data,
+            structure=structure_report,
+            quant=quant_report,
+            snapshot_id=snapshot_id,
+            candle_time=candle_time,
+        )
+        consensus = evaluate_consensus(votes)
+        if not consensus.approved:
+            system_logger.info(
+                "CONSENSUS VETO [%s] | reason=%s | votes=%s",
+                symbol, consensus.reason,
+                {vote.layer: vote.direction for vote in consensus.votes},
+            )
+            return {
+                "status": "blocked",
+                "decision": "HOLD",
+                "message": consensus.reason,
+                "votes": {vote.layer: vote.direction for vote in consensus.votes},
+                "snapshot_id": snapshot_id,
+            }
 
-            # توليد الإشارة الأولية
-            if strat == "rsi_reversion":
-                if len(candles_list) >= 15:
-                    rsi_value = calculate_rsi(close_prices, period=14)
-                    if 0 < rsi_value <= getattr(config, "rsi_oversold_level", 30.0): decision = "BUY"
-                    elif rsi_value >= getattr(config, "rsi_overbought_level", 70.0): decision = "SELL"
-            else:
-                result = strategy_manager.execute(strat, market_data)
-                decision = str(result.get("decision", "HOLD")).upper() if isinstance(result, dict) else str(result).upper()
-
-            # --------------------------------------------------
-            # 🛡️ الحراسة المعمارية (MSCE Gatekeeper)
-            # --------------------------------------------------
-            if decision != "HOLD":
-                candidate = {"signal": decision, "strategy": strat}
-                
-                # 1. التقييم البنيوي الصارم (H1, M15, M5, BOS)
-                eval_res = msce.evaluate_candidate(candidate, structure_report, quant_report)
-                if not eval_res.get("approved", False):
-                    system_logger.info(
-                        f"🚫 MSCE [{symbol}] | Strat: {strat} | Signal: {decision} | "
-                        f"H1: {structure_report['H1']['trend']} | M15: {structure_report['M15']['trend']} | "
-                        f"Action: REJECTED | Reason: {eval_res.get('reason')}"
-                    )
-                    continue # فشل، انتقل للاستراتيجية التالية
-
-                # 2. درع زِد سكور الكمي للذهب
-                if "XAU" in symbol:
-                    if decision.startswith("BUY") and z_score > -1.0:
-                        system_logger.warning(f"🛡️ Quant Block [{symbol}]: BUY rejected (Z-Score {z_score:.2f} not low enough)")
-                        continue
-                    elif decision.startswith("SELL") and z_score < 1.0:
-                        system_logger.warning(f"🛡️ Quant Block [{symbol}]: SELL rejected (Z-Score {z_score:.2f} not high enough)")
-                        continue
-
-                # تم اجتياز كافة الدروع بنجاح
-                final_decision, final_result, executed_strategy = decision, result if isinstance(result, dict) else {}, strat
-                break 
+        final_decision = consensus.direction
+        final_result = {}
+        executed_strategy = "consensus_v1"
 
         # ==================================================
         # 🎯 مرحلة بناء الأمر وإرساله

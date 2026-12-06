@@ -75,6 +75,7 @@ async def _get_or_create_risk_state(db: AsyncSession, account_id: str, equity: f
             await db.execute(text("""
                 INSERT INTO risk_state (account_id, day_key, day_start_equity, high_water_equity, trading_halted, halt_reason, updated_at)
                 VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
+                ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
             """), {"account_id": account_id, "day_key": day_key, "equity": equity, "now": _utcnow()})
             await db.commit()
         except Exception as insert_err:
@@ -113,8 +114,8 @@ async def _active_counts(db: AsyncSession, account_id: str, account_number: int,
     # استخدام الجدول الصحيح pending_orders
     live_pending = (await db.execute(text("""
         SELECT COUNT(*) AS pending
-        FROM pending_orders WHERE symbol=:symbol
-    """), {"symbol": symbol})).mappings().first()
+        FROM pending_orders WHERE account_number=:account_number AND symbol=:symbol
+    """), {"account_number": account_number, "symbol": symbol})).mappings().first()
     
     return int(command_row["pending"] or 0) + int(live_pending["pending"] or 0)
 
@@ -237,13 +238,13 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
 
     counts = (await db.execute(text("""
         SELECT COUNT(*) AS total
-        FROM open_positions
-    """))).mappings().first()
+        FROM open_positions WHERE account_number=:account_number
+    """), {"account_number": account_number})).mappings().first()
     
     symbol_counts = (await db.execute(text("""
         SELECT COALESCE(SUM(volume),0) AS symbol_volume
-        FROM open_positions WHERE symbol=:symbol
-    """), {"symbol": symbol})).mappings().first()
+        FROM open_positions WHERE account_number=:account_number AND symbol=:symbol
+    """), {"account_number": account_number, "symbol": symbol})).mappings().first()
     
     open_total = int(counts["total"] or 0)
     symbol_exposure = float(symbol_counts["symbol_volume"] or 0)

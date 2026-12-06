@@ -40,8 +40,8 @@ router = APIRouter(prefix="/api/v1/mt5", tags=["MT5 Gateway"])
 # نماذج داخلية
 # =====================================================================
 class CommandAck(BaseModel):
-    ea_id: Optional[str] = None
-    account_number: Optional[int] = None
+    ea_id: str
+    account_number: int
 
 
 class CommandReport(BaseModel):
@@ -59,8 +59,8 @@ class CommandReport(BaseModel):
 
 
 class PositionCommandAck(BaseModel):
-    ea_id: Optional[str] = None
-    account_number: Optional[int] = None
+    ea_id: str
+    account_number: int
 
 
 class PositionCommandReport(BaseModel):
@@ -86,12 +86,9 @@ def _authorize(x_mt5_key: Optional[str]):
     ⚠️ ملاحظة أمنية: لا يوجد مفتاح ثابت مُضمَّن في الكود.
     المفتاح يجب أن يكون في config (بيئة الإنتاج).
     """
-    if config.require_control_api_key:
+    if config.require_mt5_api_key:
         valid_keys = [
-            k for k in [
-                getattr(config, "mt5_api_key", None),
-                getattr(config, "control_api_key", None),
-            ] if k
+            k for k in [getattr(config, "mt5_api_key", None)] if k
         ]
         if not valid_keys:
             raise HTTPException(500, "Server misconfigured: no API key set")
@@ -339,7 +336,7 @@ async def account_heartbeat(
                 if account_data.margin > 0 else 0
             )
         )
-        await db.execute(text("""
+        result = await db.execute(text("""
             UPDATE trading_accounts
             SET balance = CAST(:balance AS NUMERIC),
                 equity = CAST(:equity AS NUMERIC),
@@ -367,11 +364,18 @@ async def account_heartbeat(
             "ea_version": account_data.ea_version or "",
             "account": account_data.account_number,
         })
+        if result.rowcount == 0:
+            raise HTTPException(404, "Trading account not found; sync account before heartbeat")
+
         await db.commit()
         return {"status": "success", "account_number": account_data.account_number}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
+        logger.exception("Heartbeat failed: %s", exc)
         raise HTTPException(500, "Heartbeat failed")
 
 
@@ -379,12 +383,40 @@ async def account_heartbeat(
 # 3. Candles Sync
 # =====================================================================
 
+def _latest_new_closed_candle(candles, previous_latest_time):
+    """Return the newest closed candle newer than the last stored closed candle."""
+    candidates = [
+        candle for candle in candles
+        if getattr(candle, "is_closed", True)
+        and (
+            previous_latest_time is None
+            or candle.open_time > previous_latest_time
+        )
+    ]
+    return max(candidates, key=lambda candle: candle.open_time) if candidates else None
+
+
 async def process_candles_background_task(
     req: schemas.CandlesSyncRequest,
     ea_id: str,
 ):
     async with AsyncSessionLocal() as db:
         try:
+            # Read the persisted watermark BEFORE inserting this batch.
+            # Reading it afterwards makes every newly received candle look old.
+            previous_latest_time = None
+            if req.timeframe.upper() == config.entry_timeframe.upper():
+                previous_latest = (await db.execute(text("""
+                    SELECT MAX(open_time) AS latest
+                    FROM candles
+                    WHERE symbol_name = :sym
+                      AND timeframe = :tf
+                      AND is_closed = true
+                """), {"sym": req.symbol, "tf": req.timeframe})).mappings().first()
+                previous_latest_time = (
+                    previous_latest["latest"] if previous_latest else None
+                )
+
             parameters = [{
                 "sym": req.symbol,
                 "tf": req.timeframe,
@@ -395,6 +427,7 @@ async def process_candles_background_task(
                 "c": candle.close,
                 "v": candle.volume,
                 "ic": getattr(candle, "is_closed", True),
+                "ds": "MT5",
             } for candle in req.candles]
 
             chunk_size = 100
@@ -404,9 +437,9 @@ async def process_candles_background_task(
                     INSERT INTO candles (
                         symbol_name, timeframe, open_time,
                         open, high, low, close, volume,
-                        is_closed, created_at
+                        is_closed, data_source, created_at
                     )
-                    VALUES (:sym, :tf, :ot, :o, :h, :l, :c, :v, :ic, NOW())
+                    VALUES (:sym, :tf, :ot, :o, :h, :l, :c, :v, :ic, :ds, NOW())
                     ON CONFLICT (symbol_name, timeframe, open_time)
                     DO UPDATE SET
                         open = EXCLUDED.open,
@@ -414,17 +447,24 @@ async def process_candles_background_task(
                         low = EXCLUDED.low,
                         close = EXCLUDED.close,
                         volume = EXCLUDED.volume,
-                        is_closed = EXCLUDED.is_closed
+                        is_closed = EXCLUDED.is_closed,
+                        data_source = EXCLUDED.data_source
                 """), chunk)
-                await db.commit()
+            await db.commit()
 
-            latest = req.candles[-1]
-            await run_strategy_in_background(
-                symbol=req.symbol,
-                timeframe=req.timeframe,
-                latest_candle=latest,
-                ea_id=ea_id,
-            )
+            # Trigger once for the newest closed candle newer than the
+            # pre-insert watermark. Forming and recovery candles are ignored.
+            if req.timeframe.upper() == config.entry_timeframe.upper():
+                latest = _latest_new_closed_candle(
+                    req.candles, previous_latest_time
+                )
+                if latest is not None:
+                    await run_strategy_in_background(
+                        symbol=req.symbol,
+                        timeframe=req.timeframe,
+                        latest_candle=latest,
+                        ea_id=ea_id,
+                    )
 
         except Exception as exc:
             await db.rollback()
@@ -524,6 +564,12 @@ async def sync_positions(
     account = req.account_number
     if not account or account <= 0:
         raise HTTPException(400, "account_number مطلوب")
+    sync_scope = (req.sync_scope or "ALL_ACCOUNT_POSITIONS").upper()
+    if sync_scope not in {"ALL_ACCOUNT_POSITIONS", "EA_POSITIONS_ONLY"}:
+        raise HTTPException(400, "Invalid sync_scope")
+    partial_scope = sync_scope == "EA_POSITIONS_ONLY"
+    if partial_scope and req.magic is None:
+        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY")
 
     try:
         # --------------------------------------------------------
@@ -536,7 +582,7 @@ async def sync_positions(
 
             open_time = pos.open_time or pos.updated_at or None
 
-            await db.execute(text("""
+            result = await db.execute(text("""
                 INSERT INTO open_positions (
                     ticket, account_number, identifier, magic,
                     symbol, position_type, volume,
@@ -566,11 +612,12 @@ async def sync_positions(
                         EXCLUDED.open_time
                     ),
                     updated_at = NOW()
+                WHERE open_positions.account_number = EXCLUDED.account_number
             """), {
                 "ticket": int(pos.ticket),
                 "account_number": account,
                 "identifier": int(pos.identifier) if pos.identifier else None,
-                "magic": int(pos.magic) if pos.magic else None,
+                "magic": int(pos.magic) if pos.magic is not None else None,
                 "sym": pos.symbol,
                 "type": pos.side,
                 "vol": pos.volume,
@@ -581,41 +628,34 @@ async def sync_positions(
                 "profit": pos.profit,
                 "open_time": open_time,
             })
+            if result.rowcount == 0:
+                raise HTTPException(409, "Position ticket belongs to a different account")
 
         # --------------------------------------------------------
-        # 2. حذف الصفقات المغلقة لنفس الحساب فقط
-        # ✅ الطريقة الصحيحة: NOT IN مع expanding bindparam
+        # 2. Scope-aware cleanup. Partial EA snapshots must never
+        # delete positions belonging to another Magic number.
         # --------------------------------------------------------
-        if req.positions:
-            live_tickets = [int(p.ticket) for p in req.positions if p.ticket]
+        from sqlalchemy import bindparam
 
-            if live_tickets:
-                from sqlalchemy import bindparam
+        scope_filter = "account_number = :acc"
+        delete_params = {"acc": account}
+        if sync_scope == "EA_POSITIONS_ONLY":
+            scope_filter += " AND magic = :magic"
+            delete_params["magic"] = req.magic
 
-                stmt = text("""
-                    DELETE FROM open_positions
-                    WHERE account_number = :acc
-                      AND ticket NOT IN :tickets
-                """).bindparams(
-                    bindparam("tickets", expanding=True)
-                )
-
-                await db.execute(stmt, {
-                    "acc": account,
-                    "tickets": live_tickets,
-                })
-            else:
-                # لا تذاكر صالحة — احذف كل صفوف الحساب
-                await db.execute(text("""
-                    DELETE FROM open_positions
-                    WHERE account_number = :acc
-                """), {"acc": account})
-        else:
-            # لا صفقات — احذف كل صفوف الحساب
-            await db.execute(text("""
+        live_tickets = [int(p.ticket) for p in req.positions if p.ticket]
+        if live_tickets:
+            stmt = text(f"""
                 DELETE FROM open_positions
-                WHERE account_number = :acc
-            """), {"acc": account})
+                WHERE {scope_filter}
+                  AND ticket NOT IN :tickets
+            """).bindparams(bindparam("tickets", expanding=True))
+            await db.execute(stmt, {**delete_params, "tickets": live_tickets})
+        else:
+            await db.execute(
+                text(f"DELETE FROM open_positions WHERE {scope_filter}"),
+                delete_params,
+            )
 
         await db.commit()
 
@@ -625,15 +665,19 @@ async def sync_positions(
         try:
             command_repo = PositionCommandRepository(db)
             open_tickets = {int(p.ticket) for p in req.positions if p.ticket}
-            await command_repo.cleanup_states_for_closed_positions(
-                account_number=account,
-                open_tickets=open_tickets,
-            )
+            if not partial_scope:
+                await command_repo.cleanup_states_for_closed_positions(
+                    account_number=account,
+                    open_tickets=open_tickets,
+                )
         except Exception as cleanup_exc:
             logger.warning("State cleanup failed: %s", cleanup_exc)
 
         return {"status": "success", "count": len(req.positions)}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
         logger.exception("Sync positions failed: %s", exc)
@@ -658,21 +702,30 @@ async def sync_pending_orders(
     account = req.account_number
     if not account or account <= 0:
         raise HTTPException(400, "account_number مطلوب")
+    sync_scope = (req.sync_scope or "ALL_ACCOUNT_POSITIONS").upper()
+    if sync_scope not in {"ALL_ACCOUNT_POSITIONS", "EA_POSITIONS_ONLY"}:
+        raise HTTPException(400, "Invalid sync_scope")
+    partial_scope = sync_scope == "EA_POSITIONS_ONLY"
+    if partial_scope and req.magic is None:
+        raise HTTPException(400, "magic is required for EA_POSITIONS_ONLY")
 
     try:
         # 1. UPSERT
         for o in req.orders:
-            await db.execute(text("""
+            if partial_scope and o.magic != req.magic:
+                raise HTTPException(400, "Pending order magic does not match EA scope")
+            result = await db.execute(text("""
                 INSERT INTO pending_orders (
-                    ticket, account_number, symbol, side, volume,
+                    ticket, account_number, magic, symbol, side, volume,
                     price_open, stop_loss, take_profit, updated_at
                 )
                 VALUES (
-                    :ticket, :account_number, :sym, :side, :vol,
+                    :ticket, :account_number, :magic, :sym, :side, :vol,
                     :price_open, :sl, :tp, NOW()
                 )
                 ON CONFLICT (ticket) DO UPDATE SET
                     account_number = EXCLUDED.account_number,
+                    magic = EXCLUDED.magic,
                     symbol = EXCLUDED.symbol,
                     side = EXCLUDED.side,
                     volume = EXCLUDED.volume,
@@ -680,9 +733,11 @@ async def sync_pending_orders(
                     stop_loss = EXCLUDED.stop_loss,
                     take_profit = EXCLUDED.take_profit,
                     updated_at = NOW()
+                WHERE pending_orders.account_number = EXCLUDED.account_number
             """), {
                 "ticket": int(o.ticket),
                 "account_number": account,
+                "magic": int(o.magic) if o.magic is not None else None,
                 "sym": o.symbol,
                 "side": o.side,
                 "vol": o.volume,
@@ -690,45 +745,85 @@ async def sync_pending_orders(
                 "sl": o.stop_loss,
                 "tp": o.take_profit,
             })
+            if result.rowcount == 0:
+                raise HTTPException(409, "Pending-order ticket belongs to a different account")
 
-        # 2. حذف المفقود
-        # ✅ الطريقة الصحيحة: NOT IN مع expanding bindparam
-        if req.orders:
-            live_tickets = [int(o.ticket) for o in req.orders if o.ticket]
+        # 2. Scope-aware cleanup for pending orders.
+        from sqlalchemy import bindparam
 
-            if live_tickets:
-                from sqlalchemy import bindparam
+        scope_filter = "account_number = :acc"
+        delete_params = {"acc": account}
+        if sync_scope == "EA_POSITIONS_ONLY":
+            scope_filter += " AND magic = :magic"
+            delete_params["magic"] = req.magic
 
-                stmt = text("""
-                    DELETE FROM pending_orders
-                    WHERE account_number = :acc
-                      AND ticket NOT IN :tickets
-                """).bindparams(
-                    bindparam("tickets", expanding=True)
-                )
-
-                await db.execute(stmt, {
-                    "acc": account,
-                    "tickets": live_tickets,
-                })
-            else:
-                await db.execute(text("""
-                    DELETE FROM pending_orders
-                    WHERE account_number = :acc
-                """), {"acc": account})
-        else:
-            await db.execute(text("""
+        live_tickets = [int(o.ticket) for o in req.orders if o.ticket]
+        if live_tickets:
+            stmt = text(f"""
                 DELETE FROM pending_orders
-                WHERE account_number = :acc
-            """), {"acc": account})
+                WHERE {scope_filter}
+                  AND ticket NOT IN :tickets
+            """).bindparams(bindparam("tickets", expanding=True))
+            await db.execute(stmt, {**delete_params, "tickets": live_tickets})
+        else:
+            await db.execute(
+                text(f"DELETE FROM pending_orders WHERE {scope_filter}"),
+                delete_params,
+            )
 
         await db.commit()
         return {"status": "success", "count": len(req.orders)}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
         logger.exception("Pending orders sync failed: %s", exc)
         raise HTTPException(500, "Pending orders synchronization failed")
+
+# =====================================================================
+# Live market quote ingestion
+# =====================================================================
+
+@router.post("/quotes/sync")
+async def sync_market_quotes(
+    req: schemas.MarketQuotesSyncRequest,
+    x_mt5_key: Optional[str] = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    _authorize(x_mt5_key)
+    try:
+        for quote in req.quotes:
+            if quote.ask < quote.bid:
+                raise HTTPException(422, "Crossed quote rejected")
+            await db.execute(text("""
+                INSERT INTO market_quotes (
+                    account_number, ea_id, symbol, bid, ask, quote_time, received_at
+                ) VALUES (
+                    :account, :ea_id, :symbol, :bid, :ask, :quote_time, NOW()
+                )
+                ON CONFLICT (account_number, ea_id, symbol) DO UPDATE SET
+                    bid = EXCLUDED.bid,
+                    ask = EXCLUDED.ask,
+                    quote_time = EXCLUDED.quote_time,
+                    received_at = NOW()
+                WHERE EXCLUDED.quote_time >= market_quotes.quote_time
+            """), {
+                "account": quote.account_number, "ea_id": quote.ea_id,
+                "symbol": quote.symbol.upper(), "bid": quote.bid, "ask": quote.ask,
+                "quote_time": quote.quote_time,
+            })
+        await db.commit()
+        return {"status": "success", "count": len(req.quotes)}
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as exc:
+        await db.rollback()
+        logger.exception("Market quote sync failed: %s", exc)
+        raise HTTPException(500, "Market quote synchronization failed")
+
 
 # =====================================================================
 # 7. Symbol Specs Sync
@@ -761,16 +856,22 @@ async def sync_symbol_specs(
             if not symbol:
                 continue
 
-            point = float(s.get("point", 0.00001))
-            digits = int(s.get("digits", 5))
-
-            tick_value = float(s.get("tick_value", 1.0))
-            tick_size = float(s.get("tick_size", 0.00001))
-            contract_size = float(s.get("contract_size", 100000.0))
-
-            volume_min = float(s.get("volume_min") or s.get("min_lot") or 0.01)
-            volume_max = float(s.get("volume_max") or s.get("max_lot") or 100.0)
-            volume_step = float(s.get("volume_step") or s.get("lot_step") or 0.01)
+            required = ("point", "digits", "tick_value", "tick_size",
+                        "contract_size", "volume_min", "volume_max", "volume_step")
+            if any(s.get(key) is None for key in required):
+                raise HTTPException(422, f"Incomplete symbol specification: {symbol}")
+            point = float(s["point"])
+            digits = int(s["digits"])
+            tick_value = float(s["tick_value"])
+            tick_size = float(s["tick_size"])
+            contract_size = float(s["contract_size"])
+            volume_min = float(s["volume_min"])
+            volume_max = float(s["volume_max"])
+            volume_step = float(s["volume_step"])
+            if (point <= 0 or digits < 0 or tick_value <= 0 or tick_size <= 0
+                    or contract_size <= 0 or volume_min <= 0
+                    or volume_max < volume_min or volume_step <= 0):
+                raise HTTPException(422, f"Invalid symbol specification: {symbol}")
 
             stops_level_points = int(
                 s.get("stops_level_points") or s.get("stops") or 0
@@ -912,9 +1013,15 @@ async def acknowledge_command(
             UPDATE trade_commands
             SET status = 'processing', updated_at = NOW()
             WHERE id = CAST(:cmd_id AS UUID)
+              AND account_number = :account_number
+              AND ea_id = :ea_id
               AND status = 'pending'
             RETURNING id
-        """), {"cmd_id": command_id})).first()
+        """), {
+            "cmd_id": command_id,
+            "account_number": payload.account_number,
+            "ea_id": payload.ea_id,
+        })).first()
 
         await db.commit()
 
@@ -951,6 +1058,18 @@ async def report_execution_single(
     _authorize(x_mt5_key)
 
     try:
+        identity = (await db.execute(text("""
+            SELECT account_number, ea_id
+            FROM trade_commands
+            WHERE id = CAST(:cmd_id AS UUID)
+        """), {"cmd_id": command_id})).mappings().first()
+        if (
+            identity is None
+            or identity["account_number"] != report.account_number
+            or (identity["ea_id"] or "") != (report.ea_id or "")
+        ):
+            raise HTTPException(404, "Command not found for this EA/account")
+
         repo = TradeRepository(db)
         updated = await repo.update_command_result(
             command_id=command_id,
@@ -1095,6 +1214,13 @@ async def acknowledge_position_command(
 
     try:
         repo = PositionCommandRepository(db)
+        existing = await repo.get_command_by_id(command_id)
+        if (
+            existing is None
+            or existing.account_number != payload.account_number
+            or (existing.ea_id or "") != payload.ea_id
+        ):
+            raise HTTPException(404, "Position command not found for this EA/account")
         cmd = await repo.claim_command(command_id)
 
         if cmd is None:
@@ -1127,6 +1253,13 @@ async def report_position_command(
 
     try:
         repo = PositionCommandRepository(db)
+        existing = await repo.get_command_by_id(command_id)
+        if (
+            existing is None
+            or existing.account_number != report.account_number
+            or (existing.ea_id or "") != (report.ea_id or "")
+        ):
+            raise HTTPException(404, "Position command not found for this EA/account")
         updated = await repo.update_command_result(
             command_id=command_id,
             status=report.status,
@@ -1134,6 +1267,7 @@ async def report_position_command(
             error_message=report.error_message,
             executed_sl=report.executed_sl,
             executed_tp=report.executed_tp,
+            executed_volume=report.executed_volume,
         )
 
         if updated is None:
