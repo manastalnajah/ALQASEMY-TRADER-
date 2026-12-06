@@ -1,0 +1,279 @@
+"""Run a local-only historical replay from the repository's Dukascopy CSV.GZ files.
+
+Run from backend/:
+  python scripts/run_repository_historical_backtest.py \
+    --symbols EURUSD,GBPUSD --start 2025-01-01T00:00:00Z \
+    --end 2026-01-01T00:00:00Z --profile-json config/historical_broker_profile.json
+
+This runner does not import the database module, open network connections, call
+Supabase/Render, connect to MT5, or create/dispatch trade commands.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
+from app.services.historical_backtest import (
+    _as_candles,
+    build_consensus_signals,
+    validate_closed_bars,
+)
+from app.services.repository_historical_data import aggregate_m1, load_paired_m1
+
+
+_REQUIRED_PROFILE = (
+    "point", "tick_size", "tick_value_per_lot", "volume_min", "volume_max",
+    "volume_step", "spread_price", "slippage_price_per_side",
+    "commission_per_lot_round_turn",
+)
+_POSITIVE_PROFILE = (
+    "point", "tick_size", "tick_value_per_lot", "volume_min", "volume_max", "volume_step",
+)
+_NON_NEGATIVE_PROFILE = (
+    "spread_price", "slippage_price_per_side", "commission_per_lot_round_turn",
+)
+
+
+def _utc_datetime(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise argparse.ArgumentTypeError("timestamps must include a UTC offset or Z")
+    return parsed.astimezone(timezone.utc)
+
+
+def _json_safe(value):
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, (pd.Timestamp, datetime)):
+        return value.isoformat()
+    return value
+
+
+def _load_profile(path: Path, symbols: tuple[str, ...]) -> dict:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"Cannot read --profile-json: {exc}") from exc
+    profiles = document.get("symbols") if isinstance(document, dict) else None
+    if not isinstance(profiles, dict):
+        raise SystemExit("profile JSON must contain a symbols object")
+    normalized = {str(key).upper(): value for key, value in profiles.items()}
+    selected = {}
+    for symbol in symbols:
+        item = normalized.get(symbol)
+        if not isinstance(item, dict):
+            raise SystemExit(f"Missing broker profile for {symbol}")
+        missing = [key for key in _REQUIRED_PROFILE if key not in item or item[key] is None]
+        if missing:
+            raise SystemExit(f"{symbol} broker profile is incomplete: {', '.join(missing)}")
+        values = {}
+        for key in _REQUIRED_PROFILE:
+            try:
+                value = float(item[key])
+            except (TypeError, ValueError) as exc:
+                raise SystemExit(f"{symbol}.{key} must be numeric") from exc
+            if not math.isfinite(value):
+                raise SystemExit(f"{symbol}.{key} must be finite")
+            if key in _POSITIVE_PROFILE and value <= 0:
+                raise SystemExit(f"{symbol}.{key} must be greater than zero")
+            if key in _NON_NEGATIVE_PROFILE and value < 0:
+                raise SystemExit(f"{symbol}.{key} cannot be negative")
+            values[key] = value
+        if values["volume_max"] < values["volume_min"]:
+            raise SystemExit(f"{symbol} volume_max is below volume_min")
+        selected[symbol] = values
+    return selected
+
+
+def run_local_symbol_report(
+    *, data_dir: Path, symbol: str, start: datetime, end: datetime,
+    profile: dict, initial_balance: float = 10000.0, risk_pct: float = 0.5,
+    train_size: int = 2000, test_size: int = 500,
+) -> dict:
+    """Replay one symbol using production consensus and the shared OHLC simulator."""
+    symbol = symbol.strip().upper()
+    if not symbol or start >= end:
+        raise ValueError("symbol and valid UTC date range are required")
+    # Keep a month of local pre-roll so H1/M15/M5 layers have closed-bar context.
+    warmup_start = pd.Timestamp(start - timedelta(days=30))
+    end_stamp = pd.Timestamp(end)
+    m1 = load_paired_m1(data_dir, symbol, start=warmup_start, end=end_stamp)
+    frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
+
+    m5_all = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
+    if len(m5_all) < 2:
+        raise ValueError(f"not enough complete M5 bars for {symbol}")
+    signals_all = build_consensus_signals(
+        frames["M5"].to_dict("records"),
+        frames["M15"].to_dict("records"),
+        frames["H1"].to_dict("records"),
+        symbol,
+        spread_price=profile["spread_price"],
+        point=profile["point"],
+    )
+
+    start_stamp = pd.Timestamp(start)
+    selected_mask = (m5_all["open_time"] >= start_stamp) & (m5_all["open_time"] < end_stamp)
+    selected_indices = [index for index, selected in enumerate(selected_mask) if selected]
+    m5 = m5_all.loc[selected_mask].reset_index(drop=True)
+    if len(m5) < train_size + test_size + 2:
+        raise ValueError(
+            f"{symbol} has {len(m5)} M5 bars in the requested period; "
+            f"at least {train_size + test_size + 2} are required for walk-forward"
+        )
+    signals = [signals_all[index] for index in selected_indices]
+    bars = _as_candles(m5)
+    for bar in bars:
+        # The shared simulator uses this key for deterministic ledger timestamps.
+        bar["time"] = bar["open_time"]
+
+    cfg = BacktestConfig(
+        initial_balance=initial_balance,
+        risk_pct=risk_pct,
+        tick_size=profile["tick_size"],
+        tick_value=profile["tick_value_per_lot"],
+        volume_min=profile["volume_min"],
+        volume_max=profile["volume_max"],
+        volume_step=profile["volume_step"],
+        max_volume=profile["volume_max"],
+        spread=profile["spread_price"],
+        slippage=profile["slippage_price_per_side"],
+        commission_per_lot_round_turn=profile["commission_per_lot_round_turn"],
+    )
+    full = run_backtest(bars, signals, cfg)
+    folds = []
+    for fold in walk_forward_splits(len(bars), train_size, test_size):
+        lo, hi = fold["test_start"], fold["test_end"]
+        test_bars = bars[lo:hi]
+        test_signals = signals[lo:hi]
+        fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
+        result = run_backtest(test_bars, test_signals, fold_cfg)
+        folds.append({
+            **fold,
+            "test_start_time": test_bars[0]["time"],
+            "test_end_time": test_bars[-1]["time"],
+            "metrics": result.metrics,
+            "trade_count": len(result.trades),
+        })
+
+    return {
+        "mode": "LOCAL_REPOSITORY_HISTORICAL_SIMULATION",
+        "symbol": symbol,
+        "decision_timeframe": "M5",
+        "period": {
+            "start": m5.iloc[0]["open_time"].isoformat(),
+            "end_exclusive": end.isoformat(),
+            "last_bar_open": m5.iloc[-1]["open_time"].isoformat(),
+        },
+        "data": {
+            "source": "DUKASCOPY_REPOSITORY_FILES",
+            "m1_rows": len(m1),
+            "m5_bars": len(frames["M5"]),
+            "m15_bars": len(frames["M15"]),
+            "h1_bars": len(frames["H1"]),
+            "tested_m5_bars": len(m5),
+            "warmup_days": 30,
+            "bid_ask_coverage": "paired BID/ASK OHLC",
+        },
+        "broker_profile": {
+            key: profile[key] for key in _REQUIRED_PROFILE
+        },
+        "risk": {"initial_balance": initial_balance, "risk_pct_per_trade": risk_pct},
+        "full_period": {
+            "metrics": full.metrics,
+            "trades": list(full.trades),
+            "equity_curve": list(full.equity_curve),
+        },
+        "walk_forward": {"fold_count": len(folds), "folds": folds},
+        "limitations": [
+            "Dukascopy quotes are not the target MT5 broker's tick stream.",
+            "BID/ASK OHLC is bar-level data; intrabar tick ordering and exact fills are unknown.",
+            "Current broker contract specifications are applied to the entire historical period.",
+            "Swap/financing is not modeled.",
+            "Walk-forward folds are chronological out-of-sample slices; this runner does not optimize parameters.",
+            "This local runner uses the production five-layer unanimous consensus and shared OHLC simulator, not the live trade-command or MT5 execution path.",
+        ],
+    }
+
+
+def parse_args():
+    repository_root = Path(__file__).resolve().parents[2]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--symbols", required=True, help="Comma-separated symbols, e.g. EURUSD,GBPUSD")
+    parser.add_argument("--start", required=True, type=_utc_datetime, help="Inclusive UTC ISO-8601 timestamp")
+    parser.add_argument("--end", required=True, type=_utc_datetime, help="Exclusive UTC ISO-8601 timestamp")
+    parser.add_argument("--profile-json", required=True, type=Path,
+                        help="Broker-specific symbol specs and execution-cost assumptions")
+    parser.add_argument("--data-dir", type=Path, default=repository_root / "data" / "dukascopy")
+    parser.add_argument("--initial-balance", type=float, default=10000.0)
+    parser.add_argument("--risk-pct", type=float, default=0.5)
+    parser.add_argument("--train-size", type=int, default=2000)
+    parser.add_argument("--test-size", type=int, default=500)
+    parser.add_argument("--output-dir", type=Path, default=Path("reports/local_historical_backtests"))
+    args = parser.parse_args()
+    if args.start >= args.end:
+        parser.error("--start must be earlier than --end")
+    if args.initial_balance <= 0 or args.risk_pct <= 0:
+        parser.error("initial balance and risk percentage must be positive")
+    if args.train_size <= 0 or args.test_size <= 0:
+        parser.error("walk-forward train/test sizes must be positive")
+    args.symbols = tuple(dict.fromkeys(
+        symbol.strip().upper() for symbol in args.symbols.split(",") if symbol.strip()
+    ))
+    if not args.symbols:
+        parser.error("at least one symbol is required")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
+    if not args.data_dir.is_dir():
+        raise SystemExit(f"Local data directory not found: {args.data_dir}")
+    profiles = _load_profile(args.profile_json, args.symbols)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    failures = []
+    for symbol in args.symbols:
+        try:
+            report = run_local_symbol_report(
+                data_dir=args.data_dir,
+                symbol=symbol,
+                start=args.start,
+                end=args.end,
+                profile=profiles[symbol],
+                initial_balance=args.initial_balance,
+                risk_pct=args.risk_pct,
+                train_size=args.train_size,
+                test_size=args.test_size,
+            )
+            destination = args.output_dir / (
+                f"{symbol}_M5_LOCAL_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
+            )
+            destination.write_text(
+                json.dumps(_json_safe(report), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            print(f"[OK] {symbol}: {destination}")
+            print(json.dumps(_json_safe(report["full_period"]["metrics"]), ensure_ascii=False))
+        except Exception as exc:
+            failures.append((symbol, str(exc)))
+            print(f"[FAILED] {symbol}: {exc}")
+    if failures:
+        for symbol, reason in failures:
+            print(f"[REPORT ERROR] {symbol}: {reason}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
