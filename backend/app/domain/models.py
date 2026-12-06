@@ -645,6 +645,47 @@ class PositionManagementCommand(Base):
 
 
 # ============================================================
+# POSITION TAKE-PROFIT EXTENSION EVENTS
+# Idempotent audit trail for EA-side trailing TP updates.
+# ============================================================
+
+class PositionTPExtensionEvent(Base):
+    __tablename__ = "position_tp_extensions"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("uuid_generate_v4()"),
+    )
+
+    account_number = Column(BigInteger, nullable=False, index=True)
+    ea_id = Column(String(128), nullable=False, default="")
+    magic = Column(BigInteger, nullable=False)
+    position_identifier = Column(BigInteger, nullable=False)
+    symbol = Column(String(64), nullable=False)
+    tp_extension_count = Column(Integer, nullable=False)
+    old_tp = Column(Numeric, nullable=False)
+    new_tp = Column(Numeric, nullable=False)
+    reported_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("NOW()"),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "account_number", "ea_id", "position_identifier",
+            "tp_extension_count", "new_tp",
+            name="uq_position_tp_extension_event",
+        ),
+        Index(
+            "idx_position_tp_extensions_lookup",
+            "account_number", "position_identifier", "reported_at",
+        ),
+    )
+
+
+# ============================================================
 # POSITION MANAGEMENT STATE (جديد)
 # حالة الحماية لكل صفقة مفتوحة
 # ============================================================
