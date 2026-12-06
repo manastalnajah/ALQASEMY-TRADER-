@@ -143,3 +143,76 @@ jobs:
           path: reports/local_historical_backtests/*.json
           if-no-files-found: error
           retention-days: 30
+
+
+  historical-metaquotes-pnl-baseline:
+    name: MetaQuotes-Demo EURUSD PnL baseline with observed variable spread
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install analysis dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Create isolated MetaQuotes-Demo EURUSD baseline profile
+        shell: bash
+        run: |
+          cat > /tmp/metaquotes_demo_eurusd_profile.json <<'JSON'
+          {
+            "profile_name": "MetaQuotes-Demo",
+            "broker": "MetaQuotes Ltd.",
+            "server": "MetaQuotes-Demo",
+            "account_type": "DEMO",
+            "account_currency": "USD",
+            "leverage": 100,
+            "symbol_spec_source": "last EA v15.5-synced symbol_specs snapshot, 2026-10-13",
+            "execution_cost_scenario": "observed variable BID/ASK spread; zero commission and zero slippage baseline only",
+            "symbols": {
+              "EURUSD": {
+                "point": 0.00001,
+                "tick_size": 0.00001,
+                "tick_value_per_lot": 1.0,
+                "volume_min": 0.01,
+                "volume_max": 500.0,
+                "volume_step": 0.01,
+                "max_volume": 2.0,
+                "slippage_price_per_side": 0.0,
+                "commission_per_lot_round_turn": 0.0
+              }
+            }
+          }
+          JSON
+          cat /tmp/metaquotes_demo_eurusd_profile.json
+      - name: Run EURUSD historical PnL baseline
+        env:
+          PYTHONPATH: .
+        run: |
+          python scripts/run_repository_historical_backtest.py \
+            --symbols EURUSD \
+            --start 2025-12-01T00:00:00Z \
+            --end 2026-01-01T00:00:00Z \
+            --profile-json /tmp/metaquotes_demo_eurusd_profile.json \
+            --initial-balance 10000 \
+            --risk-pct 2.0 \
+            --daily-loss-limit-pct 5.0 \
+            --max-drawdown-pct 10.0 \
+            --max-spread-points 300 \
+            --train-size 2000 \
+            --test-size 500 \
+            --output-dir reports/local_historical_backtests
+      - name: Upload MetaQuotes-Demo baseline report
+        uses: actions/upload-artifact@v4
+        with:
+          name: metaquotes-demo-eurusd-pnl-baseline
+          path: reports/local_historical_backtests/EURUSD_M5_LOCAL_20251201_20260101.json
+          if-no-files-found: error
+          retention-days: 30
