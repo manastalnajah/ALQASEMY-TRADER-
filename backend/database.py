@@ -110,6 +110,7 @@ EXPECTED_TABLES = [
     "bot_state",
     "position_management_commands",
     "position_management_state",
+    "position_tp_extensions",
 ]
 
 
