@@ -49,7 +49,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/002_candle_bid_ask
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/003_candle_data_source.sql
 ```
 
-The migration adds nullable `bid_open/high/low/close` and
+The migrations add nullable `bid_open/high/low/close` and
 `ask_open/high/low/close` columns. The existing `open/high/low/close`
 columns remain canonical BID OHLC for backward compatibility with current
 strategy queries. The `data_source` column labels the current owner of each
@@ -104,7 +104,8 @@ to UTC, requires the exact expected number
 of unique minute rows and a full minute-span, and skips incomplete buckets.
 It never fills missing minutes with fabricated prices. BID OHLC is aggregated
 into canonical OHLC; ASK OHLC is populated only when every source minute in
-the bucket has a complete ASK quote.
+the bucket has a complete ASK quote. The aggregate retains the source label and
+skips mixed-provider buckets.
 
 ## Validation before any backtest
 
