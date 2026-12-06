@@ -1,5 +1,7 @@
 {
-  "profile_name": "REPLACE_WITH_BROKER_AND_SERVER",
+  "profile_name": "MetaQuotes-Demo (provisional; exact MT5 server pending)",
+  "broker_group": "MetaQuotes-Demo",
+  "mt5_server": null,
   "account_currency": null,
   "account_type": null,
   "symbols": {
