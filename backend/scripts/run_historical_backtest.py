@@ -1,0 +1,111 @@
+"""Run isolated per-symbol historical reports from the configured PostgreSQL DB.
+
+Example:
+  python scripts/run_historical_backtest.py \
+    --symbols EURUSD,GBPUSD --start 2021-01-01T00:00:00Z \
+    --end 2026-01-01T00:00:00Z --spread-price 0.00012 \
+    --slippage-price 0.00002 --commission-per-lot-round-turn 7.0
+
+Cost values are price units except commission, which is account currency per lot.
+Use broker-specific values; do not reuse EURUSD assumptions for GBPUSD or XAUUSD.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+from datetime import datetime
+from pathlib import Path
+
+from database import AsyncSessionLocal
+from app.services.historical_backtest import run_symbol_historical_report
+
+
+def _utc_datetime(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise argparse.ArgumentTypeError("timestamps must include a UTC offset or Z")
+    return parsed
+
+
+def _json_safe(value):
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Generate per-symbol M5 historical backtest reports")
+    parser.add_argument("--symbols", required=True, help="Comma-separated broker symbol names")
+    parser.add_argument("--start", required=True, type=_utc_datetime, help="Inclusive ISO-8601 start timestamp")
+    parser.add_argument("--end", required=True, type=_utc_datetime, help="Exclusive ISO-8601 end timestamp")
+    parser.add_argument("--spread-price", required=True, type=float, help="Full spread in price units")
+    parser.add_argument("--slippage-price", required=True, type=float, help="Adverse slippage per side in price units")
+    parser.add_argument("--commission-per-lot-round-turn", required=True, type=float)
+    parser.add_argument("--initial-balance", type=float, default=10000.0)
+    parser.add_argument("--risk-pct", type=float, default=0.5)
+    parser.add_argument("--train-size", type=int, default=2000)
+    parser.add_argument("--test-size", type=int, default=500)
+    parser.add_argument("--output-dir", default="reports/historical_backtests")
+    args = parser.parse_args()
+    if args.start >= args.end:
+        parser.error("--start must be earlier than --end")
+    if min(args.spread_price, args.slippage_price, args.commission_per_lot_round_turn) < 0:
+        parser.error("execution costs cannot be negative")
+    if args.initial_balance <= 0 or args.risk_pct <= 0:
+        parser.error("initial balance and risk percentage must be positive")
+    if args.train_size <= 0 or args.test_size <= 0:
+        parser.error("walk-forward train/test sizes must be positive")
+    args.symbols = tuple(dict.fromkeys(s.strip().upper() for s in args.symbols.split(",") if s.strip()))
+    if not args.symbols:
+        parser.error("at least one symbol is required")
+    return args
+
+
+async def main():
+    args = parse_args()
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    costs = {
+        "spread_price": args.spread_price,
+        "slippage_price": args.slippage_price,
+        "commission_per_lot_round_turn": args.commission_per_lot_round_turn,
+    }
+    failures = []
+    async with AsyncSessionLocal() as db:
+        for symbol in args.symbols:
+            try:
+                report = await run_symbol_historical_report(
+                    db,
+                    symbol=symbol,
+                    start=args.start,
+                    end=args.end,
+                    costs=costs,
+                    initial_balance=args.initial_balance,
+                    risk_pct=args.risk_pct,
+                    train_size=args.train_size,
+                    test_size=args.test_size,
+                )
+                destination = output_dir / f"{symbol}_M5_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
+                destination.write_text(
+                    json.dumps(_json_safe(report), ensure_ascii=False, indent=2, default=str),
+                    encoding="utf-8",
+                )
+                print(f"[OK] {symbol}: {destination}")
+                print(json.dumps(_json_safe(report["full_period"]["metrics"]), ensure_ascii=False))
+            except Exception as exc:
+                failures.append((symbol, str(exc)))
+                print(f"[FAILED] {symbol}: {exc}")
+    if failures:
+        for symbol, reason in failures:
+            print(f"[REPORT ERROR] {symbol}: {reason}")
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
