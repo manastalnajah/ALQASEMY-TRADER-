@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import gzip
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -51,6 +52,12 @@ _SENTINEL = object()
 def _normalise_row(row: dict[str, str]) -> dict[str, str]:
     return {(key or "").strip().lower(): (value or "").strip()
             for key, value in row.items()}
+
+
+def _open_csv(path: Path):
+    """Open plain CSV or gzip-compressed CSV as a streaming text handle."""
+    opener = gzip.open if path.suffix.lower() == ".gz" else open
+    return opener(path, "rt", encoding="utf-8-sig", newline="")
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -140,7 +147,7 @@ def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
 
-    with bid_path.open("r", encoding="utf-8-sig", newline="") as bid_handle:
+    with _open_csv(bid_path) as bid_handle:
         bid_reader = csv.DictReader(bid_handle)
         if not bid_reader.fieldnames:
             raise ValueError("BID CSV has no header")
@@ -149,7 +156,7 @@ def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
             raise ValueError("BID CSV must contain open, high, low, close columns")
 
         if ask_path:
-            ask_handle = ask_path.open("r", encoding="utf-8-sig", newline="")
+            ask_handle = _open_csv(ask_path)
         else:
             ask_handle = None
 
