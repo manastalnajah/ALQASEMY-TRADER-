@@ -17,11 +17,26 @@ permissions:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: alqasemy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d alqasemy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
     env:
       SUPABASE_DB_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/alqasemy_test
+      HISTORICAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alqasemy_test
       MT5_API_KEY: ci-test-key
       REQUIRE_MT5_API_KEY: "true"
       CONTROL_API_KEY: ci-control-key
