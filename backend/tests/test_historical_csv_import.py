@@ -2,7 +2,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from scripts.import_historical_csv import parse_row, parse_timestamp
+from scripts.import_historical_csv import (
+    iter_csv_batches,
+    parse_row,
+    parse_timestamp,
+)
 
 
 def test_parse_naive_timestamp_as_utc():
@@ -15,14 +19,14 @@ def test_parse_z_timestamp():
     assert parse_timestamp("2024-01-02T03:04:00Z").tzinfo == timezone.utc
 
 
-def test_parse_row_validates_ohlc_and_maps_tick_volume():
+def test_parse_row_accepts_dukascopy_title_case_headers():
     row = {
-        "Date": "2024-01-02 03:04:00",
-        "open": "1.10000",
-        "high": "1.10100",
-        "low": "1.09900",
-        "close": "1.10050",
-        "tick_volume": "120",
+        "Gmt time": "2024-01-02 03:04:00",
+        "Open": "1.10000",
+        "High": "1.10100",
+        "Low": "1.09900",
+        "Close": "1.10050",
+        "Volume": "120",
     }
     parsed = parse_row(row, "EURUSD", "M1")
     assert parsed[0:2] == ("EURUSD", "M1")
@@ -41,3 +45,37 @@ def test_parse_row_rejects_inconsistent_ohlc():
     }
     with pytest.raises(ValueError, match="inconsistent"):
         parse_row(row, "EURUSD", "M1")
+
+
+def test_bid_ask_import_requires_exact_timestamp_alignment(tmp_path):
+    bid = tmp_path / "bid.csv"
+    ask = tmp_path / "ask.csv"
+    header = "Gmt time,Open,High,Low,Close,Volume\n"
+    bid.write_text(header + "2024-01-02 03:04:00,1.1,1.2,1.0,1.15,10\n")
+    ask.write_text(header + "2024-01-02 03:05:00,1.11,1.21,1.01,1.16,10\n")
+    with pytest.raises(ValueError, match="timestamp mismatch"):
+        list(iter_csv_batches(bid, ask, "EURUSD", "M1", 10))
+
+
+def test_bid_ask_import_yields_both_quote_sides_in_one_row(tmp_path):
+    bid = tmp_path / "bid.csv"
+    ask = tmp_path / "ask.csv"
+    header = "Gmt time,Open,High,Low,Close,Volume\n"
+    bid.write_text(header + "2024-01-02 03:04:00,1.100,1.120,1.090,1.110,10\n")
+    ask.write_text(header + "2024-01-02 03:04:00,1.101,1.121,1.091,1.111,10\n")
+    batches = list(iter_csv_batches(bid, ask, "EURUSD", "M1", 10))
+    assert len(batches) == 1
+    row = batches[0][0]
+    assert row[3:7] == (row[8], row[9], row[10], row[11])
+    assert row[12:16] == (row[8] + 0.001, row[9] + 0.001,
+                           row[10] + 0.001, row[11] + 0.001)
+
+
+def test_bid_ask_import_rejects_different_file_lengths(tmp_path):
+    bid = tmp_path / "bid.csv"
+    ask = tmp_path / "ask.csv"
+    header = "time,open,high,low,close,volume\n"
+    bid.write_text(header + "2024-01-02T03:04:00Z,1.1,1.2,1.0,1.15,10\n")
+    ask.write_text(header)
+    with pytest.raises(ValueError, match="different row counts"):
+        list(iter_csv_batches(bid, ask, "EURUSD", "M1", 10))
