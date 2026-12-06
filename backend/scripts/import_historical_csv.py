@@ -81,7 +81,7 @@ def parse_timestamp(value: str) -> datetime:
 
     if epoch_value is not None:
         if not epoch_value.is_finite():
-            raise ValueError(f"invalid numeric candle timestamp: {value!r}")
+            raise ValueError(f"numeric candle timestamp must be finite: {value!r}")
         # Current epoch milliseconds are ~1e12; epoch seconds are ~1e9.
         epoch_seconds = (
             epoch_value / Decimal(1000)
