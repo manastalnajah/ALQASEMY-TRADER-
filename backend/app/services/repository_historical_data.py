@@ -52,8 +52,9 @@ def _read_side(path: Path, side: str) -> pd.DataFrame:
 
 
 def load_paired_m1(data_dir: str | Path, symbol: str,
+                   start: pd.Timestamp | None = None,
                    end: pd.Timestamp | None = None) -> pd.DataFrame:
-    """Load and pair all available yearly BID/ASK files up to exclusive end."""
+    """Load paired BID/ASK files in a bounded window, retaining caller warm-up."""
     root = Path(data_dir).expanduser().resolve()
     symbol = symbol.strip().lower()
     if not re.fullmatch(r"[a-z0-9]+", symbol):
@@ -63,13 +64,27 @@ def load_paired_m1(data_dir: str | Path, symbol: str,
     if not bid_files:
         raise FileNotFoundError(f"no M1 BID files found for {symbol.upper()} under {symbol_dir}")
 
+    start_stamp = pd.Timestamp(start) if start is not None else None
+    end_stamp = pd.Timestamp(end) if end is not None else None
+    if start_stamp is not None and start_stamp.tzinfo is None:
+        raise ValueError("start timestamp must be timezone-aware")
+    if end_stamp is not None and end_stamp.tzinfo is None:
+        raise ValueError("end timestamp must be timezone-aware")
+    if start_stamp is not None:
+        start_stamp = start_stamp.tz_convert("UTC")
+    if end_stamp is not None:
+        end_stamp = end_stamp.tz_convert("UTC")
+    if start_stamp is not None and end_stamp is not None and start_stamp >= end_stamp:
+        raise ValueError("start must be earlier than end")
     yearly_frames = []
     for bid_path in bid_files:
         match = re.search(r"_m1_bid_(\d{4})\.csv\.gz$", bid_path.name)
         if not match:
             raise ValueError(f"unexpected historical filename: {bid_path.name}")
         year = int(match.group(1))
-        if end is not None and year > end.year:
+        if end_stamp is not None and year > end_stamp.year:
+            continue
+        if start_stamp is not None and year < start_stamp.year:
             continue
         ask_path = bid_path.with_name(bid_path.name.replace("_bid_", "_ask_"))
         bid = _read_side(bid_path, "bid")
@@ -91,11 +106,10 @@ def load_paired_m1(data_dir: str | Path, symbol: str,
     frame = frame.sort_values("open_time").reset_index(drop=True)
     if frame["open_time"].duplicated().any():
         raise ValueError("duplicate timestamps across yearly files")
-    if end is not None:
-        end_stamp = pd.Timestamp(end)
-        if end_stamp.tzinfo is None:
-            raise ValueError("end timestamp must be timezone-aware")
-        frame = frame[frame["open_time"] < end_stamp.tz_convert("UTC")].reset_index(drop=True)
+    if start_stamp is not None:
+        frame = frame[frame["open_time"] >= start_stamp].reset_index(drop=True)
+    if end_stamp is not None:
+        frame = frame[frame["open_time"] < end_stamp].reset_index(drop=True)
     if frame.empty:
         raise ValueError(f"no {symbol.upper()} candles in the selected range")
     return frame
