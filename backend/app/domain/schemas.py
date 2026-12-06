@@ -259,10 +259,10 @@ class SymbolSpecSync(BaseModel):
     tick_size: float = Field(gt=0)
     tick_value: float = Field(ge=0)
 
-    # حقول متوافقة مع الإكسبيرت
-    min_lot: float = Field(default=0.01, gt=0)
-    max_lot: float = Field(default=100.0, gt=0)
-    lot_step: float = Field(default=0.01, gt=0)
+    # Exact field names emitted by EA v15.5.
+    volume_min: float = Field(default=0.01, gt=0)
+    volume_max: float = Field(default=100.0, gt=0)
+    volume_step: float = Field(default=0.01, gt=0)
     spread: int = Field(default=0, ge=0)
 
     contract_size: float = Field(default=100000.0, ge=0)
