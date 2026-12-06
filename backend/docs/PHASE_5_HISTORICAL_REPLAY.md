@@ -46,3 +46,22 @@ No Demo test can be performed by GitHub CI. It requires a user-controlled MT5
 terminal and broker Demo account, an installed EA build, verified broker symbol
 names/specifications, and an explicitly enabled Demo-only configuration.
 Do not enable real-account execution based on backtest output alone.
+
+## Report runner
+
+After migrations are applied and all three closed timeframes are populated from
+one source, run the CLI from the `backend` directory:
+
+```bash
+python scripts/run_historical_backtest.py \
+  --symbols EURUSD,GBPUSD \
+  --start 2021-01-01T00:00:00Z --end 2026-01-01T00:00:00Z \
+  --spread-price 0.00012 --slippage-price 0.00002 \
+  --commission-per-lot-round-turn 7.0
+```
+
+The cost numbers above are examples only, not broker quotes. Replace them with
+the selected broker's per-symbol assumptions. The runner writes one JSON report
+per symbol under `reports/historical_backtests/`; generated reports and market
+data must not be committed to the source repository. A run fails for a symbol
+when candles, source consistency, or broker contract specifications are missing.
