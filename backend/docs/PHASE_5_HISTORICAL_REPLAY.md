@@ -52,16 +52,35 @@ Do not enable real-account execution based on backtest output alone.
 After migrations are applied and all three closed timeframes are populated from
 one source, run the CLI from the `backend` directory:
 
+Create a broker-specific `broker_costs.json` file (values below are illustrative
+only, not broker quotes):
+
+```json
+{
+  "EURUSD": {
+    "spread_price": 0.00012,
+    "slippage_price": 0.00002,
+    "commission_per_lot_round_turn": 7.0
+  },
+  "GBPUSD": {
+    "spread_price": 0.00016,
+    "slippage_price": 0.00003,
+    "commission_per_lot_round_turn": 7.0
+  }
+}
+```
+
+Then run from the `backend` directory:
+
 ```bash
 python scripts/run_historical_backtest.py \
   --symbols EURUSD,GBPUSD \
   --start 2021-01-01T00:00:00Z --end 2026-01-01T00:00:00Z \
-  --spread-price 0.00012 --slippage-price 0.00002 \
-  --commission-per-lot-round-turn 7.0
+  --costs-json broker_costs.json
 ```
 
-The cost numbers above are examples only, not broker quotes. Replace them with
-the selected broker's per-symbol assumptions. The runner writes one JSON report
-per symbol under `reports/historical_backtests/`; generated reports and market
-data must not be committed to the source repository. A run fails for a symbol
-when candles, source consistency, or broker contract specifications are missing.
+Replace every illustrative cost with the selected broker's per-symbol values.
+The runner writes one JSON report per symbol under
+`reports/historical_backtests/`; generated reports and market data must not be
+committed to the source repository. A run fails for a symbol when candles,
+source consistency, or broker contract specifications are missing.
