@@ -38,17 +38,45 @@ def _validate(c):
     if c.volume_max < c.volume_min or c.spread < 0 or c.slippage < 0 or c.commission_per_lot_round_turn < 0 or c.max_trades <= 0:
         raise ValueError("invalid execution configuration")
 
+_QUOTE_FIELDS = (
+    "bid_open", "bid_high", "bid_low", "bid_close",
+    "ask_open", "ask_high", "ask_low", "ask_close",
+)
+
+
 def _bars(bars):
     if len(bars) < 2: raise ValueError("at least two OHLC bars are required")
     previous = None
+    quote_presence = []
     for i,b in enumerate(bars):
         try: o,h,l,c = (float(b[k]) for k in ("open","high","low","close"))
         except (KeyError,TypeError,ValueError) as e: raise ValueError(f"invalid OHLC bar {i}") from e
         if not all(isfinite(x) and x > 0 for x in (o,h,l,c)) or h < max(o,c,l) or l > min(o,c,h):
             raise ValueError(f"inconsistent OHLC bar {i}")
+        present = [b.get(key) is not None for key in _QUOTE_FIELDS]
+        if any(present) and not all(present):
+            raise ValueError(f"incomplete BID/ASK OHLC fields in bar {i}")
+        quote_presence.append(all(present))
+        if all(present):
+            try:
+                q = {key: float(b[key]) for key in _QUOTE_FIELDS}
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"invalid BID/ASK OHLC bar {i}") from e
+            if not all(isfinite(value) and value > 0 for value in q.values()):
+                raise ValueError(f"non-positive or non-finite BID/ASK OHLC in bar {i}")
+            for side in ("bid", "ask"):
+                so, sh, sl, sc = (q[f"{side}_{part}"] for part in ("open","high","low","close"))
+                if sh < max(so,sc,sl) or sl > min(so,sc,sh):
+                    raise ValueError(f"inconsistent {side.upper()} OHLC range in bar {i}")
+            if any(q[f"ask_{part}"] < q[f"bid_{part}"]
+                   for part in ("open","high","low","close")):
+                raise ValueError(f"ASK quote below BID quote in bar {i}")
         stamp=str(b.get("time",i))
         if previous is not None and stamp <= previous: raise ValueError("bars must be chronological with unique times")
         previous=stamp
+    if any(quote_presence) and not all(quote_presence):
+        raise ValueError("BID/ASK OHLC coverage must be complete across the backtest window")
+    return all(quote_presence)
 
 def _volume(equity, distance, c):
     cash=equity*c.risk_pct/100
@@ -78,14 +106,19 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     """signals[i] is known after bar i closes; entry occurs at bar i+1 open.
     Each signal needs direction, stop_distance and target_distance in price units.
     """
-    c=config or BacktestConfig(); _validate(c); _bars(bars)
+    c=config or BacktestConfig(); _validate(c); has_bid_ask = _bars(bars)
     if len(signals)!=len(bars): raise ValueError("signals length must equal bars length")
     equity=c.initial_balance; trades=[]; curve=[{"time":str(bars[0].get("time",0)),"equity":equity}]
     pos=None; half=c.spread/2
     for i,b in enumerate(bars):
         stamp=str(b.get("time",i))
         if pos is not None:
-            if pos["direction"]=="BUY":
+            if has_bid_ask:
+                if pos["direction"]=="BUY":
+                    stop=float(b["bid_low"]) <= pos["sl"]; target=float(b["bid_high"]) >= pos["tp"]
+                else:
+                    stop=float(b["ask_high"]) >= pos["sl"]; target=float(b["ask_low"]) <= pos["tp"]
+            elif pos["direction"]=="BUY":
                 stop=float(b["low"])-half <= pos["sl"]; target=float(b["high"])-half >= pos["tp"]
             else:
                 stop=float(b["high"])+half >= pos["sl"]; target=float(b["low"])+half <= pos["tp"]
@@ -96,9 +129,12 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
             if reason:
                 side=pos["direction"]
                 if reason == "end_of_data":
-                    fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
+                    if has_bid_ask:
+                        fill=float(b["bid_close"])-c.slippage if side=="BUY" else float(b["ask_close"])+c.slippage
+                    else:
+                        fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
                 else:
-                    # SL/TP levels are executable-side prices; do not charge spread twice.
+                    # Quote-side OHLC already includes spread; never charge it twice.
                     fill=level-c.slippage if side=="BUY" else level+c.slippage
                 move=fill-pos["entry"] if side=="BUY" else pos["entry"]-fill
                 gross=move/c.tick_size*c.tick_value*pos["volume"]
@@ -112,8 +148,12 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
             if direction in ("BUY","SELL"):
                 sd=float(s.get("stop_distance",0)); td=float(s.get("target_distance",0))
                 if _valid(sd) and _valid(td):
-                    nb=bars[i+1]; mid=float(nb["open"])
-                    entry=mid+half+c.slippage if direction=="BUY" else mid-half-c.slippage
+                    nb=bars[i+1]
+                    if has_bid_ask:
+                        entry=float(nb["ask_open"])+c.slippage if direction=="BUY" else float(nb["bid_open"])-c.slippage
+                    else:
+                        mid=float(nb["open"])
+                        entry=mid+half+c.slippage if direction=="BUY" else mid-half-c.slippage
                     sl=entry-sd if direction=="BUY" else entry+sd
                     tp=entry+td if direction=="BUY" else entry-td
                     vol=_volume(equity,sd,c)
