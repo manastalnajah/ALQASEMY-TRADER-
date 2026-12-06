@@ -56,21 +56,21 @@ def test_ea_v155_endpoints_are_implemented_by_backend():
 def test_ea_v155_payload_has_required_backend_contract_fields():
     source = _ea_source()
     required_fields = (
-        '"account_number"',
-        '"ea_id"',
-        '"magic"',
-        '"sync_scope"',
-        '"identifier"',
-        '"current_price"',
-        '"open_time"',
-        '"is_closed"',
-        '"freeze_level_points"',
-        '"executed_volume"',
-        '"mt5_retcode"',
-        '"position_identifier"',
-        '"tp_extension_count"',
-        '"old_tp"',
-        '"new_tp"',
+        'account_number',
+        'ea_id',
+        'magic',
+        'sync_scope',
+        'identifier',
+        'current_price',
+        'open_time',
+        'is_closed',
+        'freeze_level_points',
+        'executed_volume',
+        'mt5_retcode',
+        'position_identifier',
+        'tp_extension_count',
+        'old_tp',
+        'new_tp',
     )
     for field in required_fields:
         assert field in source, f"EA v15.5 payload is missing {field}"
