@@ -18,7 +18,6 @@ import math
 from datetime import datetime
 from pathlib import Path
 
-from database import AsyncSessionLocal
 from app.services.historical_backtest import run_symbol_historical_report
 
 
@@ -69,6 +68,7 @@ def parse_args():
 
 async def main():
     args = parse_args()
+    from database import AsyncSessionLocal
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     costs = {
