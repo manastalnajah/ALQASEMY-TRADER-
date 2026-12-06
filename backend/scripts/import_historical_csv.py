@@ -20,12 +20,12 @@ INSERT INTO candles (
     id, symbol_name, timeframe, open_time,
     open, high, low, close, volume,
     bid_open, bid_high, bid_low, bid_close,
-    ask_open, ask_high, ask_low, ask_close, is_closed
+    ask_open, ask_high, ask_low, ask_close, data_source, is_closed
 ) VALUES (
     uuid_generate_v4(), $1, $2, $3,
     $4, $5, $6, $7, $8,
     $9, $10, $11, $12,
-    $13, $14, $15, $16, TRUE
+    $13, $14, $15, $16, 'DUKASCOPY', TRUE
 )
 ON CONFLICT (symbol_name, timeframe, open_time) DO UPDATE SET
     open = EXCLUDED.open,
@@ -41,6 +41,7 @@ ON CONFLICT (symbol_name, timeframe, open_time) DO UPDATE SET
     ask_high = COALESCE(EXCLUDED.ask_high, candles.ask_high),
     ask_low = COALESCE(EXCLUDED.ask_low, candles.ask_low),
     ask_close = COALESCE(EXCLUDED.ask_close, candles.ask_close),
+    data_source = 'DUKASCOPY',
     is_closed = TRUE
 """
 
