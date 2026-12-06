@@ -6,6 +6,7 @@ on:
       - fix/integration-contracts
     paths:
       - ".github/workflows/backend-live-db-smoke.yml"
+      - "backend/migrations/**"
   workflow_dispatch:
 
 permissions:
@@ -62,5 +63,12 @@ jobs:
               raise SystemExit(
                   "FAIL: unexpected background trading workers are reported active"
               )
-          print("PASS: deployed backend confirms PostgreSQL connectivity and no trading workers.")
+          if payload.get("new_trade_commands_enabled") is not False:
+              raise SystemExit(
+                  "FAIL: new trade command gate is not explicitly confirmed disabled"
+              )
+          print(
+              "PASS: backend confirms PostgreSQL connectivity, workers disabled, "
+              "and new trade commands blocked."
+          )
           PY
