@@ -100,6 +100,7 @@ def run_local_symbol_report(
     *, data_dir: Path, symbol: str, start: datetime, end: datetime,
     profile: dict, initial_balance: float = 10000.0, risk_pct: float = 0.5,
     train_size: int = 2000, test_size: int = 500,
+    daily_loss_limit_pct: float = 3.0, max_drawdown_pct: float = 10.0,
 ) -> dict:
     """Replay one symbol using production consensus and the shared OHLC simulator."""
     symbol = symbol.strip().upper()
@@ -150,6 +151,8 @@ def run_local_symbol_report(
         spread=profile["spread_price"],
         slippage=profile["slippage_price_per_side"],
         commission_per_lot_round_turn=profile["commission_per_lot_round_turn"],
+        daily_loss_limit_pct=daily_loss_limit_pct,
+        max_drawdown_pct=max_drawdown_pct,
     )
     full = run_backtest(bars, signals, cfg)
     folds = []
@@ -189,7 +192,12 @@ def run_local_symbol_report(
         "broker_profile": {
             key: profile[key] for key in _REQUIRED_PROFILE
         },
-        "risk": {"initial_balance": initial_balance, "risk_pct_per_trade": risk_pct},
+        "risk": {
+            "initial_balance": initial_balance,
+            "risk_pct_per_trade": risk_pct,
+            "daily_loss_limit_pct": daily_loss_limit_pct,
+            "max_drawdown_pct": max_drawdown_pct,
+        },
         "full_period": {
             "metrics": full.metrics,
             "trades": list(full.trades),
@@ -218,6 +226,10 @@ def parse_args():
     parser.add_argument("--data-dir", type=Path, default=repository_root / "data" / "dukascopy")
     parser.add_argument("--initial-balance", type=float, default=10000.0)
     parser.add_argument("--risk-pct", type=float, default=0.5)
+    parser.add_argument("--daily-loss-limit-pct", type=float, default=3.0,
+                        help="Daily realized-equity loss cutoff; default matches backend config")
+    parser.add_argument("--max-drawdown-pct", type=float, default=10.0,
+                        help="Peak-to-trough realized-equity halt; default matches backend config")
     parser.add_argument("--train-size", type=int, default=2000)
     parser.add_argument("--test-size", type=int, default=500)
     parser.add_argument("--output-dir", type=Path, default=Path("reports/local_historical_backtests"))
@@ -228,6 +240,8 @@ def parse_args():
         parser.error("initial balance and risk percentage must be positive")
     if args.train_size <= 0 or args.test_size <= 0:
         parser.error("walk-forward train/test sizes must be positive")
+    if not (0 < args.daily_loss_limit_pct <= 100 and 0 < args.max_drawdown_pct <= 100):
+        parser.error("daily loss and maximum drawdown limits must be in (0, 100]")
     args.symbols = tuple(dict.fromkeys(
         symbol.strip().upper() for symbol in args.symbols.split(",") if symbol.strip()
     ))
@@ -255,6 +269,8 @@ def main() -> int:
                 risk_pct=args.risk_pct,
                 train_size=args.train_size,
                 test_size=args.test_size,
+                daily_loss_limit_pct=args.daily_loss_limit_pct,
+                max_drawdown_pct=args.max_drawdown_pct,
             )
             destination = args.output_dir / (
                 f"{symbol}_M5_LOCAL_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
