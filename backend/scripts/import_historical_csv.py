@@ -145,6 +145,8 @@ def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
                         f"{ask[2].isoformat()}"
                     )
                 ask_prices = ask[3:7] if ask else (None, None, None, None)
+                if ask and any(a < b for a, b in zip(ask_prices, bid[3:7])):
+                    raise ValueError("ASK OHLC quotes cannot be below corresponding BID quotes")
                 batch.append((*bid, *bid[3:7], *ask_prices))
                 count += 1
                 if len(batch) >= batch_size:
