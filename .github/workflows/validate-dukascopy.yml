@@ -44,11 +44,15 @@ jobs:
 
           def stamp(value):
               value = value.strip()
-              try:
-                  parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-              except ValueError:
-                  number = float(value)
-                  parsed = dt.datetime.fromtimestamp(number / (1000 if abs(number) > 1e11 else 1), tz=dt.timezone.utc)
+              if value.isdecimal():
+                  number = int(value)
+                  parsed = dt.datetime.fromtimestamp(number / (1000 if number > 1e11 else 1), tz=dt.timezone.utc)
+              else:
+                  try:
+                      parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                  except ValueError:
+                      number = float(value)
+                      parsed = dt.datetime.fromtimestamp(number / (1000 if abs(number) > 1e11 else 1), tz=dt.timezone.utc)
               if parsed.tzinfo is None:
                   parsed = parsed.replace(tzinfo=dt.timezone.utc)
               return parsed.astimezone(dt.timezone.utc)
