@@ -41,18 +41,21 @@ it rejects misaligned files rather than silently pairing unrelated quotes.
 The existing \`candles\` table and its unique identity remain authoritative:
 \`(symbol_name, timeframe, open_time)\`. No parallel candle table is created.
 
-Apply the migration once, using the deployment's normal database migration
+Apply both additive migrations once, using the deployment's normal database migration
 procedure (or a controlled PostgreSQL session):
 
 \`\`\`bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/002_candle_bid_ask.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/003_candle_data_source.sql
 \`\`\`
 
 The migration adds nullable \`bid_open/high/low/close\` and
 \`ask_open/high/low/close\` columns. The existing \`open/high/low/close\`
 columns remain canonical BID OHLC for backward compatibility with current
-strategy queries. Legacy candles remain valid and their side-specific columns
-stay NULL until refreshed from a provider.
+strategy queries. The \`data_source\` column labels the current owner of each
+unique candle row (\`DUKASCOPY\` or \`MT5\`); legacy rows remain NULL because
+their origin cannot be proven. The unique candle identity is unchanged, so
+two providers cannot be stored as parallel rows for the same symbol/timeframe/time.
 
 ## Import paired BID and ASK CSV files
 
@@ -76,8 +79,8 @@ The importer:
   headers including \`Gmt time\`, \`Date\`, \`time\`, and \`timestamp\`;
 - validates positive, finite and internally consistent OHLC values;
 - rejects duplicate/out-of-order timestamps and any BID/ASK row misalignment;
-- writes BID to the existing canonical OHLC fields and both quote sides to
-  their dedicated columns;
+- writes BID to the existing canonical OHLC fields, both quote sides to
+  their dedicated columns, and labels the row \`DUKASCOPY\`;
 - uses the existing unique key and UPSERT, preserving ASK values on a later
   BID-only refresh; and
 - commits each bounded batch separately to limit transaction size.
@@ -96,7 +99,8 @@ Repeat for XAUUSD and GBPUSD. Optional \`--from\` and \`--to\` arguments accept
 ISO-8601 timestamps; \`--to\` is exclusive.
 
 Aggregation is performed in PostgreSQL, not in application memory. It reads
-only closed M1 rows, aligns buckets to UTC, requires the exact expected number
+only closed M1 rows from a single provider per aggregate bucket, aligns buckets
+to UTC, requires the exact expected number
 of unique minute rows and a full minute-span, and skips incomplete buckets.
 It never fills missing minutes with fabricated prices. BID OHLC is aggregated
 into canonical OHLC; ASK OHLC is populated only when every source minute in
