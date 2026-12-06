@@ -99,8 +99,6 @@ def _iter_reader(reader, symbol: str, timeframe: str):
         previous = stamp
         count += 1
         yield item
-    if count == 0:
-        raise ValueError("CSV contains no candles")
 
 
 def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
