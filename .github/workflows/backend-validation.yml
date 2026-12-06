@@ -140,6 +140,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: local-historical-signal-reports
-          path: backend/reports/local_historical_backtests/*.json
+          path: reports/local_historical_backtests/*.json
           if-no-files-found: error
           retention-days: 30
