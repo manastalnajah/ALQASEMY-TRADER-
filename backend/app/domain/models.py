@@ -263,6 +263,7 @@ class Candle(Base):
     ask_high = Column(Numeric, nullable=True)
     ask_low = Column(Numeric, nullable=True)
     ask_close = Column(Numeric, nullable=True)
+    data_source = Column(String(32), nullable=True, index=True)
 
     # ✅ إضافة is_closed لتمييز الشمعة المغلقة عن الحالية
     is_closed = Column(
