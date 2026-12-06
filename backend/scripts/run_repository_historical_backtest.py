@@ -30,7 +30,7 @@ from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 
 _REQUIRED_PROFILE = (
     "point", "tick_size", "tick_value_per_lot", "volume_min", "volume_max",
-    "volume_step", "spread_price", "slippage_price_per_side",
+    "volume_step", "slippage_price_per_side",
     "commission_per_lot_round_turn",
 )
 _POSITIVE_PROFILE = (
@@ -90,6 +90,17 @@ def _load_profile(path: Path, symbols: tuple[str, ...]) -> dict:
             if key in _NON_NEGATIVE_PROFILE and value < 0:
                 raise SystemExit(f"{symbol}.{key} cannot be negative")
             values[key] = value
+        for optional in ("spread_price", "max_volume"):
+            if item.get(optional) is not None:
+                try:
+                    optional_value = float(item[optional])
+                except (TypeError, ValueError) as exc:
+                    raise SystemExit(f"{symbol}.{optional} must be numeric") from exc
+                if not math.isfinite(optional_value) or optional_value < 0:
+                    raise SystemExit(f"{symbol}.{optional} must be finite and non-negative")
+                if optional == "max_volume" and optional_value <= 0:
+                    raise SystemExit(f"{symbol}.max_volume must be greater than zero")
+                values[optional] = optional_value
         if values["volume_max"] < values["volume_min"]:
             raise SystemExit(f"{symbol} volume_max is below volume_min")
         selected[symbol] = values
