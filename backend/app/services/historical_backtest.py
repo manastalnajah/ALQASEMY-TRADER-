@@ -55,7 +55,8 @@ def validate_closed_bars(rows, timeframe: str):
         raise ValueError("historical BID/ASK data must include all eight OHLC fields")
     if present_quote_columns:
         complete_quotes = frame[quote_columns].notna().all(axis=1)
-        if complete_quotes.any() and not complete_quotes.all():
+        any_quote_value = frame[quote_columns].notna().any(axis=1)
+        if any_quote_value.any() and not complete_quotes.all():
             raise ValueError("historical BID/ASK coverage is incomplete within timeframe")
         if complete_quotes.all():
             for key in quote_columns:
