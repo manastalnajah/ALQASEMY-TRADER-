@@ -8,12 +8,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 TIMEFRAMES = {
-    "M5": (5, "5 minutes"),
-    "M15": (15, "15 minutes"),
-    "H1": (60, "1 hour"),
+    "M5": 5,
+    "M15": 15,
+    "H1": 60,
 }
 
 UPSERT_SQL = """
@@ -103,7 +103,8 @@ async def aggregate(database_url: str, symbol: str, timeframe: str,
         import asyncpg
     except ImportError as exc:
         raise RuntimeError("Install backend requirements (asyncpg is required)") from exc
-    minutes, interval = TIMEFRAMES[timeframe]
+    minutes = TIMEFRAMES[timeframe]
+    interval = timedelta(minutes=minutes)
     url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
     connection = await asyncpg.connect(url)
     try:
