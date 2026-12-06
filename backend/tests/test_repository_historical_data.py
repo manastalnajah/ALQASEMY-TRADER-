@@ -62,7 +62,7 @@ def test_local_loader_rejects_bid_ask_timestamp_mismatch(tmp_path):
     ask_path = tmp_path / "eurusd" / "2025" / "eurusd_m1_ask_2025.csv.gz"
     with gzip.open(ask_path, "rt", encoding="utf-8") as stream:
         rows = list(csv.reader(stream))
-    rows[1][0] = str(int(rows[1][0]) + 60_000)
+    rows[-1][0] = str(int(rows[-1][0]) + 60_000)
     with gzip.open(ask_path, "wt", encoding="utf-8", newline="") as stream:
         csv.writer(stream).writerows(rows)
     with pytest.raises(ValueError, match="do not match"):
