@@ -111,4 +111,6 @@ jobs:
             exit 0
           fi
           git commit -m "data: import Dukascopy M1 BID/ASK history 2020-2025"
+          # Rebase onto the latest branch head in case another project update landed during download.
+          git pull --rebase origin fix/integration-contracts
           git push origin HEAD:fix/integration-contracts
