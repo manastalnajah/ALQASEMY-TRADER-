@@ -102,5 +102,10 @@ jobs:
               )
           if payload.get("workers_enabled") is not False or payload.get("workers") != []:
               raise SystemExit("FAIL: trading workers are not confirmed disabled")
-          print("PASS: deployed backend confirms PostgreSQL connectivity and no trading workers.")
+          if payload.get("new_trade_commands_enabled") is not False:
+              raise SystemExit("FAIL: new trade commands are not explicitly blocked")
+          print(
+              "PASS: deployed backend confirms PostgreSQL connectivity, workers disabled, "
+              "and new trade commands blocked."
+          )
           PY
