@@ -43,9 +43,8 @@ def parse_args():
     parser.add_argument("--symbols", required=True, help="Comma-separated broker symbol names")
     parser.add_argument("--start", required=True, type=_utc_datetime, help="Inclusive ISO-8601 start timestamp")
     parser.add_argument("--end", required=True, type=_utc_datetime, help="Exclusive ISO-8601 end timestamp")
-    parser.add_argument("--spread-price", required=True, type=float, help="Full spread in price units")
-    parser.add_argument("--slippage-price", required=True, type=float, help="Adverse slippage per side in price units")
-    parser.add_argument("--commission-per-lot-round-turn", required=True, type=float)
+    parser.add_argument("--costs-json", required=True, type=Path,
+                        help="JSON mapping each broker symbol to its own spread/slippage/commission")
     parser.add_argument("--initial-balance", type=float, default=10000.0)
     parser.add_argument("--risk-pct", type=float, default=0.5)
     parser.add_argument("--train-size", type=int, default=2000)
@@ -54,8 +53,6 @@ def parse_args():
     args = parser.parse_args()
     if args.start >= args.end:
         parser.error("--start must be earlier than --end")
-    if min(args.spread_price, args.slippage_price, args.commission_per_lot_round_turn) < 0:
-        parser.error("execution costs cannot be negative")
     if args.initial_balance <= 0 or args.risk_pct <= 0:
         parser.error("initial balance and risk percentage must be positive")
     if args.train_size <= 0 or args.test_size <= 0:
@@ -71,11 +68,24 @@ async def main():
     from database import AsyncSessionLocal
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    costs = {
-        "spread_price": args.spread_price,
-        "slippage_price": args.slippage_price,
-        "commission_per_lot_round_turn": args.commission_per_lot_round_turn,
-    }
+    try:
+        costs_by_symbol = json.loads(args.costs_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"Cannot read --costs-json: {exc}")
+    required_costs = {"spread_price", "slippage_price", "commission_per_lot_round_turn"}
+    normalized_costs = {str(k).upper(): v for k, v in costs_by_symbol.items()}
+    for symbol in args.symbols:
+        symbol_costs = normalized_costs.get(symbol)
+        if not isinstance(symbol_costs, dict) or not required_costs.issubset(symbol_costs):
+            raise SystemExit(f"Missing per-symbol costs for {symbol}: {sorted(required_costs)}")
+        for key in required_costs:
+            try:
+                value = float(symbol_costs[key])
+            except (TypeError, ValueError):
+                raise SystemExit(f"Invalid {key} for {symbol}")
+            if not math.isfinite(value) or value < 0:
+                raise SystemExit(f"{key} for {symbol} must be finite and non-negative")
+            symbol_costs[key] = value
     failures = []
     async with AsyncSessionLocal() as db:
         for symbol in args.symbols:
@@ -85,7 +95,7 @@ async def main():
                     symbol=symbol,
                     start=args.start,
                     end=args.end,
-                    costs=costs,
+                    costs=normalized_costs[symbol],
                     initial_balance=args.initial_balance,
                     risk_pct=args.risk_pct,
                     train_size=args.train_size,
