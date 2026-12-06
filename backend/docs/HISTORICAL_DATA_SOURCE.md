@@ -77,6 +77,8 @@ The importer:
 - streams bounded batches; it does not load a multi-year file into memory;
 - accepts common case variants such as `Open` and `open`, and timestamp
   headers including `Gmt time`, `Date`, `time`, and `timestamp`;
+- parses ISO-8601 timestamps, Unix epoch seconds, and Unix epoch milliseconds
+  (including Dukascopy numeric values such as `1578010140000`) as UTC;
 - validates positive, finite and internally consistent OHLC values;
 - rejects duplicate/out-of-order timestamps and any BID/ASK row misalignment;
 - writes BID to the existing canonical OHLC fields, both quote sides to
