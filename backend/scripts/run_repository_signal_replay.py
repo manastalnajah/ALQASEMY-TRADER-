@@ -39,11 +39,14 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
         symbol,
         spread_price=0.0,
         point=quote_point,
+        max_spread_points=300.0,
     )
     m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
     indices = [i for i, keep in enumerate(mask) if keep]
     selected = [signals[i] for i in indices]
+    spread_price = (m1["ask_open"] - m1["bid_open"]).astype(float)
+    spread_points = spread_price / quote_point
     buy = sum(1 for item in selected if item and item.get("direction") == "BUY")
     sell = sum(1 for item in selected if item and item.get("direction") == "SELL")
     no_signal = len(selected) - buy - sell
@@ -70,6 +73,17 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "policy": "all five production strategy layers must unanimously agree",
         },
         "quote_point_used_for_spread_filter_only": quote_point,
+        "spread_analysis": {
+            "observations_m1": int(len(spread_price)),
+            "mean_points": float(spread_points.mean()),
+            "median_points": float(spread_points.median()),
+            "p90_points": float(spread_points.quantile(0.90)),
+            "p95_points": float(spread_points.quantile(0.95)),
+            "p99_points": float(spread_points.quantile(0.99)),
+            "max_points": float(spread_points.max()),
+            "strategy_max_spread_points": 300.0,
+            "entry_spread_source": "observed per-bar ASK minus BID",
+        },
         "limitations": [
             "No PnL, position sizing, fills, spread cost, slippage, commission, swap or equity simulation is calculated.",
             "The quote point is the Dukascopy EURUSD/GBPUSD price precision, not a target broker's MT5 SYMBOL_POINT.",
