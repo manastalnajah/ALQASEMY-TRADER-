@@ -1,0 +1,66 @@
+name: Backend live database connection smoke test
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+    paths:
+      - ".github/workflows/backend-live-db-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-db-health:
+    name: Check deployed backend database connectivity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe deployed backend health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://alqasemy-trader.onrender.com/health"
+          BODY="$(mktemp)"
+          STATUS="000"
+          for attempt in 1 2 3 4 5; do
+            STATUS="$(curl --silent --show-error --max-time 45 \
+              --output "$BODY" --write-out '%{http_code}' "$URL" || true)"
+            if [ "$STATUS" = "200" ]; then
+              break
+            fi
+            echo "Health probe attempt $attempt returned HTTP $STATUS"
+            sleep 10
+          done
+          echo "HTTP status: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "Backend health endpoint did not return HTTP 200."
+            head -c 1000 "$BODY" || true
+            exit 1
+          fi
+          python - "$BODY" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              payload = json.load(stream)
+
+          print("Health response:", json.dumps(payload, ensure_ascii=False))
+          if payload.get("status") != "healthy":
+              raise SystemExit("FAIL: backend status is not healthy")
+          if payload.get("database") != "connected":
+              raise SystemExit(
+                  "FAIL: deployed backend did not confirm a live database connection; "
+                  f"database={payload.get('database')!r}"
+              )
+          if payload.get("workers_enabled") is not False:
+              raise SystemExit(
+                  "FAIL: trading workers are not explicitly confirmed disabled"
+              )
+          if payload.get("workers") != []:
+              raise SystemExit(
+                  "FAIL: unexpected background trading workers are reported active"
+              )
+          print("PASS: deployed backend confirms PostgreSQL connectivity and no trading workers.")
+          PY
