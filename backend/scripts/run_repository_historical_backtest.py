@@ -37,7 +37,7 @@ _POSITIVE_PROFILE = (
     "point", "tick_size", "tick_value_per_lot", "volume_min", "volume_max", "volume_step",
 )
 _NON_NEGATIVE_PROFILE = (
-    "spread_price", "slippage_price_per_side", "commission_per_lot_round_turn",
+    "slippage_price_per_side", "commission_per_lot_round_turn",
 )
 
 
@@ -96,11 +96,33 @@ def _load_profile(path: Path, symbols: tuple[str, ...]) -> dict:
     return selected
 
 
+def _spread_statistics(frame: pd.DataFrame, point: float) -> dict:
+    spread = (frame["ask_open"] - frame["bid_open"]).astype(float)
+    if spread.empty or (spread < 0).any():
+        raise ValueError("paired BID/ASK data has no valid spread observations")
+    points = spread / point
+    return {
+        "observations": int(len(spread)),
+        "mean_price": float(spread.mean()),
+        "median_price": float(spread.median()),
+        "p90_price": float(spread.quantile(0.90)),
+        "p95_price": float(spread.quantile(0.95)),
+        "p99_price": float(spread.quantile(0.99)),
+        "max_price": float(spread.max()),
+        "mean_points": float(points.mean()),
+        "median_points": float(points.median()),
+        "p95_points": float(points.quantile(0.95)),
+        "p99_points": float(points.quantile(0.99)),
+        "max_points": float(points.max()),
+    }
+
+
 def run_local_symbol_report(
     *, data_dir: Path, symbol: str, start: datetime, end: datetime,
     profile: dict, initial_balance: float = 10000.0, risk_pct: float = 0.5,
     train_size: int = 2000, test_size: int = 500,
-    daily_loss_limit_pct: float = 3.0, max_drawdown_pct: float = 10.0,
+    daily_loss_limit_pct: float = 5.0, max_drawdown_pct: float = 10.0,
+    max_spread_points: float = 300.0,
 ) -> dict:
     """Replay one symbol using production consensus and the shared OHLC simulator."""
     symbol = symbol.strip().upper()
@@ -111,6 +133,12 @@ def run_local_symbol_report(
     end_stamp = pd.Timestamp(end)
     m1 = load_paired_m1(data_dir, symbol, start=warmup_start, end=end_stamp)
     frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
+    profile = dict(profile)
+    spread_stats = _spread_statistics(m1, profile["point"])
+    if profile.get("spread_price") is None:
+        profile["spread_price"] = spread_stats["median_price"]
+    if profile["spread_price"] < 0:
+        raise ValueError("spread_price cannot be negative")
 
     m5_all = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     if len(m5_all) < 2:
@@ -122,6 +150,7 @@ def run_local_symbol_report(
         symbol,
         spread_price=profile["spread_price"],
         point=profile["point"],
+        max_spread_points=max_spread_points,
     )
 
     start_stamp = pd.Timestamp(start)
@@ -147,7 +176,7 @@ def run_local_symbol_report(
         volume_min=profile["volume_min"],
         volume_max=profile["volume_max"],
         volume_step=profile["volume_step"],
-        max_volume=profile["volume_max"],
+        max_volume=profile.get("max_volume", profile["volume_max"]),
         spread=profile["spread_price"],
         slippage=profile["slippage_price_per_side"],
         commission_per_lot_round_turn=profile["commission_per_lot_round_turn"],
@@ -189,8 +218,16 @@ def run_local_symbol_report(
             "warmup_days": 30,
             "bid_ask_coverage": "paired BID/ASK OHLC",
         },
+        "spread_analysis": {
+            **spread_stats,
+            "strategy_entry_filter_max_spread_points": max_spread_points,
+            "spread_execution_model": "per-bar observed BID/ASK OHLC; no fixed spread charged twice",
+            "fallback_spread_price": profile["spread_price"],
+        },
         "broker_profile": {
-            key: profile[key] for key in _REQUIRED_PROFILE
+            **{key: profile[key] for key in _REQUIRED_PROFILE},
+            "spread_price": profile["spread_price"],
+            "max_volume": profile.get("max_volume", profile["volume_max"]),
         },
         "risk": {
             "initial_balance": initial_balance,
@@ -226,10 +263,12 @@ def parse_args():
     parser.add_argument("--data-dir", type=Path, default=repository_root / "data" / "dukascopy")
     parser.add_argument("--initial-balance", type=float, default=10000.0)
     parser.add_argument("--risk-pct", type=float, default=0.5)
-    parser.add_argument("--daily-loss-limit-pct", type=float, default=3.0,
+    parser.add_argument("--daily-loss-limit-pct", type=float, default=5.0,
                         help="Daily realized-equity loss cutoff; default matches backend config")
     parser.add_argument("--max-drawdown-pct", type=float, default=10.0,
                         help="Peak-to-trough realized-equity halt; default matches backend config")
+    parser.add_argument("--max-spread-points", type=float, default=300.0,
+                        help="Maximum spread in broker points; EA v15.5 default is 300")
     parser.add_argument("--train-size", type=int, default=2000)
     parser.add_argument("--test-size", type=int, default=500)
     parser.add_argument("--output-dir", type=Path, default=Path("reports/local_historical_backtests"))
@@ -271,6 +310,7 @@ def main() -> int:
                 test_size=args.test_size,
                 daily_loss_limit_pct=args.daily_loss_limit_pct,
                 max_drawdown_pct=args.max_drawdown_pct,
+                max_spread_points=args.max_spread_points,
             )
             destination = args.output_dir / (
                 f"{symbol}_M5_LOCAL_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
