@@ -1,7 +1,7 @@
 import pytest
 from datetime import datetime, timezone
 from app.services.historical_backtest import (
-    validate_closed_bars, build_consensus_signals, resolve_historical_data_source,
+    validate_closed_bars, build_consensus_signals, resolve_historical_data_source, _as_candles,
 )
 
 
@@ -25,6 +25,29 @@ def test_validate_closed_bars_sorts_and_normalizes_utc():
     assert len(frame) == 3
     assert frame.iloc[0]["open_time"].tzinfo is not None
     assert frame.iloc[0]["close_time"] > frame.iloc[0]["open_time"]
+
+
+def test_validate_closed_bars_preserves_complete_bid_ask_ohlc():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = _bars(start, 2, 5)
+    for row in rows:
+        for part in ("open", "high", "low", "close"):
+            row[f"bid_{part}"] = row[part]
+            row[f"ask_{part}"] = row[part] + 0.0001
+    frame = validate_closed_bars(rows, "M5")
+    candles = _as_candles(frame)
+    assert candles[0]["bid_open"] == rows[0]["open"]
+    assert candles[0]["ask_open"] == pytest.approx(rows[0]["open"] + 0.0001)
+
+
+def test_validate_closed_bars_rejects_partial_bid_ask_coverage():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = _bars(start, 2, 5)
+    for part in ("open", "high", "low", "close"):
+        rows[0][f"bid_{part}"] = rows[0][part]
+        rows[0][f"ask_{part}"] = rows[0][part] + 0.0001
+    with pytest.raises(ValueError, match="coverage is incomplete"):
+        validate_closed_bars(rows, "M5")
 
 
 def test_validate_closed_bars_rejects_duplicate_timestamps():
