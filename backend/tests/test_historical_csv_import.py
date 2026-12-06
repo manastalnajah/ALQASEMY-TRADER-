@@ -1,3 +1,4 @@
+import gzip
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -79,6 +80,22 @@ def test_bid_ask_import_requires_exact_timestamp_alignment(tmp_path):
     ask.write_text(header + "2024-01-02 03:05:00,1.11,1.21,1.01,1.16,10\n")
     with pytest.raises(ValueError, match="timestamp mismatch"):
         list(iter_csv_batches(bid, ask, "EURUSD", "M1", 10))
+
+
+def test_gzip_bid_ask_import_supports_epoch_millisecond_timestamps(tmp_path):
+    bid = tmp_path / "bid.csv.gz"
+    ask = tmp_path / "ask.csv.gz"
+    header = "Gmt time,Open,High,Low,Close,Volume\\n"
+    stamp = "1578010140000"
+    with gzip.open(bid, "wt", encoding="utf-8", newline="") as handle:
+        handle.write(header + f"{stamp},1.100,1.120,1.090,1.110,10\\n")
+    with gzip.open(ask, "wt", encoding="utf-8", newline="") as handle:
+        handle.write(header + f"{stamp},1.101,1.121,1.091,1.111,10\\n")
+
+    batches = list(iter_csv_batches(bid, ask, "EURUSD", "M1", 1))
+    assert len(batches) == 1
+    assert batches[0][0][2] == datetime(2020, 1, 3, 0, 9, tzinfo=timezone.utc)
+    assert batches[0][0][12] > batches[0][0][8]
 
 
 def test_bid_ask_import_yields_both_quote_sides_in_one_row(tmp_path):
