@@ -42,6 +42,7 @@ WITH grouped AS (
         CASE WHEN BOOL_AND(ask_open IS NOT NULL AND ask_high IS NOT NULL
                            AND ask_low IS NOT NULL AND ask_close IS NOT NULL)
              THEN (array_agg(ask_close ORDER BY open_time DESC))[1] END AS ac,
+        MIN(data_source) AS source,
         BOOL_AND(date_trunc('minute', open_time) = open_time) AS minute_aligned
     FROM candles
     WHERE symbol_name = $2
@@ -54,18 +55,19 @@ WITH grouped AS (
     HAVING COUNT(*) = $5
        AND MAX(open_time) - MIN(open_time) = ($5 - 1) * INTERVAL '1 minute'
        AND BOOL_AND(date_trunc('minute', open_time) = open_time)
+       AND COUNT(DISTINCT COALESCE(data_source, 'LEGACY')) = 1
 )
 INSERT INTO candles (
     id, symbol_name, timeframe, open_time,
     open, high, low, close, volume,
     bid_open, bid_high, bid_low, bid_close,
-    ask_open, ask_high, ask_low, ask_close, is_closed
+    ask_open, ask_high, ask_low, ask_close, data_source, is_closed
 )
 SELECT
     uuid_generate_v4(), symbol_name, $6, bucket,
     o, h, l, c, v,
     bo, bh, bl, bc,
-    ao, ah, al, ac, TRUE
+    ao, ah, al, ac, source, TRUE
 FROM grouped
 ON CONFLICT (symbol_name, timeframe, open_time) DO UPDATE SET
     open = EXCLUDED.open,
@@ -81,6 +83,7 @@ ON CONFLICT (symbol_name, timeframe, open_time) DO UPDATE SET
     ask_high = EXCLUDED.ask_high,
     ask_low = EXCLUDED.ask_low,
     ask_close = EXCLUDED.ask_close,
+    data_source = EXCLUDED.data_source,
     is_closed = TRUE
 """
 
