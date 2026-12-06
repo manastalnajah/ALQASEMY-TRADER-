@@ -2,7 +2,7 @@
 # database.py
 # النسخة: 2.1.0
 # ------------------------------------------------------------
-# - إدارة اتصال Async مع Supabase (PgBouncer في transaction mode)
+# - إدارة اتصال Async مع Supabase PostgreSQL عبر asyncpg
 # - Pool محسّن لـ Render (avoid timeouts)
 # - Diagnostic logs للجداول المُسجَّلة
 # ============================================================
@@ -59,11 +59,10 @@ engine = create_async_engine(
     pool_timeout=POOL_TIMEOUT,
 
     # ========================================================
-    # Supabase PgBouncer في Transaction Mode
+    # Supabase connection compatibility (asyncpg)
     # --------------------------------------------------------
     # - prepared_statement_cache_size=0:
-    #   يمنع asyncpg من إعادة استخدام prepared statements
-    #   عبر جلسات PgBouncer المختلفة.
+    #   يبقي إعدادات الاتصال متوافقة مع transaction poolers.
     #
     # - statement_cache_size=0:
     #   يمنع تخزين prepared statements محليًا.
