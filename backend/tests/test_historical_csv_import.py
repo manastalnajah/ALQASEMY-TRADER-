@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -67,8 +68,8 @@ def test_bid_ask_import_yields_both_quote_sides_in_one_row(tmp_path):
     assert len(batches) == 1
     row = batches[0][0]
     assert row[3:7] == (row[8], row[9], row[10], row[11])
-    assert row[12:16] == (row[8] + 0.001, row[9] + 0.001,
-                           row[10] + 0.001, row[11] + 0.001)
+    assert row[12:16] == (row[8] + Decimal("0.001"), row[9] + Decimal("0.001"),
+                           row[10] + Decimal("0.001"), row[11] + Decimal("0.001"))
 
 
 def test_bid_ask_import_rejects_different_file_lengths(tmp_path):
