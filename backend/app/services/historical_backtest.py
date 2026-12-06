@@ -63,6 +63,28 @@ def validate_closed_bars(rows, timeframe: str):
     return frame
 
 
+def resolve_historical_data_source(rows_by_timeframe):
+    """Require non-empty, source-homogeneous and matching M5/M15/H1 datasets."""
+    source_by_timeframe = {}
+    for timeframe in ("M5", "M15", "H1"):
+        rows = rows_by_timeframe.get(timeframe) or []
+        sources = {
+            str(row.get("data_source") or "LEGACY").upper() for row in rows
+        }
+        if len(sources) != 1:
+            raise ValueError(
+                f"{timeframe} candles are empty or mix data sources: "
+                f"{sorted(sources)}"
+            )
+        source_by_timeframe[timeframe] = sources.pop()
+    if len(set(source_by_timeframe.values())) != 1:
+        raise ValueError(
+            "M5/M15/H1 candles must use the same data source; "
+            f"found {source_by_timeframe}"
+        )
+    return source_by_timeframe["M5"]
+
+
 def _as_candles(frame):
     return [
         {k: (v.isoformat() if k == "open_time" else float(v) if k != "volume" else int(v))
@@ -143,7 +165,6 @@ async def run_symbol_historical_report(
     if not required_costs.issubset(costs):
         raise ValueError("per-symbol spread, slippage and commission assumptions are required")
     rows = {}
-    source_by_timeframe = {}
     for tf in ("M5", "M15", "H1"):
         if tf == "M5":
             query = """
@@ -180,21 +201,7 @@ async def run_symbol_historical_report(
             "symbol": symbol, "timeframe": tf, "start": start, "end": end
         })
         rows[tf] = result.mappings().all()
-        source_by_timeframe[tf] = {
-            str(row.get("data_source") or "LEGACY").upper() for row in rows[tf]
-        }
-        if len(source_by_timeframe[tf]) != 1:
-            raise ValueError(
-                f"{tf} candles are empty or mix data sources: "
-                f"{sorted(source_by_timeframe[tf])}"
-            )
-    all_sources = set().union(*source_by_timeframe.values())
-    if len(all_sources) != 1:
-        raise ValueError(
-            "M5/M15/H1 candles must use the same data source; "
-            f"found {sorted(all_sources)}"
-        )
-    data_source = next(iter(all_sources))
+    data_source = resolve_historical_data_source(rows)
     specs_result = await db.execute(text("""
         SELECT digits, point, tick_size, tick_value, volume_min, volume_max,
                volume_step, stops_level_points, contract_size
