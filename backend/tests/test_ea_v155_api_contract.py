@@ -1,0 +1,82 @@
+from pathlib import Path
+
+from app.api.v1 import mt5_router
+
+
+def _ea_source():
+    return (
+        Path(__file__).resolve().parents[1]
+        / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    ).read_text(encoding="utf-8")
+
+
+def test_ea_v155_endpoints_are_implemented_by_backend():
+    source = _ea_source()
+    backend_paths = {
+        route.path for route in mt5_router.router.routes
+        if getattr(route, "methods", None)
+    }
+
+    required_backend_paths = {
+        "/api/v1/mt5/account/sync",
+        "/api/v1/mt5/heartbeat",
+        "/api/v1/mt5/candles/sync",
+        "/api/v1/mt5/candles/status",
+        "/api/v1/mt5/positions/sync",
+        "/api/v1/mt5/pending-orders/sync",
+        "/api/v1/mt5/specs/sync",
+        "/api/v1/mt5/commands",
+        "/api/v1/mt5/commands/{command_id}/ack",
+        "/api/v1/mt5/commands/{command_id}/report",
+        "/api/v1/mt5/position-commands",
+        "/api/v1/mt5/position-commands/{command_id}/ack",
+        "/api/v1/mt5/position-commands/{command_id}/report",
+        "/api/v1/mt5/positions/tp-extension",
+    }
+
+    assert required_backend_paths.issubset(backend_paths)
+
+    required_ea_fragments = (
+        "/api/v1/mt5/account/sync",
+        "/api/v1/mt5/heartbeat",
+        "/api/v1/mt5/candles/sync",
+        "/api/v1/mt5/candles/status",
+        "/api/v1/mt5/positions/sync",
+        "/api/v1/mt5/pending-orders/sync",
+        "/api/v1/mt5/specs/sync",
+        "/api/v1/mt5/commands?limit=10&account_number=",
+        "/api/v1/mt5/position-commands?limit=10&account_number=",
+        "/api/v1/mt5/positions/tp-extension",
+        "X-MT5-Key: ",
+    )
+    for fragment in required_ea_fragments:
+        assert fragment in source, f"EA v15.5 is missing endpoint/header: {fragment}"
+
+
+def test_ea_v155_payload_has_required_backend_contract_fields():
+    source = _ea_source()
+    required_fields = (
+        '"account_number"',
+        '"ea_id"',
+        '"magic"',
+        '"sync_scope"',
+        '"identifier"',
+        '"current_price"',
+        '"open_time"',
+        '"is_closed"',
+        '"freeze_level_points"',
+        '"executed_volume"',
+        '"mt5_retcode"',
+        '"position_identifier"',
+        '"tp_extension_count"',
+        '"old_tp"',
+        '"new_tp"',
+    )
+    for field in required_fields:
+        assert field in source, f"EA v15.5 payload is missing {field}"
+
+
+def test_ea_v155_does_not_embed_a_live_mt5_api_key():
+    source = _ea_source()
+    assert 'input string EAToken' in source
+    assert "SET_MT5_API_KEY_IN_EA_INPUT" in source
