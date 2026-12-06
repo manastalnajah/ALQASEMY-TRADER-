@@ -20,6 +20,29 @@ def test_parse_z_timestamp():
     assert parse_timestamp("2024-01-02T03:04:00Z").tzinfo == timezone.utc
 
 
+def test_parse_unix_epoch_milliseconds_from_dukascopy():
+    assert parse_timestamp("1578010140000") == datetime(
+        2020, 1, 3, 2, 49, tzinfo=timezone.utc
+    )
+
+
+def test_parse_unix_epoch_seconds():
+    assert parse_timestamp("1578010140") == datetime(
+        2020, 1, 3, 2, 49, tzinfo=timezone.utc
+    )
+
+
+def test_parse_fractional_epoch_seconds_without_float_rounding():
+    assert parse_timestamp("1578010140.125") == datetime(
+        2020, 1, 3, 2, 49, 0, 125000, tzinfo=timezone.utc
+    )
+
+
+def test_parse_rejects_non_finite_epoch_timestamp():
+    with pytest.raises(ValueError, match="finite"):
+        parse_timestamp("NaN")
+
+
 def test_parse_row_accepts_dukascopy_title_case_headers():
     row = {
         "Gmt time": "2024-01-02 03:04:00",
