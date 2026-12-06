@@ -85,12 +85,12 @@ def test_bid_ask_import_requires_exact_timestamp_alignment(tmp_path):
 def test_gzip_bid_ask_import_supports_epoch_millisecond_timestamps(tmp_path):
     bid = tmp_path / "bid.csv.gz"
     ask = tmp_path / "ask.csv.gz"
-    header = "Gmt time,Open,High,Low,Close,Volume\\n"
+    header = "Gmt time,Open,High,Low,Close,Volume\n"
     stamp = "1578010140000"
     with gzip.open(bid, "wt", encoding="utf-8", newline="") as handle:
-        handle.write(header + f"{stamp},1.100,1.120,1.090,1.110,10\\n")
+        handle.write(header + f"{stamp},1.100,1.120,1.090,1.110,10\n")
     with gzip.open(ask, "wt", encoding="utf-8", newline="") as handle:
-        handle.write(header + f"{stamp},1.101,1.121,1.091,1.111,10\\n")
+        handle.write(header + f"{stamp},1.101,1.121,1.091,1.111,10\n")
 
     batches = list(iter_csv_batches(bid, ask, "EURUSD", "M1", 1))
     assert len(batches) == 1
