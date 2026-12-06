@@ -22,6 +22,10 @@ from database_url import normalize_async_database_url
             "postgresql+asyncpg://postgres:secret@db.example:5432/postgres?ssl=require",
             "postgresql+asyncpg://postgres:secret@db.example:5432/postgres?ssl=require",
         ),
+        (
+            "postgresql://postgres:secret@pooler.example:5432/postgres?ssl=require",
+            "postgresql+asyncpg://postgres:secret@pooler.example:5432/postgres?ssl=require",
+        ),
     ],
 )
 def test_normalize_async_database_url_uses_asyncpg(source, expected):
