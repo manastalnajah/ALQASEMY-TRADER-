@@ -80,3 +80,13 @@ def test_bid_ask_import_rejects_different_file_lengths(tmp_path):
     ask.write_text(header)
     with pytest.raises(ValueError, match="different row counts"):
         list(iter_csv_batches(bid, ask, "EURUSD", "M1", 10))
+
+
+def test_bid_ask_import_rejects_negative_quote_spread(tmp_path):
+    bid = tmp_path / "bid.csv"
+    ask = tmp_path / "ask.csv"
+    header = "time,open,high,low,close,volume\\n"
+    bid.write_text(header + "2024-01-02T03:04:00Z,1.100,1.120,1.090,1.110,10\\n")
+    ask.write_text(header + "2024-01-02T03:04:00Z,1.099,1.119,1.089,1.109,10\\n")
+    with pytest.raises(ValueError, match="below corresponding BID"):
+        list(iter_csv_batches(bid, ask, "EURUSD", "M1", 10))
