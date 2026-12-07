@@ -88,3 +88,13 @@ def test_shared_gate_does_not_run_named_strategies_after_layer_veto(monkeypatch)
     assert result["approved"] is False
     assert result["stage"] == "analytical_consensus"
     assert manager.calls == []
+
+
+def test_shared_gate_rejects_named_strategy_direction_mismatch(monkeypatch):
+    manager = FakeManager({"decision": "SELL"})
+    result = _evaluate(monkeypatch, manager)
+
+    assert result["approved"] is False
+    assert result["stage"] == "direction_alignment"
+    assert result["reason"] == "named_strategy_consensus_mismatch"
+    assert manager.calls == ["golden_setup"]
