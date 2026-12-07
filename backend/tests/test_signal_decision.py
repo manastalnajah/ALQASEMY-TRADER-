@@ -66,7 +66,7 @@ def test_shared_gate_approves_unanimous_named_strategy(monkeypatch):
     assert manager.calls == ["golden_setup"]
 
 
-def test_shared_gate_does_not_run_named_strategies_after_layer_veto(monkeypatch):
+def test_shared_gate_allows_optional_quant_abstention_and_runs_named_strategies(monkeypatch):
     manager = FakeManager({"decision": "BUY"})
     bad_votes = _votes()
     bad_votes[-1] = StrategyVote(
@@ -85,9 +85,10 @@ def test_shared_gate_does_not_run_named_strategies_after_layer_veto(monkeypatch)
         strategy_manager=manager, settings=_settings(),
     )
 
-    assert result["approved"] is False
-    assert result["stage"] == "analytical_consensus"
-    assert manager.calls == []
+    assert result["approved"] is True
+    assert result["stage"] == "approved"
+    assert result["direction"] == "BUY"
+    assert manager.calls == ["golden_setup"]
 
 
 def test_shared_gate_rejects_named_strategy_direction_mismatch(monkeypatch):
