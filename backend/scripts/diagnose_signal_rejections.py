@@ -129,12 +129,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
                 final_reason = "invalid_atr_after_consensus"
                 atr_invalid += 1
             else:
-                final_reason = "approved_five_layer"
+                final_reason = "approved_full_gate"
         else:
             consensus_counts[f'{decision["stage"]}:{decision["reason"]}'] += 1
 
         record.update({
-            "approved": final_reason == "approved_five_layer",
+            "approved": final_reason == "approved_full_gate",
             "final_reason": final_reason,
             "spread_points": spread_raw,
             "quant_regime": quant_report.get("market_regime") if isinstance(quant_report, dict) else None,
@@ -149,6 +149,10 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     # A primary rejection is one final decision per candle; layer vetoes overlap.
     primary = Counter(row["final_reason"] for row in rows)
     total = len(rows)
+    analytical_approved = sum(
+        1 for row in rows
+        if row.get("decision_stage") in {"named_strategy_consensus", "direction_alignment", "approved"}
+    )
     report = {
         "mode": "DIAGNOSTIC_ONLY_NO_TRADES_NO_PNL",
         "symbol": symbol,
@@ -156,8 +160,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "period_start_utc": start.isoformat(),
         "period_end_exclusive_utc": end.isoformat(),
         "tested_m5_bars": total,
-        "approved_five_layer": primary["approved_five_layer"],
-        "rejected_total": total - primary["approved_five_layer"],
+        "analytical_consensus_approved": analytical_approved,
+        "approved_full_gate": primary["approved_full_gate"],
+        "rejected_total": total - primary["approved_full_gate"],
         "primary_rejection_reasons": dict(primary),
         "overlapping_layer_veto_counts": dict(layer_holds),
         "layer_not_ready_counts": dict(layer_not_ready),
