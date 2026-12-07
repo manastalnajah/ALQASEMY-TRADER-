@@ -143,8 +143,8 @@ def _as_candles(frame):
 
 def build_consensus_signals(
     m5_rows, m15_rows, h1_rows, symbol: str,
-    spread_price: float, point: float, max_spread_points: float = 350.0,
-    atr_sl_multiplier: float = 1.5, reward_risk: float = 2.0,
+    spread_price: float, point: float, max_spread_points: float | None = None,
+    atr_sl_multiplier: float | None = None, reward_risk: float | None = None,
     *, strategy_manager=None, settings=None,
 ):
     """Generate signals through the exact fail-closed gate used by live evaluation.
@@ -153,8 +153,6 @@ def build_consensus_signals(
     default to the same singletons used by strategy_evaluator, but can be injected
     in tests without introducing database, broker, or order-execution dependencies.
     """
-    if spread_price < 0 or atr_sl_multiplier <= 0 or reward_risk <= 0:
-        raise ValueError("invalid spread or stop configuration")
     if point <= 0:
         raise ValueError("symbol point specification is required")
     if strategy_manager is None or settings is None:
@@ -162,6 +160,21 @@ def build_consensus_signals(
         from app.strategies.strategy_manager import manager as live_strategy_manager
         settings = settings or live_settings
         strategy_manager = strategy_manager or live_strategy_manager
+
+    max_spread_points = (
+        float(getattr(settings, "max_spread_points", 350.0))
+        if max_spread_points is None else float(max_spread_points)
+    )
+    atr_sl_multiplier = (
+        float(getattr(settings, "atr_sl_multiplier", 1.5))
+        if atr_sl_multiplier is None else float(atr_sl_multiplier)
+    )
+    reward_risk = (
+        float(getattr(settings, "reward_risk", 2.0))
+        if reward_risk is None else float(reward_risk)
+    )
+    if spread_price < 0 or atr_sl_multiplier <= 0 or reward_risk <= 0 or max_spread_points < 0:
+        raise ValueError("invalid spread or stop configuration")
 
     m5 = validate_closed_bars(m5_rows, "M5")
     m15 = validate_closed_bars(m15_rows, "M15")
