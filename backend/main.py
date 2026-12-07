@@ -192,7 +192,7 @@ async def health_check():
             if workers_enabled else []
         ),
         "new_trade_commands_enabled": (
-            os.getenv("ENABLE_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
+            os.getenv("ENABLE_NEW_TRADE_COMMANDS", "true").strip().lower() == "true"
         ),
     }
 
