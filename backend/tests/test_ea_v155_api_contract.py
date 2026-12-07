@@ -80,3 +80,26 @@ def test_ea_v155_does_not_embed_a_live_mt5_api_key():
     source = _ea_source()
     assert 'input string EAToken' in source
     assert "SET_MT5_API_KEY_IN_EA_INPUT" in source
+
+
+
+def test_ea_history_sync_uses_position_direction_and_full_open_history():
+    source = _ea_source()
+    assert "HistorySelect(0, to)" in source
+    assert "entry != DEAL_ENTRY_IN && entry != DEAL_ENTRY_INOUT" in source
+    assert 'string side = (type == DEAL_TYPE_BUY) ? "SELL" : "BUY";' in source
+    assert "out_type" in source
+    assert "side = (cached_type == DEAL_TYPE_BUY) ? \"BUY\" : \"SELL\";" in source
+    assert "cache[i].deal_ticket >= closing_deal_ticket" in source
+
+
+def test_history_persistence_correlates_command_and_strategy_metadata():
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "app" / "services" / "performance_service.py"
+    ).read_text(encoding="utf-8")
+    assert "mt5_deal_ticket = :deal_ticket" in source
+    assert "mt5_order_ticket = :order_ticket" in source
+    assert "command_id = COALESCE(EXCLUDED.command_id" in source
+    assert "strategy_name = COALESCE(EXCLUDED.strategy_name" in source
+    assert "ON CONFLICT (deal_ticket) DO UPDATE SET" in source
