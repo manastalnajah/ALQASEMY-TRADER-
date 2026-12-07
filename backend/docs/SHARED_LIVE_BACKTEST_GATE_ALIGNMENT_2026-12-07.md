@@ -71,3 +71,17 @@ After alignment, the full gate produced zero approved EURUSD and GBPUSD signals 
 5. EA v15.5 still requires MetaEditor compilation and an actual MetaQuotes-Demo integration test before any trading trial.
 
 No live-readiness claim is made.
+
+
+## Controlled relaxation experiment — 2026-12-07
+
+The first full-gate replay on the latest pre-experiment commit produced zero trades. The GBPUSD rejection diagnostic recorded 7,554 analytical abstention vetoes, 27 directional conflicts, and 9 named-strategy vetoes from `golden_setup`. EURUSD also produced zero full-gate approvals. This shows that unanimous participation by every analytical layer was too restrictive for the current quant regime output.
+
+The controlled experiment changes only signal confirmation strictness:
+
+1. **Mandatory core:** regime, structure, and entry must all be ready and agree on BUY or SELL.
+2. **Optional confirmation:** momentum and quant may abstain or be unavailable. If either produces a ready directional vote, it must agree with the core direction; any opposing vote still vetoes.
+3. **Golden Setup:** replace the exact one-candle RSI-50 crossover requirement with trend-side RSI continuation (RSI above 50 and non-falling for BUY; below 50 and non-rising for SELL). EMA trend, ADX threshold, and maximum EMA extension guards remain unchanged.
+4. **Unchanged safeguards:** all enabled named strategies must still agree; snapshot identity and complete five-layer presence remain required; spread validation, ATR protection, risk sizing, daily loss cutoff, max drawdown, exposure limits, and the fail-closed trade-command gate are untouched.
+
+This is an experiment, not a declaration of profitability or permission to trade. The same shared decision function is used by live evaluation and historical replay. No trade commands are submitted and no MT5 terminal is contacted. The new tests and full historical diagnostics must pass before evaluating whether the additional signals improve out-of-sample expectancy after spread, slippage, and commission.

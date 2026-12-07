@@ -1,9 +1,11 @@
-"""Fail-closed consensus contract for multi-layer strategy decisions."""
+"""Fail-closed core-layer consensus with two non-conflicting confirmation layers."""
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
 REQUIRED_LAYERS = ("regime", "structure", "momentum", "entry", "quant")
+CORE_LAYERS = ("regime", "structure", "entry")
+OPTIONAL_LAYERS = ("momentum", "quant")
 DIRECTIONS = {"BUY", "SELL", "HOLD"}
 
 @dataclass(frozen=True)
@@ -53,7 +55,11 @@ def _normalize_vote(raw: StrategyVote | Mapping) -> StrategyVote | None:
         return None
 
 def evaluate_consensus(votes: Iterable[StrategyVote | Mapping]) -> ConsensusResult:
-    """Approve only a unanimous BUY/SELL decision over one identical snapshot."""
+    """Require regime, structure and entry agreement; momentum/quant may abstain.
+
+    Every layer must still be present and belong to the same closed-candle
+    snapshot. Any ready directional vote that opposes the core direction vetoes.
+    """
     normalized = tuple(v for item in votes if (v := _normalize_vote(item)) is not None)
     by_layer: dict[str, StrategyVote] = {}
     for vote in normalized:
@@ -63,17 +69,37 @@ def evaluate_consensus(votes: Iterable[StrategyVote | Mapping]) -> ConsensusResu
     missing = [layer for layer in REQUIRED_LAYERS if layer not in by_layer]
     if missing:
         return ConsensusResult(False, "HOLD", "missing_layers:" + ",".join(missing), None, normalized)
+
     ordered = tuple(by_layer[layer] for layer in REQUIRED_LAYERS)
-    if any(not vote.ready for vote in ordered):
-        return ConsensusResult(False, "HOLD", "layer_not_ready", None, ordered)
-    if any(vote.direction not in DIRECTIONS for vote in ordered):
-        return ConsensusResult(False, "HOLD", "invalid_direction", None, ordered)
-    if any(vote.direction == "HOLD" for vote in ordered):
-        return ConsensusResult(False, "HOLD", "abstention_veto", None, ordered)
     identity = {(v.symbol, v.timeframe, v.snapshot_id, v.candle_time) for v in ordered}
     if len(identity) != 1 or any(not all((v.symbol, v.timeframe, v.snapshot_id, v.candle_time)) for v in ordered):
         return ConsensusResult(False, "HOLD", "snapshot_mismatch_or_incomplete", None, ordered)
-    directions = {v.direction for v in ordered}
-    if len(directions) != 1:
+    if any(v.direction not in DIRECTIONS for v in ordered):
+        return ConsensusResult(False, "HOLD", "invalid_direction", None, ordered)
+
+    core = tuple(by_layer[layer] for layer in CORE_LAYERS)
+    if any(not vote.ready for vote in core):
+        return ConsensusResult(False, "HOLD", "layer_not_ready", None, ordered)
+    if any(vote.direction == "HOLD" for vote in core):
+        return ConsensusResult(False, "HOLD", "abstention_veto", None, ordered)
+
+    core_directions = {vote.direction for vote in core}
+    if len(core_directions) != 1:
         return ConsensusResult(False, "HOLD", "direction_conflict", None, ordered)
-    return ConsensusResult(True, ordered[0].direction, "unanimous_consensus", ordered[0].snapshot_id, ordered)
+    direction = next(iter(core_directions))
+
+    for layer in OPTIONAL_LAYERS:
+        vote = by_layer[layer]
+        # An unavailable optional confirmation is an abstention, not an entry
+        # approval. A directional vote is considered only when it is ready.
+        if not vote.ready:
+            if vote.direction != "HOLD":
+                return ConsensusResult(False, "HOLD", f"unready_directional_vote:{layer}", None, ordered)
+            continue
+        if vote.direction not in {"BUY", "SELL", "HOLD"}:
+            return ConsensusResult(False, "HOLD", "invalid_direction", None, ordered)
+        if vote.direction in {"BUY", "SELL"} and vote.direction != direction:
+            return ConsensusResult(False, "HOLD", "direction_conflict", None, ordered)
+
+    return ConsensusResult(True, direction, "core_layers_agree_optional_non_conflicting",
+                           ordered[0].snapshot_id, ordered)

@@ -224,7 +224,7 @@ def run_local_symbol_report(
         "strategy_gate": {
             "implementation": "shared_live_evaluate_signal_decision",
             "enabled_strategies": list(enabled_strategy_names(live_settings)),
-            "approval_policy": "unanimous_five_layers_and_all_enabled_named_strategies",
+            "approval_policy": "three_core_layers_agree_optional_momentum_quant_non_conflicting_and_all_enabled_named_strategies_agree",
             "live_strategy_manager": "backend.app.strategies.strategy_manager.manager",
         },
         "period": {

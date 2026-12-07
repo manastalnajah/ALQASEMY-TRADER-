@@ -16,7 +16,7 @@ def test_missing_layer_blocks():
 
 def test_hold_vetoes():
     votes = make_votes()
-    votes[2] = StrategyVote(**{**votes[2].__dict__, "direction": "HOLD"})
+    votes[0] = StrategyVote(**{**votes[0].__dict__, "direction": "HOLD"})
     result = evaluate_consensus(votes)
     assert not result.approved and result.reason == "abstention_veto"
 
@@ -32,7 +32,7 @@ def test_snapshot_mismatch_blocks():
 
 def test_unready_layer_blocks():
     votes = make_votes()
-    votes[4] = StrategyVote(**{**votes[4].__dict__, "ready": False})
+    votes[0] = StrategyVote(**{**votes[0].__dict__, "ready": False})
     assert evaluate_consensus(votes).reason == "layer_not_ready"
 
 def test_duplicate_layer_blocks():
@@ -49,3 +49,31 @@ def test_incomplete_identity_blocks():
     votes = make_votes()
     votes[0] = StrategyVote(**{**votes[0].__dict__, "candle_time": ""})
     assert evaluate_consensus(votes).reason == "snapshot_mismatch_or_incomplete"
+
+
+def test_optional_momentum_or_quant_may_abstain():
+    for index in (2, 4):
+        votes = make_votes()
+        votes[index] = StrategyVote(**{**votes[index].__dict__, "direction": "HOLD"})
+        result = evaluate_consensus(votes)
+        assert result.approved and result.direction == "BUY"
+
+
+def test_optional_unready_confirmation_is_treated_as_abstention():
+    votes = make_votes()
+    votes[4] = StrategyVote(**{**votes[4].__dict__, "direction": "HOLD", "ready": False})
+    result = evaluate_consensus(votes)
+    assert result.approved and result.direction == "BUY"
+
+
+def test_optional_opposite_direction_still_vetoes():
+    votes = make_votes()
+    votes[2] = StrategyVote(**{**votes[2].__dict__, "direction": "SELL"})
+    assert evaluate_consensus(votes).reason == "direction_conflict"
+
+
+def test_each_core_layer_is_mandatory():
+    for index in (0, 1, 3):
+        votes = make_votes()
+        votes[index] = StrategyVote(**{**votes[index].__dict__, "direction": "HOLD"})
+        assert not evaluate_consensus(votes).approved

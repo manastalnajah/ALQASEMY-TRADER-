@@ -1,7 +1,7 @@
 """Diagnostic-only replay: attribute every rejected M5 candle to its actual votes.
 
 This script deliberately does not create trading commands or change strategy thresholds.
-It mirrors the historical five-layer signal replay and emits per-bar JSON/CSV evidence.
+It mirrors the core-layer quorum signal replay and emits per-bar JSON/CSV evidence.
 """
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "warmup_skips": dict(skip_counts),
         "spread_filter_note": f"Entry layer receives observed ASK-BID spread in Dukascopy quote points; configured MAX_SPREAD_POINTS={config.max_spread_points}. Dukascopy quote precision is not asserted to equal broker MT5 SYMBOL_POINT.",
         "scope_note": "Uses the same shared analytical + named-strategy approval gate as production. Execution, broker sizing, fills, and PnL are not simulated.",
-        "policy": "No thresholds, strategy activation, or fail-closed consensus behavior changed.",
+        "policy": "Regime, structure and entry are mandatory and must agree; momentum/quant may abstain but any ready opposing vote vetoes; enabled named strategies remain unanimous.",
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"
