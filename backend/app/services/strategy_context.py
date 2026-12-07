@@ -17,7 +17,7 @@ def apply_closed_candle_strategy_context(
     market_data["point"] = float(point or 0.0)
     if not candles:
         market_data.update({
-            "close": 0.0, "close_prev": None, "rsi": None, "rsi_prev": None,
+            "strategy_close": 0.0, "close_prev": None, "rsi": None, "rsi_prev": None,
             "ma_14": None, "ma_14_prev": None, "support": 0.0, "resistance": 0.0,
         })
         return market_data
@@ -26,7 +26,7 @@ def apply_closed_candle_strategy_context(
     close = pd.to_numeric(frame["close"], errors="coerce")
     high = pd.to_numeric(frame["high"], errors="coerce")
     low = pd.to_numeric(frame["low"], errors="coerce")
-    market_data["close"] = float(close.iloc[-1])
+    market_data["strategy_close"] = float(close.iloc[-1])
     market_data["close_prev"] = float(close.iloc[-2]) if len(close) >= 2 else None
     if len(frame) >= 40:
         market_data["support"] = float(low.tail(40).min())
