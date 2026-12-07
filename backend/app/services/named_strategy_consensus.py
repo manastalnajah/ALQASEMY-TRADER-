@@ -43,21 +43,31 @@ def evaluate_named_strategy_consensus(manager: Any, market_data: dict,
     results: dict[str, dict[str, Any]] = {}
     directions: set[str] = set()
     order_types: set[str] = set()
+    first_veto: str | None = None
 
+    # Evaluate every explicitly enabled strategy so diagnostics can identify all
+    # simultaneous vetoes. Approval remains fail-closed and unanimous.
     for name in names:
         try:
             raw = manager.execute(name, market_data)
             direction, order_type, payload = _result_direction(raw)
         except Exception as exc:
-            return NamedStrategyConsensus(False, "HOLD", None, f"strategy_error:{name}:{type(exc).__name__}", results)
+            direction, order_type = "HOLD", None
+            payload = {"decision": "HOLD", "error": f"{type(exc).__name__}: {exc}"}
+            if first_veto is None:
+                first_veto = f"strategy_error:{name}:{type(exc).__name__}"
 
         results[name] = payload
         if direction == "HOLD":
-            return NamedStrategyConsensus(False, "HOLD", None, f"strategy_veto:{name}", results)
+            if first_veto is None:
+                first_veto = f"strategy_veto:{name}"
+            continue
         directions.add(direction)
         if order_type:
             order_types.add(order_type)
 
+    if first_veto is not None:
+        return NamedStrategyConsensus(False, "HOLD", None, first_veto, results)
     if len(directions) != 1:
         return NamedStrategyConsensus(False, "HOLD", None, "strategy_direction_conflict", results)
     if len(order_types) > 1:
