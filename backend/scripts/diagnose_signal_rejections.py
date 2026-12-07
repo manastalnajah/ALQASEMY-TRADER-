@@ -11,6 +11,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from app.indicators.atr import calculate_atr
@@ -33,15 +34,21 @@ def _utc(value: str) -> datetime:
 
 
 def _production_closed_windows(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame,
-                              index: int, decision_time: pd.Timestamp):
+                              index: int, decision_time: pd.Timestamp,
+                              m15_close_times=None, h1_close_times=None):
     """Return the same closed-candle windows and limits used by live evaluation.
 
     Production loads 250 M5 candles and 100 candles for each higher timeframe.
     The decision-time filter prevents an unfinished/future higher-timeframe bar
     from entering the historical snapshot.
     """
-    closed_m15 = m15[m15["close_time"] <= decision_time].tail(100)
-    closed_h1 = h1[h1["close_time"] <= decision_time].tail(100)
+    m15_times = m15_close_times if m15_close_times is not None else m15["close_time"].to_numpy(dtype="datetime64[ns]")
+    h1_times = h1_close_times if h1_close_times is not None else h1["close_time"].to_numpy(dtype="datetime64[ns]")
+    decision_ns = decision_time.to_datetime64()
+    m15_end = int(np.searchsorted(m15_times, decision_ns, side="right"))
+    h1_end = int(np.searchsorted(h1_times, decision_ns, side="right"))
+    closed_m15 = m15.iloc[max(0, m15_end - 100):m15_end]
+    closed_h1 = h1.iloc[max(0, h1_end - 100):h1_end]
     window_m5 = m5.iloc[max(0, index - 249):index + 1]
     return window_m5, closed_m15, closed_h1
 
@@ -55,7 +62,7 @@ def _vote_dict(vote) -> dict:
 
 
 def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
-               output_dir: Path) -> dict:
+               output_dir: Path, summary_only: bool = False) -> dict:
     warmup = pd.Timestamp(start - timedelta(days=45))
     finish = pd.Timestamp(end)
     m1 = load_paired_m1(data_dir, symbol, start=warmup, end=finish)
@@ -66,6 +73,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     h1 = validate_closed_bars(frames["H1"].to_dict("records"), "H1")
     mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
     selected_indices = [i for i, keep in enumerate(mask) if keep]
+    m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
+    h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
 
     quant = QuantAnalyzer()
     structure_engine = MarketStructureEngine(quant)
@@ -85,7 +94,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         current = m5.iloc[i]
         decision_time = current["close_time"]
         window_m5, closed_m15, closed_h1 = _production_closed_windows(
-            m5, m15, h1, i, decision_time
+            m5, m15, h1, i, decision_time, m15_close_times, h1_close_times
         )
         candle_time = current["open_time"].isoformat()
         record = {"symbol": symbol, "candle_time": candle_time, "decision_time": decision_time.isoformat()}
@@ -196,8 +205,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"
+    json_payload = {"summary": report, "bars": [] if summary_only else rows}
     (output_dir / f"{stem}.json").write_text(
-        json.dumps({"summary": report, "bars": rows}, indent=2), encoding="utf-8"
+        json.dumps(json_payload, indent=2), encoding="utf-8"
     )
     flat = []
     for row in rows:
@@ -223,13 +233,16 @@ def main() -> int:
     parser.add_argument("--end", type=_utc, default=_utc("2026-01-01T00:00:00Z"))
     parser.add_argument("--data-dir", type=Path, default=root / "data" / "dukascopy")
     parser.add_argument("--output-dir", type=Path, default=root / "reports" / "local_historical_backtests")
+    parser.add_argument("--summary-only", action="store_true",
+                        help="Write summary JSON and full per-candle CSV, omitting bulky per-candle JSON.")
     args = parser.parse_args()
     if args.start >= args.end:
         parser.error("--start must be earlier than --end")
     failures = []
     for symbol in dict.fromkeys(x.strip().upper() for x in args.symbols.split(",") if x.strip()):
         try:
-            run_symbol(args.data_dir, symbol, args.start, args.end, args.output_dir)
+            run_symbol(args.data_dir, symbol, args.start, args.end, args.output_dir,
+                       summary_only=args.summary_only)
         except Exception as exc:
             failures.append({"symbol": symbol, "error": str(exc)})
             print(json.dumps(failures[-1]))
