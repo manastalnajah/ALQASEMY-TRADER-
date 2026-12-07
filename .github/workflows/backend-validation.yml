@@ -145,6 +145,49 @@ jobs:
           retention-days: 30
 
 
+  historical-rejection-diagnostic:
+    name: Historical rejection diagnostics (five layers + named strategies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install analysis dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Replay exact production signal gate on repository Dukascopy data
+        env:
+          PYTHONPATH: .
+          ENABLED_STRATEGIES: golden_setup
+          ALLOW_GOLDEN_SETUP: "true"
+          ALLOW_SMART_LIMITS: "false"
+          ALLOW_SCALPING: "false"
+        run: |
+          python scripts/diagnose_signal_rejections.py \
+            --data-dir ../data/dukascopy \
+            --symbols EURUSD,GBPUSD \
+            --start 2025-12-01T00:00:00Z \
+            --end 2026-01-01T00:00:00Z \
+            --output-dir reports/local_historical_backtests
+      - name: Upload per-symbol JSON and CSV rejection reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-rejection-diagnostics
+          path: |
+            backend/reports/local_historical_backtests/*REJECTION_DIAGNOSTICS*.json
+            backend/reports/local_historical_backtests/*REJECTION_DIAGNOSTICS*.csv
+          if-no-files-found: error
+          retention-days: 30
+
+
   historical-metaquotes-pnl-baseline:
     name: MetaQuotes-Demo EURUSD PnL baseline with observed variable spread
     runs-on: ubuntu-latest
