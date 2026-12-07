@@ -19,6 +19,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.config import config as live_settings
+from app.strategies.strategy_manager import manager as live_strategy_manager
+from app.services.signal_decision import enabled_strategy_names
 from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
 from app.services.historical_backtest import (
     _as_candles,
@@ -163,6 +166,8 @@ def run_local_symbol_report(
         spread_price=profile["spread_price"],
         point=profile["point"],
         max_spread_points=max_spread_points,
+        strategy_manager=live_strategy_manager,
+        settings=live_settings,
     )
 
     start_stamp = pd.Timestamp(start)
@@ -215,6 +220,12 @@ def run_local_symbol_report(
         "mode": "LOCAL_REPOSITORY_HISTORICAL_SIMULATION",
         "symbol": symbol,
         "decision_timeframe": "M5",
+        "strategy_gate": {
+            "implementation": "shared_live_evaluate_signal_decision",
+            "enabled_strategies": list(enabled_strategy_names(live_settings)),
+            "approval_policy": "unanimous_five_layers_and_all_enabled_named_strategies",
+            "live_strategy_manager": "backend.app.strategies.strategy_manager.manager",
+        },
         "period": {
             "start": m5.iloc[0]["open_time"].isoformat(),
             "end_exclusive": end.isoformat(),
@@ -259,7 +270,7 @@ def run_local_symbol_report(
             "Current broker contract specifications are applied to the entire historical period.",
             "Swap/financing is not modeled.",
             "Walk-forward folds are chronological out-of-sample slices; this runner does not optimize parameters.",
-            "This local runner uses the production five-layer unanimous consensus and shared OHLC simulator, not the live trade-command or MT5 execution path.",
+            "This local runner uses the same shared decision gate, strategy manager, and runtime strategy flags as live evaluation, plus the shared OHLC simulator; it does not execute trade commands or connect to MT5.",
         ],
     }
 
