@@ -7,7 +7,7 @@ class SmartLimitStrategy(BaseStrategy):
         super().__init__(name="smart_limits")
 
     def analyze(self, market_data: dict) -> dict:
-        price = float(market_data.get("close") or 0)
+        price = float(market_data.get("strategy_close") or market_data.get("close") or 0)
         support = float(market_data.get("support") or 0)
         resistance = float(market_data.get("resistance") or 0)
         point = float(market_data.get("point") or 0)
