@@ -123,9 +123,11 @@ class _FakeNamedStrategyManager:
         self.decision = decision
         self.calls = 0
         self.max_candle_window = 0
+        self.last_market_data = None
 
     def execute(self, name, market_data):
         self.calls += 1
+        self.last_market_data = market_data
         self.max_candle_window = max(self.max_candle_window, len(market_data["candles"]))
         return {"decision": self.decision}
 
@@ -192,6 +194,12 @@ def test_historical_replay_uses_complete_shared_live_gate(
     assert manager.calls > 0
     # Golden Setup requires 210 bars; the live M5 window is 250, not 150.
     assert manager.max_candle_window == 250
+    assert manager.last_market_data["point"] == pytest.approx(0.00001)
+    assert manager.last_market_data["close_prev"] is not None
+    assert manager.last_market_data["rsi"] is not None
+    assert manager.last_market_data["rsi_prev"] is not None
+    assert manager.last_market_data["ma_14"] is not None
+    assert manager.last_market_data["ma_14_prev"] is not None
     if expected_approved:
         assert all(signal["direction"] == "BUY" for signal in emitted)
         assert all(signal["active_strategies"] == ["golden_setup"] for signal in emitted)
