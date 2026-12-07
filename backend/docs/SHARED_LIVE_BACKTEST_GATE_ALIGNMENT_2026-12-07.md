@@ -12,7 +12,7 @@
 
 1. `backend/app/services/historical_backtest.py`
    - Historical signal generation now calls `evaluate_signal_decision()`, the same shared gate used by live `strategy_evaluator.py`.
-   - The gate requires unanimous five-layer analytical approval, unanimous votes from every enabled named strategy, and direction alignment.
+   - At the time of the original alignment commit, the gate required unanimous five-layer analytical approval, unanimous votes from every enabled named strategy, and direction alignment. The controlled relaxation experiment below supersedes the five-layer unanimity rule while retaining the shared live/backtest gate.
    - Default strategy manager and feature flags come from the same runtime singletons as live evaluation; tests may inject fakes.
    - Historical closed-candle windows now match live evaluator query sizes: M5=250, M15=100, H1=100. This is important because Golden Setup requires 210 M5 candles.
    - Spread ceiling, ATR stop multiplier, and reward/risk defaults come from live backend configuration unless explicitly overridden.
@@ -60,7 +60,7 @@ Commit `f4ce8cfe9f0a33ea2ad00d956d7e83dcb3ab6947` removes those explicit PnL ove
 
 The earlier PnL run that showed three stopped-out trades used only the analytical five-layer gate. Those trades were not approved by the full live gate and must not be treated as representative performance.
 
-After alignment, the full gate produced zero approved EURUSD and GBPUSD signals in the tested December 2025 sample. This is a strict rejection outcome, not evidence of profitability or proof that the strategy is permanently unusable. Do not relax thresholds or activate more strategies merely to increase trade count. First review the individual layer and named-strategy veto evidence, then test any proposed strategy changes on separate out-of-sample periods.
+Before the controlled relaxation experiment, the full gate produced zero approved EURUSD and GBPUSD signals in the tested December 2025 sample. This was a strict rejection outcome, not evidence of profitability or proof that the strategy is permanently unusable. The follow-up experiment below was initiated only after reviewing the per-layer and named-strategy veto evidence; it must still be evaluated on separate out-of-sample periods.
 
 ## Remaining blockers
 
