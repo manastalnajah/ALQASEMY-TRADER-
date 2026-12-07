@@ -93,7 +93,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "p95_points": float(spread_points.quantile(0.95)),
             "p99_points": float(spread_points.quantile(0.99)),
             "max_points": float(spread_points.max()),
-            "strategy_max_spread_points": 300.0,
+            "strategy_max_spread_points": live_settings.max_spread_points,
             "entry_spread_source": "observed per-bar ASK minus BID",
         },
         "limitations": [
