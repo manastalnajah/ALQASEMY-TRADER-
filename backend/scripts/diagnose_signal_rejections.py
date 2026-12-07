@@ -31,6 +31,20 @@ def _utc(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _production_closed_windows(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame,
+                              index: int, decision_time: pd.Timestamp):
+    """Return the same closed-candle windows and limits used by live evaluation.
+
+    Production loads 250 M5 candles and 100 candles for each higher timeframe.
+    The decision-time filter prevents an unfinished/future higher-timeframe bar
+    from entering the historical snapshot.
+    """
+    closed_m15 = m15[m15["close_time"] <= decision_time].tail(100)
+    closed_h1 = h1[h1["close_time"] <= decision_time].tail(100)
+    window_m5 = m5.iloc[max(0, index - 249):index + 1]
+    return window_m5, closed_m15, closed_h1
+
+
 def _vote_dict(vote) -> dict:
     return {
         "layer": vote.layer, "direction": vote.direction, "ready": vote.ready,
@@ -69,9 +83,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     for i in selected_indices:
         current = m5.iloc[i]
         decision_time = current["close_time"]
-        closed_m15 = m15[m15["close_time"] <= decision_time].tail(150)
-        closed_h1 = h1[h1["close_time"] <= decision_time].tail(150)
-        window_m5 = m5.iloc[max(0, i - 149):i + 1]
+        window_m5, closed_m15, closed_h1 = _production_closed_windows(
+            m5, m15, h1, i, decision_time
+        )
         candle_time = current["open_time"].isoformat()
         record = {"symbol": symbol, "candle_time": candle_time, "decision_time": decision_time.isoformat()}
         if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
