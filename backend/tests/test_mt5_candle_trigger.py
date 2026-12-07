@@ -43,3 +43,14 @@ def test_returns_none_when_batch_has_no_closed_candle():
     )
 
     assert result is None
+
+
+def test_status_watermark_is_selected_from_closed_candles_only():
+    # Regression contract: the API's last_open_time must not advance to a
+    # later forming candle. The SQL uses MAX(open_time) FILTER (WHERE is_closed).
+    import inspect
+    from app.api.v1 import mt5_router
+
+    source = inspect.getsource(mt5_router.check_candles_status)
+    assert "MAX(open_time) FILTER (WHERE is_closed = true)" in source
+    assert '"last_open_time": latest_closed.isoformat() if latest_closed else ""' in source
