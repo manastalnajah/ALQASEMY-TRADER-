@@ -29,6 +29,7 @@ Scope: `fix/integration-contracts`, EA v15.5, `trade_history` ingestion.
 - History persistence resolves command/strategy metadata from `trade_commands` using account number and MT5 deal/order/position tickets.
 - Duplicate deal syncs now update corrected side, prices/times when the incoming entry timestamp is valid, PnL fields, and available strategy linkage. Account scoping is enforced on conflict.
 - Added contract tests for direction reconstruction, full-history matching, and metadata persistence.
+- Changed the new-command safety gate to fail closed: both `ENABLE_NEW_TRADE_COMMANDS=true` and `ALLOW_NEW_TRADE_COMMANDS=true` must be explicitly present. The example environment sets both to false. This prevents the previously observed single-flag production setting from opening the command path by itself.
 
 ## Required validation before relying on repaired history
 
@@ -42,5 +43,6 @@ Scope: `fix/integration-contracts`, EA v15.5, `trade_history` ingestion.
 ## Explicit non-actions
 
 - No production Supabase rows, schema, RLS policies, account settings, or trading permissions were modified.
+- The new fail-closed gate is committed in code, but production health has not yet been re-verified after this latest commit; the last production probe reported the command gate as enabled.
 - No live trade was opened or closed.
 - `main` and all backup branches were left untouched.
