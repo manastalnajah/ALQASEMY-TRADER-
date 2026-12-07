@@ -106,6 +106,8 @@ class PerformanceService:
                             deal.magic if deal.magic is not None else request_data.magic
                         ),
                         "comment": deal.comment or "",
+                        "command_id": deal.command_id,
+                        "strategy_name": deal.strategy_name,
                         "open_time": open_dt,
                         "close_time": close_dt,
                     })
@@ -117,15 +119,77 @@ class PerformanceService:
                             account_number, symbol, side,
                             volume, open_price, close_price, sl, tp,
                             profit, commission, swap, magic,
-                            comment, open_time, close_time, created_at
+                            comment, command_id, strategy_name,
+                            open_time, close_time, created_at
                         ) VALUES (
                             :deal_ticket, :order_ticket, :position_ticket,
                             :account_number, :symbol, :side,
                             :volume, :open_price, :close_price, :sl, :tp,
                             :profit, :commission, :swap, :magic,
-                            :comment, :open_time, :close_time, now()
+                            :comment,
+                            COALESCE(:command_id, (
+                                SELECT c.id::text
+                                FROM trade_commands c
+                                WHERE c.account_number = :account_number
+                                  AND (
+                                      c.mt5_deal_ticket = :deal_ticket
+                                      OR c.mt5_order_ticket = :order_ticket
+                                      OR c.mt5_ticket = :position_ticket
+                                  )
+                                ORDER BY
+                                    CASE
+                                        WHEN c.mt5_deal_ticket = :deal_ticket THEN 0
+                                        WHEN c.mt5_order_ticket = :order_ticket THEN 1
+                                        ELSE 2
+                                    END,
+                                    c.updated_at DESC
+                                LIMIT 1
+                            )),
+                            COALESCE(:strategy_name, (
+                                SELECT c.strategy_name
+                                FROM trade_commands c
+                                WHERE c.account_number = :account_number
+                                  AND (
+                                      c.mt5_deal_ticket = :deal_ticket
+                                      OR c.mt5_order_ticket = :order_ticket
+                                      OR c.mt5_ticket = :position_ticket
+                                  )
+                                ORDER BY
+                                    CASE
+                                        WHEN c.mt5_deal_ticket = :deal_ticket THEN 0
+                                        WHEN c.mt5_order_ticket = :order_ticket THEN 1
+                                        ELSE 2
+                                    END,
+                                    c.updated_at DESC
+                                LIMIT 1
+                            )),
+                            :open_time, :close_time, now()
                         )
-                        ON CONFLICT (deal_ticket) DO NOTHING
+                        ON CONFLICT (deal_ticket) DO UPDATE SET
+                            side = EXCLUDED.side,
+                            volume = EXCLUDED.volume,
+                            close_price = EXCLUDED.close_price,
+                            profit = EXCLUDED.profit,
+                            commission = EXCLUDED.commission,
+                            swap = EXCLUDED.swap,
+                            magic = EXCLUDED.magic,
+                            comment = CASE
+                                WHEN EXCLUDED.comment <> '' THEN EXCLUDED.comment
+                                ELSE trade_history.comment
+                            END,
+                            command_id = COALESCE(EXCLUDED.command_id, trade_history.command_id),
+                            strategy_name = COALESCE(EXCLUDED.strategy_name, trade_history.strategy_name),
+                            open_price = CASE
+                                WHEN EXCLUDED.open_time < EXCLUDED.close_time
+                                THEN EXCLUDED.open_price
+                                ELSE trade_history.open_price
+                            END,
+                            open_time = CASE
+                                WHEN EXCLUDED.open_time < EXCLUDED.close_time
+                                THEN EXCLUDED.open_time
+                                ELSE trade_history.open_time
+                            END
+                        WHERE trade_history.account_number = EXCLUDED.account_number
                     """)
                     await db.execute(query_bulk_insert, deals_to_insert)
 
