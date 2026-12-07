@@ -1,5 +1,10 @@
 import pytest
-from datetime import datetime, timezone
+import pandas as pd
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from app.services import historical_backtest, signal_decision
+from app.services.consensus_engine import REQUIRED_LAYERS, StrategyVote
 from app.services.historical_backtest import (
     validate_closed_bars, build_consensus_signals, resolve_historical_data_source, _as_candles,
 )
@@ -112,3 +117,83 @@ def test_historical_replay_treats_unlabelled_legacy_rows_consistently():
         "H1": [{"data_source": None}],
     }
     assert resolve_historical_data_source(rows) == "LEGACY"
+
+class _FakeNamedStrategyManager:
+    def __init__(self, decision):
+        self.decision = decision
+        self.calls = 0
+        self.max_candle_window = 0
+
+    def execute(self, name, market_data):
+        self.calls += 1
+        self.max_candle_window = max(self.max_candle_window, len(market_data["candles"]))
+        return {"decision": self.decision}
+
+
+def _unanimous_buy_votes(**kwargs):
+    return [
+        StrategyVote(
+            layer=layer, direction="BUY", symbol=kwargs["market"]["symbol"],
+            timeframe="M5", snapshot_id=kwargs["snapshot_id"],
+            candle_time=kwargs["candle_time"], ready=True, reason="test",
+        )
+        for layer in REQUIRED_LAYERS
+    ]
+
+
+@pytest.mark.parametrize(
+    ("named_decision", "expected_approved"),
+    [("BUY", True), ("SELL", False), ("HOLD", False)],
+)
+def test_historical_replay_uses_complete_shared_live_gate(
+    monkeypatch, named_decision, expected_approved
+):
+    start = datetime(2025, 12, 1, tzinfo=timezone.utc)
+    m5 = _bars(start, 250, 5)
+    m15 = _bars(start - timedelta(days=2), 100, 15)
+    h1 = _bars(start - timedelta(days=10), 100, 60)
+
+    class FakeQuantAnalyzer:
+        def analyze_single_asset(self, closes):
+            return {"status": "success"}
+
+    class FakeStructureEngine:
+        def __init__(self, quant):
+            pass
+
+        def analyze_structure(self, candles_h1, candles_m15, candles_m5):
+            return {"H1": {}, "M15": {}, "M5": {}}
+
+    monkeypatch.setattr(historical_backtest, "QuantAnalyzer", FakeQuantAnalyzer)
+    monkeypatch.setattr(historical_backtest, "MarketStructureEngine", FakeStructureEngine)
+    monkeypatch.setattr(
+        historical_backtest, "calculate_atr",
+        lambda frame, period: pd.Series([0.001] * len(frame)),
+    )
+    monkeypatch.setattr(
+        signal_decision, "evaluate_strategy_layers", _unanimous_buy_votes
+    )
+
+    manager = _FakeNamedStrategyManager(named_decision)
+    settings = SimpleNamespace(
+        enabled_strategies=("golden_setup",),
+        allow_golden_setup=True,
+        allow_smart_limits=False,
+        allow_scalping=False,
+    )
+    signals = build_consensus_signals(
+        m5, m15, h1, "EURUSD",
+        spread_price=0.0001, point=0.00001,
+        strategy_manager=manager, settings=settings,
+    )
+
+    emitted = [signal for signal in signals if signal is not None]
+    assert bool(emitted) is expected_approved
+    assert manager.calls > 0
+    # Golden Setup requires 210 bars; the live M5 window is 250, not 150.
+    assert manager.max_candle_window == 250
+    if expected_approved:
+        assert all(signal["direction"] == "BUY" for signal in emitted)
+        assert all(signal["active_strategies"] == ["golden_setup"] for signal in emitted)
+    else:
+        assert emitted == []
