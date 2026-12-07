@@ -54,3 +54,21 @@ def test_status_watermark_is_selected_from_closed_candles_only():
     source = inspect.getsource(mt5_router.check_candles_status)
     assert "MAX(open_time) FILTER (WHERE is_closed = true)" in source
     assert '"last_open_time": latest_closed.isoformat() if latest_closed else ""' in source
+
+def test_candle_upsert_promotes_forming_bar_and_never_reopens_closed_bar():
+    import inspect
+    from app.api.v1 import mt5_router
+
+    source = inspect.getsource(mt5_router.process_candles_background_task)
+    assert "ON CONFLICT (symbol_name, timeframe, open_time)" in source
+    assert "is_closed = candles.is_closed OR EXCLUDED.is_closed" in source
+
+
+def test_ea_resends_bars_after_closed_watermark_for_false_to_true_transition():
+    from pathlib import Path
+
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    source = ea_path.read_text(encoding="utf-8")
+    assert "latest CLOSED candle" in source
+    assert "shift + 1" in source
+    assert 'is_closed ? "true" : "false"' in source
