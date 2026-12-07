@@ -460,7 +460,9 @@ async def process_candles_background_task(
                         low = EXCLUDED.low,
                         close = EXCLUDED.close,
                         volume = EXCLUDED.volume,
-                        is_closed = EXCLUDED.is_closed,
+                        -- Closure is monotonic: a delayed forming-candle
+                        -- payload must never reopen a candle already closed.
+                        is_closed = candles.is_closed OR EXCLUDED.is_closed,
                         data_source = EXCLUDED.data_source
                 """), chunk)
             await db.commit()
