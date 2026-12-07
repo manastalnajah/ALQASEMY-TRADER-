@@ -1,0 +1,197 @@
+"""Diagnostic-only replay: attribute every rejected M5 candle to its actual votes.
+
+This script deliberately does not create trading commands or change strategy thresholds.
+It mirrors the historical five-layer signal replay and emits per-bar JSON/CSV evidence.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from app.indicators.atr import calculate_atr
+from app.services.consensus_engine import REQUIRED_LAYERS, evaluate_consensus
+from app.services.historical_backtest import _as_candles, validate_closed_bars
+from app.services.market_structure_engine import MarketStructureEngine
+from app.services.quant_analyzer import QuantAnalyzer
+from app.services.repository_historical_data import aggregate_m1, load_paired_m1
+from app.services.strategy_layers import evaluate_strategy_layers
+
+
+def _utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise argparse.ArgumentTypeError("timestamp must include UTC offset or Z")
+    return parsed.astimezone(timezone.utc)
+
+
+def _vote_dict(vote) -> dict:
+    return {
+        "layer": vote.layer, "direction": vote.direction, "ready": vote.ready,
+        "reason": vote.reason, "symbol": vote.symbol, "timeframe": vote.timeframe,
+        "snapshot_id": vote.snapshot_id, "candle_time": vote.candle_time,
+    }
+
+
+def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
+               output_dir: Path) -> dict:
+    warmup = pd.Timestamp(start - timedelta(days=45))
+    finish = pd.Timestamp(end)
+    m1 = load_paired_m1(data_dir, symbol, start=warmup, end=finish)
+    frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
+    quote_point = 0.00001
+    m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
+    m15 = validate_closed_bars(frames["M15"].to_dict("records"), "M15")
+    h1 = validate_closed_bars(frames["H1"].to_dict("records"), "H1")
+    mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
+    selected_indices = [i for i, keep in enumerate(mask) if keep]
+
+    quant = QuantAnalyzer()
+    structure_engine = MarketStructureEngine(quant)
+    rows: list[dict] = []
+    skip_counts = Counter()
+    layer_holds = Counter()
+    layer_not_ready = Counter()
+    layer_directions = {name: Counter() for name in REQUIRED_LAYERS}
+    reason_counts = Counter()
+    consensus_counts = Counter()
+    atr_invalid = 0
+
+    for i in selected_indices:
+        current = m5.iloc[i]
+        decision_time = current["close_time"]
+        closed_m15 = m15[m15["close_time"] <= decision_time].tail(150)
+        closed_h1 = h1[h1["close_time"] <= decision_time].tail(150)
+        window_m5 = m5.iloc[max(0, i - 149):i + 1]
+        candle_time = current["open_time"].isoformat()
+        record = {"symbol": symbol, "candle_time": candle_time, "decision_time": decision_time.isoformat()}
+        if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
+            missing = []
+            if len(window_m5) < 60: missing.append("M5")
+            if len(closed_m15) < 60: missing.append("M15")
+            if len(closed_h1) < 60: missing.append("H1")
+            reason = "insufficient_history:" + ",".join(missing)
+            record.update({"approved": False, "final_reason": reason, "votes": []})
+            skip_counts[reason] += 1
+            rows.append(record)
+            continue
+
+        candles_m5 = _as_candles(window_m5)
+        candles_m15 = _as_candles(closed_m15)
+        candles_h1 = _as_candles(closed_h1)
+        quant_report = quant.analyze_single_asset([float(x) for x in window_m5["close"]])
+        structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
+        spread_raw = (
+            (float(current["ask_open"]) - float(current["bid_open"])) / quote_point
+            if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
+            else None
+        )
+        market = {
+            "symbol": symbol, "timeframe": "M5", "candles": candles_m5,
+            "candles_m15": candles_m15, "candles_h1": candles_h1,
+            "spread_points": spread_raw, "max_spread_points": 300.0,
+        }
+        snapshot = f"{symbol}|M5|{candle_time}"
+        votes = evaluate_strategy_layers(market, structure, quant_report, snapshot, candle_time)
+        result = evaluate_consensus(votes)
+        vote_items = [_vote_dict(v) for v in votes]
+        for item in vote_items:
+            layer_directions[item["layer"]][item["direction"]] += 1
+            if item["direction"] == "HOLD":
+                layer_holds[item["layer"]] += 1
+                reason_counts[f'{item["layer"]}:{item["reason"]}'] += 1
+            if not item["ready"]:
+                layer_not_ready[item["layer"]] += 1
+
+        final_reason = result.reason
+        if result.approved:
+            atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
+            if pd.isna(atr) or atr <= 0:
+                final_reason = "invalid_atr_after_consensus"
+                atr_invalid += 1
+            else:
+                final_reason = "approved_five_layer"
+        else:
+            consensus_counts[result.reason] += 1
+
+        record.update({
+            "approved": final_reason == "approved_five_layer",
+            "final_reason": final_reason,
+            "spread_points": spread_raw,
+            "quant_regime": quant_report.get("market_regime") if isinstance(quant_report, dict) else None,
+            "quant_signal": quant_report.get("suggested_signal") if isinstance(quant_report, dict) else None,
+            "consensus_direction": result.direction,
+            "votes": vote_items,
+        })
+        rows.append(record)
+
+    # A primary rejection is one final decision per candle; layer vetoes overlap.
+    primary = Counter(row["final_reason"] for row in rows)
+    total = len(rows)
+    report = {
+        "mode": "DIAGNOSTIC_ONLY_NO_TRADES_NO_PNL",
+        "symbol": symbol,
+        "source": "DUKASCOPY_REPOSITORY_BID_ASK_M1",
+        "period_start_utc": start.isoformat(),
+        "period_end_exclusive_utc": end.isoformat(),
+        "tested_m5_bars": total,
+        "approved_five_layer": primary["approved_five_layer"],
+        "rejected_total": total - primary["approved_five_layer"],
+        "primary_rejection_reasons": dict(primary),
+        "overlapping_layer_veto_counts": dict(layer_holds),
+        "layer_not_ready_counts": dict(layer_not_ready),
+        "layer_direction_counts": {k: dict(v) for k, v in layer_directions.items()},
+        "layer_hold_reason_counts": dict(reason_counts),
+        "consensus_contract_rejections": dict(consensus_counts),
+        "invalid_atr_after_consensus": atr_invalid,
+        "warmup_skips": dict(skip_counts),
+        "spread_filter_note": "Entry layer receives observed ASK-BID spread in Dukascopy quote points; this is not broker MT5 SYMBOL_POINT.",
+        "scope_note": "This diagnostic measures only the five analytical layers. Named strategy manager / Golden Setup consensus is not invoked by this historical replay and is intentionally reported as NOT_MEASURED.",
+        "policy": "No thresholds, strategy activation, or fail-closed consensus behavior changed.",
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"
+    (output_dir / f"{stem}.json").write_text(
+        json.dumps({"summary": report, "bars": rows}, indent=2), encoding="utf-8"
+    )
+    flat = []
+    for row in rows:
+        item = {k: v for k, v in row.items() if k != "votes"}
+        for vote in row.get("votes", []):
+            prefix = vote["layer"]
+            item[f"{prefix}_direction"] = vote["direction"]
+            item[f"{prefix}_ready"] = vote["ready"]
+            item[f"{prefix}_reason"] = vote["reason"]
+        flat.append(item)
+    pd.DataFrame(flat).to_csv(output_dir / f"{stem}.csv", index=False)
+    print(json.dumps(report, indent=2))
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    root = Path(__file__).resolve().parents[2]
+    parser.add_argument("--symbols", default="EURUSD,GBPUSD")
+    parser.add_argument("--start", type=_utc, default=_utc("2025-12-01T00:00:00Z"))
+    parser.add_argument("--end", type=_utc, default=_utc("2026-01-01T00:00:00Z"))
+    parser.add_argument("--data-dir", type=Path, default=root / "data" / "dukascopy")
+    parser.add_argument("--output-dir", type=Path, default=root / "reports" / "local_historical_backtests")
+    args = parser.parse_args()
+    if args.start >= args.end:
+        parser.error("--start must be earlier than --end")
+    failures = []
+    for symbol in dict.fromkeys(x.strip().upper() for x in args.symbols.split(",") if x.strip()):
+        try:
+            run_symbol(args.data_dir, symbol, args.start, args.end, args.output_dir)
+        except Exception as exc:
+            failures.append({"symbol": symbol, "error": str(exc)})
+            print(json.dumps(failures[-1]))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
