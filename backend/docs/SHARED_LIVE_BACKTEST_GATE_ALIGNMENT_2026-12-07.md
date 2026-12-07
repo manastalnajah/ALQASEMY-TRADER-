@@ -95,3 +95,6 @@ The final controlled-relaxation revision is `5e1b12605dbe3fc4aaec9368015961c4e47
 ## Multi-year replay scaling update
 
 For the 2020–2025 replay, higher-timeframe closed-bar windows are now located with precomputed timestamp arrays and binary search rather than repeatedly filtering every M15/H1 row for every M5 decision. Rejection diagnostics support summary-only JSON plus full per-candle CSV to keep artifacts bounded. CI is configured as independent symbol/year shards for EURUSD and GBPUSD signal/rejection analysis, plus yearly EURUSD PnL/walk-forward shards. The GBPUSD financial simulation is intentionally excluded until a broker-verified GBPUSD contract/cost profile is available.
+
+
+Full-history matrix launch checkpoint: final code and workflow are pinned to this branch tip; no additional source edits are planned while the run executes.
