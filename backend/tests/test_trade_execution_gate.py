@@ -27,22 +27,28 @@ def test_new_trade_commands_are_blocked_when_safety_gate_is_disabled(monkeypatch
     assert "disabled" in exc.value.detail.lower()
 
 
-def test_new_trade_command_gate_defaults_to_disabled():
-    from app.config import TradingConfig
+def test_new_trade_command_gate_defaults_to_disabled(monkeypatch):
+    import importlib
+    import app.config as config_module
 
-    config = TradingConfig()
-    assert config.enable_new_trade_commands is False
+    monkeypatch.delenv("ENABLE_NEW_TRADE_COMMANDS", raising=False)
+    monkeypatch.delenv("ALLOW_NEW_TRADE_COMMANDS", raising=False)
+    importlib.reload(config_module)
+    assert config_module.TradingConfig().enable_new_trade_commands is False
 
 
 def test_new_trade_command_gate_requires_two_explicit_flags(monkeypatch):
-    from app.config import TradingConfig
+    import importlib
+    import app.config as config_module
 
     monkeypatch.setenv("ENABLE_NEW_TRADE_COMMANDS", "true")
     monkeypatch.delenv("ALLOW_NEW_TRADE_COMMANDS", raising=False)
-    assert TradingConfig().enable_new_trade_commands is False
+    importlib.reload(config_module)
+    assert config_module.TradingConfig().enable_new_trade_commands is False
 
     monkeypatch.setenv("ALLOW_NEW_TRADE_COMMANDS", "true")
-    assert TradingConfig().enable_new_trade_commands is True
+    importlib.reload(config_module)
+    assert config_module.TradingConfig().enable_new_trade_commands is True
 
 
 def test_mt5_poll_does_not_deliver_legacy_pending_commands_when_gate_is_off(monkeypatch):
