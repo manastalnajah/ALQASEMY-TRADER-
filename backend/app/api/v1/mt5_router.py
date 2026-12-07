@@ -519,20 +519,32 @@ async def check_candles_status(
     _authorize(x_mt5_key)
     try:
         row = (await db.execute(text("""
-            SELECT COUNT(*) AS total, MAX(open_time) AS latest
+            SELECT
+                COUNT(*) AS total,
+                MAX(open_time) AS latest_observed,
+                MAX(open_time) FILTER (WHERE is_closed = true) AS latest_closed
             FROM candles
             WHERE symbol_name = :sym AND timeframe = :tf
         """), {"sym": symbol, "tf": timeframe})).mappings().first()
 
         total = row["total"] if row else 0
-        latest = row["latest"] if row else None
+        latest_observed = row["latest_observed"] if row else None
+        latest_closed = row["latest_closed"] if row else None
 
         return {
             "symbol": symbol,
             "timeframe": timeframe,
             "count": total,
-            "latest_candle": str(latest) if latest else None,
-            "last_open_time": str(latest) if latest else "",
+            "latest_candle": str(latest_observed) if latest_observed else None,
+            "latest_observed_open_time": (
+                latest_observed.isoformat() if latest_observed else ""
+            ),
+            "latest_closed_open_time": (
+                latest_closed.isoformat() if latest_closed else ""
+            ),
+            # Backward-compatible field: this watermark must only represent
+            # a fully closed candle, never the currently forming candle.
+            "last_open_time": latest_closed.isoformat() if latest_closed else "",
             "ready": total >= 200,
         }
 
@@ -546,6 +558,8 @@ async def check_candles_status(
             "timeframe": timeframe,
             "count": 0,
             "latest_candle": None,
+            "latest_observed_open_time": "",
+            "latest_closed_open_time": "",
             "last_open_time": "",
             "ready": False,
             "error": "Database temporarily busy",
