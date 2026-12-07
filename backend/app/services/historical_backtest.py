@@ -16,13 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.indicators.atr import calculate_atr
 from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
-from app.services.consensus_engine import evaluate_consensus
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
-from app.services.strategy_layers import evaluate_strategy_layers
+from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
 
 
 _TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
+
+# Keep these windows aligned with strategy_evaluator.py's live closed-bar queries.
+LIVE_M5_CANDLE_LIMIT = 250
+LIVE_M15_CANDLE_LIMIT = 100
+LIVE_H1_CANDLE_LIMIT = 100
 
 
 def _utc(value):
@@ -136,27 +140,40 @@ def _as_candles(frame):
     return candles
 
 
-def build_consensus_signals(m5_rows, m15_rows, h1_rows, symbol: str,
-                            spread_price: float, point: float, max_spread_points: float = 350.0,
-                            atr_sl_multiplier: float = 1.5, reward_risk: float = 2.0):
-    """Generate a signal only after each M5 close, using only then-closed HTF bars."""
+def build_consensus_signals(
+    m5_rows, m15_rows, h1_rows, symbol: str,
+    spread_price: float, point: float, max_spread_points: float = 350.0,
+    atr_sl_multiplier: float = 1.5, reward_risk: float = 2.0,
+    *, strategy_manager=None, settings=None,
+):
+    """Generate signals through the exact fail-closed gate used by live evaluation.
+
+    Each decision sees only closed candles. The named strategy manager and settings
+    default to the same singletons used by strategy_evaluator, but can be injected
+    in tests without introducing database, broker, or order-execution dependencies.
+    """
     if spread_price < 0 or atr_sl_multiplier <= 0 or reward_risk <= 0:
         raise ValueError("invalid spread or stop configuration")
+    if point <= 0:
+        raise ValueError("symbol point specification is required")
+    if strategy_manager is None or settings is None:
+        from app.config import config as live_settings
+        from app.strategies.strategy_manager import manager as live_strategy_manager
+        settings = settings or live_settings
+        strategy_manager = strategy_manager or live_strategy_manager
+
     m5 = validate_closed_bars(m5_rows, "M5")
     m15 = validate_closed_bars(m15_rows, "M15")
     h1 = validate_closed_bars(h1_rows, "H1")
-    if point <= 0:
-        raise ValueError("symbol point specification is required")
     quant = QuantAnalyzer()
     structure_engine = MarketStructureEngine(quant)
     signals = [None] * len(m5)
-    spread_points_by_bar = []
     for i in range(len(m5)):
         current = m5.iloc[i]
         decision_time = current["close_time"]
-        closed_m15 = m15[m15["close_time"] <= decision_time].tail(150)
-        closed_h1 = h1[h1["close_time"] <= decision_time].tail(150)
-        window_m5 = m5.iloc[max(0, i - 149):i + 1]
+        closed_m15 = m15[m15["close_time"] <= decision_time].tail(LIVE_M15_CANDLE_LIMIT)
+        closed_h1 = h1[h1["close_time"] <= decision_time].tail(LIVE_H1_CANDLE_LIMIT)
+        window_m5 = m5.iloc[max(0, i - LIVE_M5_CANDLE_LIMIT + 1):i + 1]
         if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
             continue
         candles_m5 = _as_candles(window_m5)
@@ -165,31 +182,43 @@ def build_consensus_signals(m5_rows, m15_rows, h1_rows, symbol: str,
         closes = [float(x) for x in window_m5["close"]]
         quant_report = quant.analyze_single_asset(closes)
         structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
-        market = {
-            "symbol": symbol, "timeframe": "M5", "candles": candles_m5,
-            "candles_m15": candles_m15, "candles_h1": candles_h1,
-            "spread_points": (
-                (float(current["ask_open"]) - float(current["bid_open"])) / point
-                if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
-                else spread_price / point
-            ),
-            "max_spread_points": max_spread_points,
-        }
         candle_time = current["open_time"].isoformat()
         snapshot = f"{symbol}|M5|{candle_time}"
-        votes = evaluate_strategy_layers(market, structure, quant_report, snapshot, candle_time)
-        consensus = evaluate_consensus(votes)
-        if not consensus.approved:
+        spread_points = (
+            (float(current["ask_open"]) - float(current["bid_open"])) / point
+            if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
+            else spread_price / point
+        )
+        market = {
+            "symbol": symbol,
+            "timeframe": "M5",
+            "candles": candles_m5,
+            "candles_m15": candles_m15,
+            "candles_h1": candles_h1,
+            "close": float(current["close"]),
+            "support": float(window_m5["low"].tail(40).min()),
+            "resistance": float(window_m5["high"].tail(40).max()),
+            "point": float(point),
+            "spread_points": float(spread_points),
+            "max_spread_points": float(max_spread_points),
+        }
+        decision = evaluate_signal_decision(
+            market, structure, quant_report, snapshot, candle_time,
+            strategy_manager=strategy_manager, settings=settings,
+        )
+        if not decision["approved"]:
             continue
         atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
         if pd.isna(atr) or atr <= 0:
             continue
         distance = atr * atr_sl_multiplier
         signals[i] = {
-            "direction": consensus.direction,
+            "direction": decision["direction"],
             "stop_distance": distance,
             "target_distance": distance * reward_risk,
             "consensus_snapshot": snapshot,
+            "decision_reason": decision["reason"],
+            "active_strategies": list(decision["active_strategies"]),
         }
     return signals
 
