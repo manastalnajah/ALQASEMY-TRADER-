@@ -19,6 +19,7 @@ from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
+from app.services.strategy_context import apply_closed_candle_strategy_context
 
 
 _TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
@@ -195,13 +196,10 @@ def build_consensus_signals(
             "candles": candles_m5,
             "candles_m15": candles_m15,
             "candles_h1": candles_h1,
-            "close": float(current["close"]),
-            "support": float(window_m5["low"].tail(40).min()),
-            "resistance": float(window_m5["high"].tail(40).max()),
-            "point": float(point),
             "spread_points": float(spread_points),
             "max_spread_points": float(max_spread_points),
         }
+        apply_closed_candle_strategy_context(market, candles_m5, point)
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=settings,
