@@ -14,4 +14,4 @@ def test_health_endpoint_checks_live_database_without_starting_workers(monkeypat
     assert payload["database"] == "connected"
     assert payload["workers_enabled"] is False
     assert payload["workers"] == []
-    assert payload["new_trade_commands_enabled"] is False
+    assert payload["new_trade_commands_enabled"] is True
