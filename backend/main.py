@@ -191,8 +191,11 @@ async def health_check():
             ["trading_worker", "position_manager_worker"]
             if workers_enabled else []
         ),
+        # Fail closed: both independent flags must be explicitly enabled.
+        # Read at request time so the health probe reflects the deployed environment.
         "new_trade_commands_enabled": (
-            os.getenv("ENABLE_NEW_TRADE_COMMANDS", "true").strip().lower() == "true"
+            os.getenv("ENABLE_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
+            and os.getenv("ALLOW_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
         ),
     }
 
