@@ -87,9 +87,14 @@ class TradingConfig:
     allow_smart_limits: bool = os.getenv("ALLOW_SMART_LIMITS", "false").lower() == "true"
     allow_scalping: bool = os.getenv("ALLOW_SCALPING", "false").lower() == "true"
 
-    # Demo-validation default: allow the command path unless the deployment explicitly disables it.
-    # Set ENABLE_NEW_TRADE_COMMANDS=false to close the gate immediately.
-    enable_new_trade_commands: bool = os.getenv("ENABLE_NEW_TRADE_COMMANDS", "true").strip().lower() == "true"
+    # Fail-closed command gate: both independent flags must be explicitly true.
+    # This prevents an old ENABLE_NEW_TRADE_COMMANDS=true deployment value
+    # from reopening command delivery without a second deliberate approval.
+    allow_new_trade_commands: bool = os.getenv("ALLOW_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
+    enable_new_trade_commands: bool = (
+        os.getenv("ENABLE_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
+        and allow_new_trade_commands
+    )
 
     mt5_api_key: str = os.getenv("MT5_API_KEY", "")
     require_mt5_api_key: bool = os.getenv("REQUIRE_MT5_API_KEY", "true").lower() == "true"
