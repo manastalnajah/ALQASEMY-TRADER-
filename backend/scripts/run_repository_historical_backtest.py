@@ -135,8 +135,9 @@ def run_local_symbol_report(
     *, data_dir: Path, symbol: str, start: datetime, end: datetime,
     profile: dict, initial_balance: float = 10000.0, risk_pct: float = 0.5,
     train_size: int = 2000, test_size: int = 500,
-    daily_loss_limit_pct: float = 5.0, max_drawdown_pct: float = 10.0,
-    max_spread_points: float = 300.0,
+    daily_loss_limit_pct: float = live_settings.max_daily_loss_pct,
+    max_drawdown_pct: float = live_settings.max_drawdown_pct,
+    max_spread_points: float = live_settings.max_spread_points,
 ) -> dict:
     """Replay one symbol using production consensus and the shared OHLC simulator."""
     symbol = symbol.strip().upper()
@@ -285,13 +286,13 @@ def parse_args():
                         help="Broker-specific symbol specs and execution-cost assumptions")
     parser.add_argument("--data-dir", type=Path, default=repository_root / "data" / "dukascopy")
     parser.add_argument("--initial-balance", type=float, default=10000.0)
-    parser.add_argument("--risk-pct", type=float, default=0.5)
-    parser.add_argument("--daily-loss-limit-pct", type=float, default=5.0,
-                        help="Daily realized-equity loss cutoff; default matches backend config")
-    parser.add_argument("--max-drawdown-pct", type=float, default=10.0,
-                        help="Peak-to-trough realized-equity halt; default matches backend config")
-    parser.add_argument("--max-spread-points", type=float, default=300.0,
-                        help="Maximum spread in broker points; EA v15.5 default is 300")
+    parser.add_argument("--risk-pct", type=float, default=live_settings.risk_per_trade_pct)
+    parser.add_argument("--daily-loss-limit-pct", type=float, default=live_settings.max_daily_loss_pct,
+                        help="Daily realized-equity loss cutoff; defaults to live backend config")
+    parser.add_argument("--max-drawdown-pct", type=float, default=live_settings.max_drawdown_pct,
+                        help="Peak-to-trough realized-equity halt; defaults to live backend config")
+    parser.add_argument("--max-spread-points", type=float, default=live_settings.max_spread_points,
+                        help="Maximum spread in broker points; defaults to live backend config")
     parser.add_argument("--train-size", type=int, default=2000)
     parser.add_argument("--test-size", type=int, default=500)
     parser.add_argument("--output-dir", type=Path, default=Path("reports/local_historical_backtests"))
