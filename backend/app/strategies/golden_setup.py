@@ -32,8 +32,8 @@ class GoldenSetupStrategy(BaseStrategy):
         adx_data = calculate_adx(df, self.rsi_period)
         df['adx'] = adx_data['ADX']
         
-        last_candle = df.iloc[-2]
-        prev_candle = df.iloc[-3]
+        last_candle = df.iloc[-1]
+        prev_candle = df.iloc[-2]
         
         price = last_candle['close']
         ema_val = last_candle['ema']
