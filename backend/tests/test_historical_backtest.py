@@ -195,6 +195,7 @@ def test_historical_replay_uses_complete_shared_live_gate(
     # Golden Setup requires 210 bars; the live M5 window is 250, not 150.
     assert manager.max_candle_window == 250
     assert manager.last_market_data["point"] == pytest.approx(0.00001)
+    assert manager.last_market_data["strategy_close"] is not None
     assert manager.last_market_data["close_prev"] is not None
     assert manager.last_market_data["rsi"] is not None
     assert manager.last_market_data["rsi_prev"] is not None
