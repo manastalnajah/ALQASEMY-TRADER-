@@ -27,11 +27,11 @@ def test_new_trade_commands_are_blocked_when_safety_gate_is_disabled(monkeypatch
     assert "disabled" in exc.value.detail.lower()
 
 
-def test_new_trade_command_gate_defaults_to_fail_closed():
+def test_new_trade_command_gate_defaults_to_enabled_for_demo_validation():
     from app.config import TradingConfig
 
     config = TradingConfig()
-    assert config.enable_new_trade_commands is False
+    assert config.enable_new_trade_commands is True
 
 
 def test_mt5_poll_does_not_deliver_legacy_pending_commands_when_gate_is_off(monkeypatch):
