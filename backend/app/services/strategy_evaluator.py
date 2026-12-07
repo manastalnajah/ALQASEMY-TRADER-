@@ -16,6 +16,7 @@ from app.config import config
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.signal_decision import evaluate_signal_decision
+from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
 
 quant_analyzer = QuantAnalyzer()
@@ -125,14 +126,11 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         """), {"sym": symbol})).mappings().all()
         candles_h1 = [dict(r) for r in rows_h1][::-1]
 
-        if len(candles_list) >= 40:
-            market_data["support"] = min(float(c["low"]) for c in candles_list[-40:])
-            market_data["resistance"] = max(float(c["high"]) for c in candles_list[-40:])
-        else:
-            market_data["support"], market_data["resistance"] = 0.0, 0.0
-        
-        # point is the broker point size; tick_size is a separate contract property.
-        market_data["point"] = _safe_float(market_data.get("point"), 0.0)
+        # All named-strategy features are derived from the same closed M5 window.
+        # This keeps live decisions and offline replay on an identical input contract.
+        apply_closed_candle_strategy_context(
+            market_data, candles_list, _safe_float(market_data.get("point"), 0.0)
+        )
 
     except Exception as e:
         system_logger.error(f"❌ Error preparing historical data for {symbol}: {e}")
