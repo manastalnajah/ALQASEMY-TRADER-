@@ -599,11 +599,19 @@ string Headers()
           "User-Agent: ALQASEMY-MT5-EA/15.5\r\n";
 }
 
-string IsoTime(datetime t)
+// MqlRates timestamps use broker-server time. Serialize them as explicit UTC.
+// The offset is derived from the terminal's current server and GMT clocks.
+int BrokerUtcOffsetSeconds()
 {
+   return (int)(TimeCurrent() - TimeGMT());
+}
+
+string IsoTime(datetime broker_time)
+{
+   datetime utc_time = broker_time - BrokerUtcOffsetSeconds();
    MqlDateTime d;
-   TimeToStruct(t, d);
-   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02d",
+   TimeToStruct(utc_time, d);
+   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02dZ",
                        d.year, d.mon, d.day, d.hour, d.min, d.sec);
 }
 
@@ -617,13 +625,17 @@ string TimeframeName(ENUM_TIMEFRAMES timeframe)
 datetime ParseIsoTime(string value)
 {
    if(StringLen(value) < 19) return 0;
+   // Backend timestamps are UTC (ISO-8601, normally ending in Z).
+   // StringToTime interprets the date as terminal-local/server time, so
+   // convert the UTC wall-clock value to broker time exactly once.
    string v = StringSubstr(value, 0, 19);
    StringReplace(v, "-", ".");
    StringReplace(v, "T", " ");
-   datetime t = StringToTime(v);
-   if(t <= 0) return 0;
-   if(BackendSendsUTC) t += (int)(TimeCurrent() - TimeGMT());
-   return t;
+   datetime utc_time = StringToTime(v);
+   if(utc_time <= 0) return 0;
+   if(BackendSendsUTC)
+      return utc_time + BrokerUtcOffsetSeconds();
+   return utc_time;
 }
 
 string EscapeJson(string value)
@@ -1825,13 +1837,21 @@ string BuildCandleArray(string symbol, ENUM_TIMEFRAMES timeframe,
    else
    {
       int shift = iBarShift(symbol, timeframe, last_backend_time, false);
-      if(shift < 0) shift = 0;
+      // Never turn an invalid/future watermark into shift=0: that would
+      // silently sync only the currently forming candle.
+      if(shift < 0) return "";
       count_request = MathMin(shift + 1, max_count);
       start_pos     = MathMax(0, (shift + 1) - count_request);
    }
 
-   if(count_request <= 0 ||
-      CopyRates(symbol, timeframe, start_pos, count_request, rates) <= 0)
+   if(count_request <= 0) return "";
+   int copied = CopyRates(symbol, timeframe, start_pos, count_request, rates);
+   if(copied != count_request || ArraySize(rates) != count_request)
+      return "";
+
+   // A backend watermark later than the newest broker bar indicates a
+   // timezone/clock contract error. Do not send a misleading one-bar batch.
+   if(last_backend_time > 0 && rates[0].time < last_backend_time)
       return "";
 
    int    digits    = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
@@ -1872,7 +1892,13 @@ bool SyncTimeframe(string symbol, ENUM_TIMEFRAMES timeframe)
       datetime last_backend_time = BackendLastCandleTime(symbol, timeframe);
       string candles = BuildCandleArray(symbol, timeframe, last_backend_time,
                                         MathMax(1, CandleRecoveryBatch));
-      if(candles == "") return true;
+      if(candles == "")
+      {
+         LogWarn(StringFormat("CANDLE_SYNC_NO_DATA_OR_INVALID_WATERMARK %s %s last=%s",
+                              Canonical(symbol), TimeframeName(timeframe),
+                              last_backend_time > 0 ? IsoTime(last_backend_time) : "none"));
+         return false;
+      }
 
       string body = StringFormat(
          "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
