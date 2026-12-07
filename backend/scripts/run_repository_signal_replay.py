@@ -13,6 +13,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.config import config as live_settings
+from app.strategies.strategy_manager import manager as live_strategy_manager
+from app.services.signal_decision import enabled_strategy_names
 from app.services.historical_backtest import build_consensus_signals, validate_closed_bars
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 
@@ -32,14 +35,18 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
     # Dukascopy's EURUSD/GBPUSD quote precision is used only to express observed
     # spread in quote points. This is not an MT5 contract/tick-value assumption.
     quote_point = 0.00001
+    observed_spread = (m1["ask_open"] - m1["bid_open"]).astype(float)
+    fallback_spread_price = float(observed_spread.median())
     signals = build_consensus_signals(
         frames["M5"].to_dict("records"),
         frames["M15"].to_dict("records"),
         frames["H1"].to_dict("records"),
         symbol,
-        spread_price=0.0,
+        spread_price=fallback_spread_price,
         point=quote_point,
-        max_spread_points=300.0,
+        max_spread_points=live_settings.max_spread_points,
+        strategy_manager=live_strategy_manager,
+        settings=live_settings,
     )
     m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
@@ -70,7 +77,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "sell_signals": sell,
             "no_signal_or_veto": no_signal,
             "signal_rate_pct": (buy + sell) / len(selected) * 100 if selected else 0.0,
-            "policy": "all five production strategy layers must unanimously agree",
+            "policy": "five analytical layers and every enabled named strategy must unanimously agree",
+            "strategy_gate": {
+                "implementation": "shared_live_evaluate_signal_decision",
+                "enabled_strategies": list(enabled_strategy_names(live_settings)),
+                "max_spread_points": live_settings.max_spread_points,
+            },
         },
         "quote_point_used_for_spread_filter_only": quote_point,
         "spread_analysis": {
@@ -88,6 +100,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "No PnL, position sizing, fills, spread cost, slippage, commission, swap or equity simulation is calculated.",
             "The quote point is the Dukascopy EURUSD/GBPUSD price precision, not a target broker's MT5 SYMBOL_POINT.",
             "This diagnostic does not establish profitability; broker-specific financial replay remains blocked until verified symbol specifications and costs are available.",
+            "Uses the shared live signal gate, named-strategy manager, runtime feature flags, and closed-candle strategy context."
             "Signals are evaluated using only M5/M15/H1 bars closed by each M5 decision close.",
         ],
     }
