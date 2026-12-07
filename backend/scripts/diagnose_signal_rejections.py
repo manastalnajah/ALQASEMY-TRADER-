@@ -14,12 +14,14 @@ from pathlib import Path
 import pandas as pd
 
 from app.indicators.atr import calculate_atr
-from app.services.consensus_engine import REQUIRED_LAYERS, evaluate_consensus
+from app.services.consensus_engine import REQUIRED_LAYERS
 from app.services.historical_backtest import _as_candles, validate_closed_bars
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
-from app.services.strategy_layers import evaluate_strategy_layers
+from app.services.signal_decision import evaluate_signal_decision
+from app.strategies.strategy_manager import manager as strategy_manager
+from app.config import config
 
 
 def _utc(value: str) -> datetime:
@@ -59,6 +61,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     layer_directions = {name: Counter() for name in REQUIRED_LAYERS}
     reason_counts = Counter()
     consensus_counts = Counter()
+    named_strategy_rejections = Counter()
+    named_strategy_directions = {name: Counter() for name in config.enabled_strategies}
+    decision_stage_counts = Counter()
     atr_invalid = 0
 
     for i in selected_indices:
@@ -93,12 +98,22 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         market = {
             "symbol": symbol, "timeframe": "M5", "candles": candles_m5,
             "candles_m15": candles_m15, "candles_h1": candles_h1,
-            "spread_points": spread_raw, "max_spread_points": 300.0,
+            "spread_points": spread_raw, "max_spread_points": float(config.max_spread_points),
         }
         snapshot = f"{symbol}|M5|{candle_time}"
-        votes = evaluate_strategy_layers(market, structure, quant_report, snapshot, candle_time)
-        result = evaluate_consensus(votes)
+        decision = evaluate_signal_decision(
+            market, structure, quant_report, snapshot, candle_time,
+            strategy_manager=strategy_manager, settings=config,
+        )
+        votes = decision["votes"]
+        result = decision["consensus"]
         vote_items = [_vote_dict(v) for v in votes]
+        decision_stage_counts[decision["stage"]] += 1
+        for name, strategy_result in decision["strategy_votes"].items():
+            direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
+            named_strategy_directions.setdefault(name, Counter())[direction] += 1
+        if decision["stage"] == "named_strategy_consensus":
+            named_strategy_rejections[decision["reason"]] += 1
         for item in vote_items:
             layer_directions[item["layer"]][item["direction"]] += 1
             if item["direction"] == "HOLD":
@@ -107,8 +122,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             if not item["ready"]:
                 layer_not_ready[item["layer"]] += 1
 
-        final_reason = result.reason
-        if result.approved:
+        final_reason = decision["reason"]
+        if decision["approved"]:
             atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
             if pd.isna(atr) or atr <= 0:
                 final_reason = "invalid_atr_after_consensus"
@@ -116,7 +131,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             else:
                 final_reason = "approved_five_layer"
         else:
-            consensus_counts[result.reason] += 1
+            consensus_counts[f'{decision["stage"]}:{decision["reason"]}'] += 1
 
         record.update({
             "approved": final_reason == "approved_five_layer",
@@ -125,6 +140,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "quant_regime": quant_report.get("market_regime") if isinstance(quant_report, dict) else None,
             "quant_signal": quant_report.get("suggested_signal") if isinstance(quant_report, dict) else None,
             "consensus_direction": result.direction,
+            "decision_stage": decision["stage"],
+            "strategy_votes": decision["strategy_votes"],
             "votes": vote_items,
         })
         rows.append(record)
@@ -147,10 +164,13 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "layer_direction_counts": {k: dict(v) for k, v in layer_directions.items()},
         "layer_hold_reason_counts": dict(reason_counts),
         "consensus_contract_rejections": dict(consensus_counts),
+        "named_strategy_rejections": dict(named_strategy_rejections),
+        "named_strategy_direction_counts": {k: dict(v) for k, v in named_strategy_directions.items()},
+        "decision_stage_counts": dict(decision_stage_counts),
         "invalid_atr_after_consensus": atr_invalid,
         "warmup_skips": dict(skip_counts),
-        "spread_filter_note": "Entry layer receives observed ASK-BID spread in Dukascopy quote points; this is not broker MT5 SYMBOL_POINT.",
-        "scope_note": "This diagnostic measures only the five analytical layers. Named strategy manager / Golden Setup consensus is not invoked by this historical replay and is intentionally reported as NOT_MEASURED.",
+        "spread_filter_note": f"Entry layer receives observed ASK-BID spread in Dukascopy quote points; configured MAX_SPREAD_POINTS={config.max_spread_points}. Dukascopy quote precision is not asserted to equal broker MT5 SYMBOL_POINT.",
+        "scope_note": "Uses the same shared analytical + named-strategy approval gate as production. Execution, broker sizing, fills, and PnL are not simulated.",
         "policy": "No thresholds, strategy activation, or fail-closed consensus behavior changed.",
     }
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -160,12 +180,14 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     )
     flat = []
     for row in rows:
-        item = {k: v for k, v in row.items() if k != "votes"}
+        item = {k: v for k, v in row.items() if k not in {"votes", "strategy_votes"}}
         for vote in row.get("votes", []):
             prefix = vote["layer"]
             item[f"{prefix}_direction"] = vote["direction"]
             item[f"{prefix}_ready"] = vote["ready"]
             item[f"{prefix}_reason"] = vote["reason"]
+        for name, strategy_result in row.get("strategy_votes", {}).items():
+            item[f"strategy_{name}_decision"] = strategy_result.get("decision") or strategy_result.get("signal") or "HOLD"
         flat.append(item)
     pd.DataFrame(flat).to_csv(output_dir / f"{stem}.csv", index=False)
     print(json.dumps(report, indent=2))
