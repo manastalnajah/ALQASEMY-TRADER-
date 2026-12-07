@@ -152,7 +152,7 @@ jobs:
 
 
   historical-rejection-diagnostic:
-    name: Historical rejection diagnostics (five layers + named strategies)
+    name: Historical rejection diagnostics (three core layers + optional confirmations)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
