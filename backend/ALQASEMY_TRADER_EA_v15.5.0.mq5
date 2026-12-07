@@ -241,8 +241,12 @@ struct SmartPositionState
 struct PositionOpenInfo
 {
    ulong  position_id;
+   ulong  deal_ticket;
    double open_price;
+   double volume;
    long   open_time;
+   long   position_type;
+   bool   is_reversal;
 };
 
 //====================================================================
@@ -2073,45 +2077,78 @@ bool BuildOpenPriceCache(PositionOpenInfo &cache[])
    ArrayResize(cache, 0);
    int total = HistoryDealsTotal();
 
+   // Keep all entry events in chronological order. This preserves old
+   // entries outside the last-30-day closing-deal window.
    for(int i = 0; i < total; i++)
    {
       ulong t = HistoryDealGetTicket(i);
       if(t == 0) continue;
-      if(HistoryDealGetInteger(t, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+
+      long entry = HistoryDealGetInteger(t, DEAL_ENTRY);
+      if(entry != DEAL_ENTRY_IN && entry != DEAL_ENTRY_INOUT) continue;
 
       ulong pos_id = (ulong)HistoryDealGetInteger(t, DEAL_POSITION_ID);
       if(pos_id == 0) continue;
 
+      long deal_type = HistoryDealGetInteger(t, DEAL_TYPE);
+      if(deal_type != DEAL_TYPE_BUY && deal_type != DEAL_TYPE_SELL) continue;
+
       int size = ArraySize(cache);
       ArrayResize(cache, size + 1);
-      cache[size].position_id = pos_id;
-      cache[size].open_price  = HistoryDealGetDouble(t, DEAL_PRICE);
-      cache[size].open_time   = HistoryDealGetInteger(t, DEAL_TIME);
+      cache[size].position_id   = pos_id;
+      cache[size].deal_ticket   = t;
+      cache[size].open_price    = HistoryDealGetDouble(t, DEAL_PRICE);
+      cache[size].volume        = HistoryDealGetDouble(t, DEAL_VOLUME);
+      cache[size].open_time     = HistoryDealGetInteger(t, DEAL_TIME);
+      cache[size].position_type = deal_type;
+      cache[size].is_reversal   = (entry == DEAL_ENTRY_INOUT);
    }
    return true;
 }
 
 bool FindOpenPrice(PositionOpenInfo &cache[], ulong position_id,
-                   double &out_price, long &out_time)
+                   ulong closing_deal_ticket,
+                   double &out_price, long &out_time, long &out_type)
 {
-   for(int i = 0; i < ArraySize(cache); i++)
+   double weighted_price = 0.0;
+   double total_volume = 0.0;
+   bool found = false;
+
+   // Walk backwards. The most recent INOUT starts a new netting position.
+   for(int i = ArraySize(cache) - 1; i >= 0; i--)
    {
-      if(cache[i].position_id == position_id)
+      if(cache[i].position_id != position_id) continue;
+      // Do not use the INOUT closing deal itself as the new position entry.
+      if(cache[i].deal_ticket >= closing_deal_ticket) continue;
+
+      if(!found)
       {
-         out_price = cache[i].open_price;
-         out_time  = cache[i].open_time;
-         return true;
+         out_type = cache[i].position_type;
+         found = true;
       }
+      else if(cache[i].position_type != out_type)
+      {
+         break;
+      }
+
+      weighted_price += cache[i].open_price * cache[i].volume;
+      total_volume += cache[i].volume;
+      out_time = cache[i].open_time;
+
+      if(cache[i].is_reversal) break;
    }
-   return false;
+
+   if(!found || total_volume <= 0.0) return false;
+   out_price = weighted_price / total_volume;
+   return true;
 }
 
 bool SyncHistoryDeals()
 {
-   datetime from = TimeCurrent() - (30 * 86400);
-   datetime to   = TimeCurrent() + 60;
-
-   if(!HistorySelect(from, to)) return false;
+   // Select full history so opening deals older than 30 days are available
+   // when rebuilding entry price/time for previously closed trades.
+   datetime to = TimeCurrent() + 60;
+   if(!HistorySelect(0, to)) return false;
 
    PositionOpenInfo cache[];
    BuildOpenPriceCache(cache);
@@ -2120,6 +2157,7 @@ bool SyncHistoryDeals()
    int total_deals = HistoryDealsTotal();
    string deals_json = "";
    int count = 0;
+   int missing_open_info = 0;
 
    for(int i = total_deals - 1; i >= 0; i--)
    {
@@ -2133,7 +2171,10 @@ bool SyncHistoryDeals()
       ulong  position_ticket = (ulong)HistoryDealGetInteger(deal_ticket, DEAL_POSITION_ID);
       string sym             = Canonical(HistoryDealGetString(deal_ticket, DEAL_SYMBOL));
       long   type            = HistoryDealGetInteger(deal_ticket, DEAL_TYPE);
-      string side            = (type == DEAL_TYPE_BUY) ? "BUY" : "SELL";
+
+      // DEAL_TYPE is the direction of the closing transaction; the closed
+      // position had the opposite direction unless its entry deal is found.
+      string side = (type == DEAL_TYPE_BUY) ? "SELL" : "BUY";
 
       double vol         = HistoryDealGetDouble(deal_ticket, DEAL_VOLUME);
       double close_price = HistoryDealGetDouble(deal_ticket, DEAL_PRICE);
@@ -2146,12 +2187,20 @@ bool SyncHistoryDeals()
 
       double open_price = close_price;
       long   open_time  = close_time;
+      double cached_price;
+      long cached_time;
+      long cached_type;
 
-      double cached_price; long cached_time;
-      if(FindOpenPrice(cache, position_ticket, cached_price, cached_time))
+      if(FindOpenPrice(cache, position_ticket, deal_ticket,
+                       cached_price, cached_time, cached_type))
       {
          open_price = cached_price;
          open_time  = cached_time;
+         side = (cached_type == DEAL_TYPE_BUY) ? "BUY" : "SELL";
+      }
+      else
+      {
+         missing_open_info++;
       }
 
       string item = StringFormat(
@@ -2175,6 +2224,10 @@ bool SyncHistoryDeals()
    }
 
    if(deals_json == "") return true;
+
+   if(missing_open_info > 0)
+      PrintFormat("History sync: %d closing deals have no matching entry deal; entry price/time are estimates.",
+                  missing_open_info);
 
    string body = StringFormat(
       "{\"account_number\":%I64d,\"ea_id\":\"%s\",\"magic\":%I64d,\"deals\":[%s]}",
