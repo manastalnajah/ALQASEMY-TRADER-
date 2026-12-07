@@ -53,3 +53,18 @@ def test_invalid_strategy_protection_fails_closed():
     manager = FakeManager({"smart_limits": {"decision": "SELL_LIMIT", "sl": -1}})
     result = evaluate_named_strategy_consensus(manager, {}, ("smart_limits",))
     assert not result.approved and result.reason == "invalid_sl:smart_limits"
+
+
+
+def test_collects_all_strategy_votes_after_first_hold_for_diagnostics():
+    manager = FakeManager({
+        "golden_setup": {"decision": "HOLD", "message": "trend not confirmed"},
+        "rsi_reversion": {"decision": "SELL", "message": "oversold reversal"},
+    })
+    result = evaluate_named_strategy_consensus(
+        manager, {"symbol": "EURUSD"}, ("golden_setup", "rsi_reversion")
+    )
+    assert not result.approved
+    assert result.reason == "strategy_veto:golden_setup"
+    assert manager.called == ["golden_setup", "rsi_reversion"]
+    assert set(result.results) == {"golden_setup", "rsi_reversion"}
