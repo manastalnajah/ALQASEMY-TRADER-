@@ -1840,6 +1840,12 @@ string BuildCandleArray(string symbol, ENUM_TIMEFRAMES timeframe,
       // Never turn an invalid/future watermark into shift=0: that would
       // silently sync only the currently forming candle.
       if(shift < 0) return "";
+      // last_backend_time is the latest CLOSED candle. Include every bar
+      // newer than that watermark as well: in particular, the bar at
+      // shift-1 may have been sent as is_closed=false on the previous sync
+      // and must be resent now as is_closed=true after it closes.
+      // shift+1 deliberately includes positions 0..shift (forming bar,
+      // newly closed bars, and the watermark candle) in series indexing.
       count_request = MathMin(shift + 1, max_count);
       start_pos     = MathMax(0, (shift + 1) - count_request);
    }
