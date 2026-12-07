@@ -18,6 +18,7 @@ Scope: `fix/integration-contracts`, EA v15.5, `trade_history` ingestion.
 3. The opening cache ignored `DEAL_ENTRY_INOUT`, which matters for netting-account reversals.
 4. Backend history persistence omitted the existing `command_id` and `strategy_name` columns and used `ON CONFLICT DO NOTHING`, preventing corrected re-syncs from repairing bad historical values.
 5. The history API model did not accept optional command/strategy attribution fields.
+6. Separate Supabase/PostgREST client logs show the numeric MT5 login being passed into UUID `account_id` filters for `trades`, `risk_configs`, `performance_daily`, and `performance_snapshots` (PostgreSQL SQLSTATE `22P02`). The client must resolve `trading_accounts.id` by `account_number` before querying UUID-scoped tables. That client application is not present in this repository, so this dashboard query defect is documented but not changed here.
 
 ## Changes committed on the working branch
 
