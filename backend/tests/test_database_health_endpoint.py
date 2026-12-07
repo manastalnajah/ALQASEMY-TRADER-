@@ -1,6 +1,7 @@
 def test_health_endpoint_checks_live_database_without_starting_workers(monkeypatch):
     monkeypatch.delenv("ENABLE_TRADING_WORKERS", raising=False)
     monkeypatch.delenv("ENABLE_NEW_TRADE_COMMANDS", raising=False)
+    monkeypatch.delenv("ALLOW_NEW_TRADE_COMMANDS", raising=False)
 
     from fastapi.testclient import TestClient
     from main import app
@@ -14,4 +15,4 @@ def test_health_endpoint_checks_live_database_without_starting_workers(monkeypat
     assert payload["database"] == "connected"
     assert payload["workers_enabled"] is False
     assert payload["workers"] == []
-    assert payload["new_trade_commands_enabled"] is True
+    assert payload["new_trade_commands_enabled"] is False
