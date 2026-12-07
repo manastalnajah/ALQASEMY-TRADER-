@@ -1,6 +1,7 @@
 from app.strategies.base_strategy import BaseStrategy
 from app.strategies.golden_setup import GoldenSetupStrategy
-from app.strategies.smart_limit_strategy import SmartLimitStrategy  # 🚀 تم تعديل اسم الملف هنا ليتطابق تماماً
+from app.strategies.smart_limit_strategy import SmartLimitStrategy
+from app.strategies.rsi_reversal_strategy import RSIReversalStrategy
 from app.logging.logger import system_logger
 
 class StrategyManager:
@@ -10,7 +11,10 @@ class StrategyManager:
             "golden_setup": GoldenSetupStrategy(),
             "smart_limits": SmartLimitStrategy(),
             "smart_limit": SmartLimitStrategy(),
-            "smart_support_&_resistance_limits": SmartLimitStrategy()
+            "smart_support_&_resistance_limits": SmartLimitStrategy(),
+            "rsi_reversion": RSIReversalStrategy(),
+            "rsi_mean_reversion": RSIReversalStrategy(),
+            "rsi": RSIReversalStrategy()
         }
 
     def execute(self, strategy_name: str, market_data: dict):
