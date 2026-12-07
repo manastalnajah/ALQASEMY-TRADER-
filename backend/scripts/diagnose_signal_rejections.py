@@ -20,6 +20,7 @@ from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 from app.services.signal_decision import evaluate_signal_decision
+from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.strategies.strategy_manager import manager as strategy_manager
 from app.config import config
 
@@ -114,6 +115,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "candles_m15": candles_m15, "candles_h1": candles_h1,
             "spread_points": spread_raw, "max_spread_points": float(config.max_spread_points),
         }
+        apply_closed_candle_strategy_context(market, candles_m5, quote_point)
         snapshot = f"{symbol}|M5|{candle_time}"
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
