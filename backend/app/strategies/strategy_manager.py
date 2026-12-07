@@ -2,6 +2,7 @@ from app.strategies.base_strategy import BaseStrategy
 from app.strategies.golden_setup import GoldenSetupStrategy
 from app.strategies.smart_limit_strategy import SmartLimitStrategy
 from app.strategies.rsi_reversal_strategy import RSIReversalStrategy
+from app.strategies.scalping_strategy import ScalpingStrategy
 from app.logging.logger import system_logger
 
 class StrategyManager:
@@ -14,7 +15,9 @@ class StrategyManager:
             "smart_support_&_resistance_limits": SmartLimitStrategy(),
             "rsi_reversion": RSIReversalStrategy(),
             "rsi_mean_reversion": RSIReversalStrategy(),
-            "rsi": RSIReversalStrategy()
+            "rsi": RSIReversalStrategy(),
+            "scalping": ScalpingStrategy(),
+            "scalping_trend": ScalpingStrategy()
         }
 
     def execute(self, strategy_name: str, market_data: dict):
