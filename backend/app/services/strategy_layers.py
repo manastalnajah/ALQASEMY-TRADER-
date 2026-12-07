@@ -51,8 +51,9 @@ def evaluate_strategy_layers(market: dict, structure: dict, quant: dict,
                              snapshot_id: str, candle_time: str) -> list[StrategyVote]:
     """Run regime, structure, momentum, entry and quant independently.
 
-    HOLD is a real abstention and vetoes the complete consensus.
-    All inputs are closed-candle snapshots assembled by strategy_evaluator.
+    Regime, structure and entry are mandatory core votes. Momentum and quant
+    are secondary confirmations: they may abstain, but ready opposing votes
+    still veto in consensus_engine. All inputs are closed-candle snapshots.
     """
     h1 = _frame(market.get("candles_h1", []))
     m15 = _frame(market.get("candles_m15", []))
