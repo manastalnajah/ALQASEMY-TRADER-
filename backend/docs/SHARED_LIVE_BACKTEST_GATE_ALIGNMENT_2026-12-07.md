@@ -91,3 +91,7 @@ This is an experiment, not a declaration of profitability or permission to trade
 ## Comprehensive historical validation request
 
 The final controlled-relaxation revision is `5e1b12605dbe3fc4aaec9368015961c4e473f149`. The current GitHub Actions workflow is configured for a single December 2025 month and its prior run was cancelled when newer commits arrived. Do not report those cancelled results as validation of this revision. The full repository test suite, per-symbol historical signal replay, rejection diagnostics, and MetaQuotes-Demo-profile EURUSD PnL/walk-forward job must run against the final branch revision. GBPUSD PnL remains unavailable until a verified MetaQuotes-Demo GBPUSD contract/cost profile is supplied; do not borrow EURUSD tick-value assumptions. Keep all replay jobs offline and read-only.
+
+## Multi-year replay scaling update
+
+For the 2020–2025 replay, higher-timeframe closed-bar windows are now located with precomputed timestamp arrays and binary search rather than repeatedly filtering every M15/H1 row for every M5 decision. Rejection diagnostics support summary-only JSON plus full per-candle CSV to keep artifacts bounded. CI is configured as independent symbol/year shards for EURUSD and GBPUSD signal/rejection analysis, plus yearly EURUSD PnL/walk-forward shards. The GBPUSD financial simulation is intentionally excluded until a broker-verified GBPUSD contract/cost profile is available.
