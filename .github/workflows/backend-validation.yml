@@ -117,9 +117,14 @@ jobs:
           PY
 
   historical-signal-replay:
-    name: Offline historical consensus replay (EURUSD / GBPUSD)
+    name: Signal replay ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        symbol: [EURUSD, GBPUSD]
+        year: [2020, 2021, 2022, 2023, 2024, 2025]
     defaults:
       run:
         working-directory: backend
@@ -134,27 +139,34 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Run repository-only historical signal replay
+      - name: Run yearly repository-only historical signal replay
         env:
           PYTHONPATH: .
+          SYMBOL: ${{ matrix.symbol }}
+          YEAR: ${{ matrix.year }}
         run: |
+          NEXT_YEAR=$((YEAR + 1))
           python scripts/run_repository_signal_replay.py \
-            --symbols EURUSD,GBPUSD \
-            --start 2025-12-01T00:00:00Z \
-            --end 2026-01-01T00:00:00Z
-      - name: Upload isolated historical reports
+            --symbols "$SYMBOL" \
+            --start "${YEAR}-01-01T00:00:00Z" \
+            --end "${NEXT_YEAR}-01-01T00:00:00Z"
+      - name: Upload yearly signal report
         uses: actions/upload-artifact@v4
         with:
-          name: local-historical-signal-reports
-          path: reports/local_historical_backtests/*.json
+          name: historical-signal-${{ matrix.symbol }}-${{ matrix.year }}
+          path: reports/local_historical_backtests/${{ matrix.symbol }}_SIGNAL_ONLY_*.json
           if-no-files-found: error
-          retention-days: 30
-
+          retention-days: 90
 
   historical-rejection-diagnostic:
-    name: Historical rejection diagnostics (three core layers + optional confirmations)
+    name: Rejection diagnostics ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        symbol: [EURUSD, GBPUSD]
+        year: [2020, 2021, 2022, 2023, 2024, 2025]
     defaults:
       run:
         working-directory: backend
@@ -169,35 +181,42 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Replay exact production signal gate on repository Dukascopy data
+      - name: Replay shared live gate and attribute every rejection
         env:
           PYTHONPATH: .
           ENABLED_STRATEGIES: golden_setup
           ALLOW_GOLDEN_SETUP: "true"
           ALLOW_SMART_LIMITS: "false"
           ALLOW_SCALPING: "false"
+          SYMBOL: ${{ matrix.symbol }}
+          YEAR: ${{ matrix.year }}
         run: |
+          NEXT_YEAR=$((YEAR + 1))
           python scripts/diagnose_signal_rejections.py \
             --data-dir ../data/dukascopy \
-            --symbols EURUSD,GBPUSD \
-            --start 2025-12-01T00:00:00Z \
-            --end 2026-01-01T00:00:00Z \
-            --output-dir reports/local_historical_backtests
-      - name: Upload per-symbol JSON and CSV rejection reports
+            --symbols "$SYMBOL" \
+            --start "${YEAR}-01-01T00:00:00Z" \
+            --end "${NEXT_YEAR}-01-01T00:00:00Z" \
+            --output-dir reports/local_historical_backtests \
+            --summary-only
+      - name: Upload yearly rejection summary and per-candle CSV
         uses: actions/upload-artifact@v4
         with:
-          name: historical-rejection-diagnostics
+          name: rejection-diagnostics-${{ matrix.symbol }}-${{ matrix.year }}
           path: |
-            backend/reports/local_historical_backtests/*REJECTION_DIAGNOSTICS*.json
-            backend/reports/local_historical_backtests/*REJECTION_DIAGNOSTICS*.csv
+            reports/local_historical_backtests/${{ matrix.symbol }}_REJECTION_DIAGNOSTICS_*.json
+            reports/local_historical_backtests/${{ matrix.symbol }}_REJECTION_DIAGNOSTICS_*.csv
           if-no-files-found: error
-          retention-days: 30
-
+          retention-days: 90
 
   historical-metaquotes-pnl-baseline:
-    name: MetaQuotes-Demo EURUSD PnL baseline with observed variable spread
+    name: MetaQuotes-Demo EURUSD PnL ${{ matrix.year }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2020, 2021, 2022, 2023, 2024, 2025]
     defaults:
       run:
         working-directory: backend
@@ -223,7 +242,7 @@ jobs:
             "account_type": "DEMO",
             "account_currency": "USD",
             "leverage": 100,
-            "symbol_spec_source": "last EA v15.5-synced symbol_specs snapshot, 2026-10-13",
+            "symbol_spec_source": "EA v15.5-synced symbol_specs snapshot, 2026-10-13",
             "execution_cost_scenario": "observed variable BID/ASK spread; zero commission and zero slippage baseline only",
             "symbols": {
               "EURUSD": {
@@ -240,24 +259,25 @@ jobs:
             }
           }
           JSON
-          cat /tmp/metaquotes_demo_eurusd_profile.json
-      - name: Run EURUSD historical PnL baseline
+      - name: Run yearly EURUSD PnL and walk-forward replay
         env:
           PYTHONPATH: .
+          YEAR: ${{ matrix.year }}
         run: |
+          NEXT_YEAR=$((YEAR + 1))
           python scripts/run_repository_historical_backtest.py \
             --symbols EURUSD \
-            --start 2025-12-01T00:00:00Z \
-            --end 2026-01-01T00:00:00Z \
+            --start "${YEAR}-01-01T00:00:00Z" \
+            --end "${NEXT_YEAR}-01-01T00:00:00Z" \
             --profile-json /tmp/metaquotes_demo_eurusd_profile.json \
             --initial-balance 10000 \
-            --train-size 2000 \
-            --test-size 500 \
+            --train-size 8000 \
+            --test-size 2000 \
             --output-dir reports/local_historical_backtests
-      - name: Upload MetaQuotes-Demo baseline report
+      - name: Upload yearly MetaQuotes-Demo EURUSD report
         uses: actions/upload-artifact@v4
         with:
-          name: metaquotes-demo-eurusd-pnl-baseline
-          path: backend/reports/local_historical_backtests/EURUSD_M5_LOCAL_20251201_20260101.json
+          name: metaquotes-demo-eurusd-pnl-${{ matrix.year }}
+          path: reports/local_historical_backtests/EURUSD_M5_LOCAL_*.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
