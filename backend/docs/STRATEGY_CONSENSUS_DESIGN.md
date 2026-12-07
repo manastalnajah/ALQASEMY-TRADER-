@@ -43,3 +43,26 @@ for compatibility, but are no longer selected by this automated evaluator.
 No backtest, broker execution test, MT5 terminal test, or live trading result is
 claimed. The next required work is realistic historical validation, symbol-aware
 spread/tick/contract risk verification, and Demo execution tests.
+
+
+## Phase 3 — named strategy integration
+
+The evaluator now runs the explicitly configured named strategies through
+`StrategyManager` after the five analytical layers approve. Every configured
+strategy must return the same directional side; HOLD, exceptions, invalid
+protective prices, missing strategy registrations, or conflicting directions
+veto command creation. Pending-order decisions are normalized to their
+direction for consensus while retaining the unanimous pending order type for
+execution.
+
+Registered production candidates include Golden Setup, Smart Limits, and RSI
+Reversion. Smart Limits remains gated by `ALLOW_SMART_LIMITS`; Golden Setup
+remains gated by `ALLOW_GOLDEN_SETUP`. The default enabled list is Golden
+Setup only, matching the current conservative activation state. RSI Reversion
+must be explicitly enabled in `ENABLED_STRATEGIES`; the MA Crossover test
+implementation is intentionally not registered as a production strategy.
+Scalping remains disabled unless explicitly configured and allowed.
+
+Golden Setup now evaluates the newest stored closed candle (not the prior
+closed candle) and the evaluator loads enough M5 history for its configured
+EMA period. This does not assert profitability or authorize live trading.
