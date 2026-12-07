@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Mapping
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -181,12 +182,19 @@ def build_consensus_signals(
     h1 = validate_closed_bars(h1_rows, "H1")
     quant = QuantAnalyzer()
     structure_engine = MarketStructureEngine(quant)
+    # Precompute sorted close-time arrays once. Re-filtering every higher-timeframe
+    # dataframe for every M5 candle made multi-year replay quadratic in row count.
+    m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
+    h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
     signals = [None] * len(m5)
     for i in range(len(m5)):
         current = m5.iloc[i]
         decision_time = current["close_time"]
-        closed_m15 = m15[m15["close_time"] <= decision_time].tail(LIVE_M15_CANDLE_LIMIT)
-        closed_h1 = h1[h1["close_time"] <= decision_time].tail(LIVE_H1_CANDLE_LIMIT)
+        decision_ns = decision_time.to_datetime64()
+        m15_end = int(np.searchsorted(m15_close_times, decision_ns, side="right"))
+        h1_end = int(np.searchsorted(h1_close_times, decision_ns, side="right"))
+        closed_m15 = m15.iloc[max(0, m15_end - LIVE_M15_CANDLE_LIMIT):m15_end]
+        closed_h1 = h1.iloc[max(0, h1_end - LIVE_H1_CANDLE_LIMIT):h1_end]
         window_m5 = m5.iloc[max(0, i - LIVE_M5_CANDLE_LIMIT + 1):i + 1]
         if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
             continue
