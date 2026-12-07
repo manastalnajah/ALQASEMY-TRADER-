@@ -3,8 +3,8 @@ import pandas as pd
 from scripts.diagnose_signal_rejections import _production_closed_windows
 
 
-def _frame(count: int, minutes: int) -> pd.DataFrame:
-    opened = pd.date_range("2025-12-01T00:00:00Z", periods=count, freq=f"{minutes}min")
+def _frame(count: int, minutes: int, *, start: str = "2025-12-01T00:00:00Z") -> pd.DataFrame:
+    opened = pd.date_range(start, periods=count, freq=f"{minutes}min")
     return pd.DataFrame({
         "open_time": opened,
         "close_time": opened + pd.Timedelta(minutes=minutes),
@@ -14,7 +14,7 @@ def _frame(count: int, minutes: int) -> pd.DataFrame:
 def test_diagnostic_windows_match_live_closed_candle_limits():
     m5 = _frame(300, 5)
     m15 = _frame(150, 15)
-    h1 = _frame(150, 60)
+    h1 = _frame(150, 60, start="2025-11-26T20:00:00Z")
     decision_time = m5.iloc[-1]["close_time"]
 
     window_m5, closed_m15, closed_h1 = _production_closed_windows(
