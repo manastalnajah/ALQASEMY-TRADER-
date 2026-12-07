@@ -7,7 +7,7 @@ class ScalpingStrategy(BaseStrategy):
 
     def analyze(self, market_data: dict):
         # Kept for compatibility but disabled by default in production config.
-        price = market_data.get("close")
+        price = market_data.get("strategy_close", market_data.get("close"))
         ma = market_data.get("ma_14")
         prev_price = market_data.get("close_prev")
         prev_ma = market_data.get("ma_14_prev")
