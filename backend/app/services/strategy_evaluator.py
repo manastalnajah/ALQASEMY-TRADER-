@@ -17,6 +17,7 @@ from app.services.quant_analyzer import QuantAnalyzer
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.strategy_layers import evaluate_strategy_layers
 from app.services.consensus_engine import evaluate_consensus
+from app.services.named_strategy_consensus import evaluate_named_strategy_consensus
 from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
 
 quant_analyzer = QuantAnalyzer()
@@ -105,7 +106,7 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         rows_m5 = (await db.execute(text("""
             SELECT open_time, open, high, low, close, volume 
             FROM candles WHERE symbol_name = :sym AND timeframe = :tf AND is_closed = true
-            ORDER BY open_time DESC LIMIT 150
+            ORDER BY open_time DESC LIMIT 250
         """), {"sym": symbol, "tf": timeframe})).mappings().all()
         candles_list = [dict(r) for r in rows_m5][::-1]
         market_data["candles"] = candles_list
@@ -132,7 +133,8 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         else:
             market_data["support"], market_data["resistance"] = 0.0, 0.0
         
-        market_data["point"] = _safe_float(market_data.get("tick_size"), 0.00001)
+        # point is the broker point size; tick_size is a separate contract property.
+        market_data["point"] = _safe_float(market_data.get("point"), 0.0)
 
     except Exception as e:
         system_logger.error(f"❌ Error preparing historical data for {symbol}: {e}")
@@ -223,9 +225,50 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
                 "snapshot_id": snapshot_id,
             }
 
+        # Named strategies are part of the same decision gate, not a side path.
+        configured_names = tuple(getattr(config, "enabled_strategies", ()))
+        active_names = tuple(
+            name for name in configured_names
+            if not (name in {"golden", "golden_setup"} and not config.allow_golden_setup)
+            and not (name in {"smart_limit", "smart_limits", "smart_support_&_resistance_limits"}
+                     and not config.allow_smart_limits)
+            and not (name in {"scalping", "scalping_trend"} and not config.allow_scalping)
+        )
+        named_consensus = evaluate_named_strategy_consensus(
+            strategy_manager, market_data, active_names
+        )
+        if not named_consensus.approved:
+            system_logger.info(
+                "NAMED STRATEGY VETO [%s] | reason=%s | votes=%s",
+                symbol, named_consensus.reason,
+                {name: (result.get("decision") or result.get("signal") or "HOLD")
+                 for name, result in named_consensus.results.items()},
+            )
+            return {
+                "status": "blocked",
+                "decision": "HOLD",
+                "message": named_consensus.reason,
+                "layer_votes": {vote.layer: vote.direction for vote in consensus.votes},
+                "strategy_votes": named_consensus.results,
+                "snapshot_id": snapshot_id,
+            }
+
         final_decision = consensus.direction
-        final_result = {}
-        executed_strategy = "consensus_v1"
+        if named_consensus.direction != final_decision:
+            return {
+                "status": "blocked", "decision": "HOLD",
+                "message": "named_strategy_consensus_mismatch",
+                "layer_direction": final_decision,
+                "strategy_direction": named_consensus.direction,
+                "snapshot_id": snapshot_id,
+            }
+        final_result = next(
+            (result for result in named_consensus.results.values()
+             if any(key in result for key in ("entry_price", "sl", "tp"))),
+            {},
+        )
+        execution_order_type = named_consensus.order_type or final_decision
+        executed_strategy = "consensus_v1+" + "+".join(active_names)
 
         # ==================================================
         # 🎯 مرحلة بناء الأمر وإرساله
@@ -251,9 +294,9 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         if calculated_lot_size <= 0: return {"status": "blocked", "decision": "HOLD", "message": "Risk block: Lot <= 0"}
 
         command = schemas.CommandCreate(
-            symbol=symbol, order_type=final_decision, lot_size=calculated_lot_size,
+            symbol=symbol, order_type=execution_order_type, lot_size=calculated_lot_size,
             entry_price=entry, stop_loss=sl, take_profit=tp, strategy_name=executed_strategy,
-            signal_key=f"{symbol}|{executed_strategy}|{timeframe}|{candle_key}|{final_decision}",
+            signal_key=f"{symbol}|{executed_strategy}|{timeframe}|{candle_key}|{execution_order_type}",
             ea_id=str(market_data.get("ea_id") or ""),
             account_number=int(market_data.get("account_number")) if market_data.get("account_number") else None
         )
