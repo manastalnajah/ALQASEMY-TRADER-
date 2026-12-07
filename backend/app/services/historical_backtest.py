@@ -237,7 +237,8 @@ def build_consensus_signals(
 async def run_symbol_historical_report(
     db: AsyncSession, *, symbol: str, start: datetime, end: datetime,
     costs: Mapping[str, float], initial_balance: float = 10000.0,
-    risk_pct: float = 0.5, train_size: int = 2000, test_size: int = 500,
+    risk_pct: float | None = None, train_size: int = 2000, test_size: int = 500,
+    daily_loss_limit_pct: float | None = None, max_drawdown_pct: float | None = None,
 ):
     """Run one isolated symbol/date report and chronological walk-forward folds.
 
@@ -245,6 +246,15 @@ async def run_symbol_historical_report(
     The database candle table contains MT5 OHLC but no historical bid/ask stream;
     spread_price is therefore an explicit conservative assumption, not observed data.
     """
+    from app.config import config as live_settings
+
+    risk_pct = float(live_settings.risk_per_trade_pct if risk_pct is None else risk_pct)
+    daily_loss_limit_pct = float(
+        live_settings.max_daily_loss_pct if daily_loss_limit_pct is None else daily_loss_limit_pct
+    )
+    max_drawdown_pct = float(
+        live_settings.max_drawdown_pct if max_drawdown_pct is None else max_drawdown_pct
+    )
     symbol = symbol.upper().strip()
     if not symbol or start >= end:
         raise ValueError("symbol and valid date range are required")
@@ -321,6 +331,8 @@ async def run_symbol_historical_report(
         volume_step=float(specs["volume_step"]), max_volume=float(specs["volume_max"]),
         spread=float(costs["spread_price"]), slippage=float(costs["slippage_price"]),
         commission_per_lot_round_turn=float(costs["commission_per_lot_round_turn"]),
+        daily_loss_limit_pct=daily_loss_limit_pct,
+        max_drawdown_pct=max_drawdown_pct,
     )
     full = run_backtest(bars, signals, cfg)
     folds = []
@@ -343,6 +355,12 @@ async def run_symbol_historical_report(
                  "h1_bars": len(rows["H1"]), "source": data_source},
         "contract_specs": dict(specs),
         "cost_assumptions": dict(costs),
+        "risk": {
+            "initial_balance": initial_balance,
+            "risk_pct_per_trade": risk_pct,
+            "daily_loss_limit_pct": daily_loss_limit_pct,
+            "max_drawdown_pct": max_drawdown_pct,
+        },
         "full_period": {"metrics": full.metrics, "trades": list(full.trades),
                         "equity_curve": list(full.equity_curve)},
         "walk_forward": {"fold_count": len(folds), "folds": folds},
