@@ -1,4 +1,4 @@
-"""Historical MT5-candle replay using the production five-layer consensus.
+"""Historical MT5-candle replay using the complete shared live decision gate.
 
 This module is read-only: it loads closed OHLC bars and symbol contract specs,
 replays signals on expanding prefixes, and never creates trading commands.
