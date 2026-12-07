@@ -15,9 +15,7 @@ from app.config import config
 # 🚀 استدعاء المحركات المؤسسية
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.market_structure_engine import MarketStructureEngine
-from app.services.strategy_layers import evaluate_strategy_layers
-from app.services.consensus_engine import evaluate_consensus
-from app.services.named_strategy_consensus import evaluate_named_strategy_consensus
+from app.services.signal_decision import evaluate_signal_decision
 from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
 
 quant_analyzer = QuantAnalyzer()
@@ -202,66 +200,30 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 350.0))
         snapshot_id = f"{symbol}|{timeframe}|{candle_time}"
 
-        # Every analytical layer receives this exact closed-candle snapshot.
-        votes = evaluate_strategy_layers(
-            market=market_data,
-            structure=structure_report,
-            quant=quant_report,
-            snapshot_id=snapshot_id,
-            candle_time=candle_time,
+        # Shared fail-closed gate is also used by historical diagnostic replay.
+        decision = evaluate_signal_decision(
+            market_data, structure_report, quant_report, snapshot_id, candle_time,
+            strategy_manager=strategy_manager, settings=config,
         )
-        consensus = evaluate_consensus(votes)
-        if not consensus.approved:
+        votes = decision["votes"]
+        consensus = decision["consensus"]
+        active_names = decision["active_strategies"]
+        named_consensus = decision["named_consensus"]
+        if not decision["approved"]:
             system_logger.info(
-                "CONSENSUS VETO [%s] | reason=%s | votes=%s",
-                symbol, consensus.reason,
-                {vote.layer: vote.direction for vote in consensus.votes},
+                "SIGNAL DECISION VETO [%s] | stage=%s | reason=%s",
+                symbol, decision["stage"], decision["reason"],
             )
-            return {
-                "status": "blocked",
-                "decision": "HOLD",
-                "message": consensus.reason,
-                "votes": {vote.layer: vote.direction for vote in consensus.votes},
-                "snapshot_id": snapshot_id,
-            }
-
-        # Named strategies are part of the same decision gate, not a side path.
-        configured_names = tuple(getattr(config, "enabled_strategies", ()))
-        active_names = tuple(
-            name for name in configured_names
-            if not (name in {"golden", "golden_setup"} and not config.allow_golden_setup)
-            and not (name in {"smart_limit", "smart_limits", "smart_support_&_resistance_limits"}
-                     and not config.allow_smart_limits)
-            and not (name in {"scalping", "scalping_trend"} and not config.allow_scalping)
-        )
-        named_consensus = evaluate_named_strategy_consensus(
-            strategy_manager, market_data, active_names
-        )
-        if not named_consensus.approved:
-            system_logger.info(
-                "NAMED STRATEGY VETO [%s] | reason=%s | votes=%s",
-                symbol, named_consensus.reason,
-                {name: (result.get("decision") or result.get("signal") or "HOLD")
-                 for name, result in named_consensus.results.items()},
-            )
-            return {
-                "status": "blocked",
-                "decision": "HOLD",
-                "message": named_consensus.reason,
-                "layer_votes": {vote.layer: vote.direction for vote in consensus.votes},
-                "strategy_votes": named_consensus.results,
-                "snapshot_id": snapshot_id,
-            }
-
-        final_decision = consensus.direction
-        if named_consensus.direction != final_decision:
-            return {
+            payload = {
                 "status": "blocked", "decision": "HOLD",
-                "message": "named_strategy_consensus_mismatch",
-                "layer_direction": final_decision,
-                "strategy_direction": named_consensus.direction,
-                "snapshot_id": snapshot_id,
+                "message": decision["reason"], "snapshot_id": snapshot_id,
+                "layer_votes": {vote.layer: vote.direction for vote in votes},
+                "strategy_votes": decision["strategy_votes"],
+                "decision_stage": decision["stage"],
             }
+            return payload
+
+        final_decision = decision["direction"]
         final_result = next(
             (result for result in named_consensus.results.values()
              if any(key in result for key in ("entry_price", "sl", "tp"))),
