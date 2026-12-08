@@ -107,105 +107,172 @@ def _metrics(trades, curve, initial, final):
       "return_pct":(final/initial-1)*100}
 
 def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], config: BacktestConfig|None=None) -> BacktestResult:
-    """signals[i] is known after bar i closes; entry occurs at bar i+1 open.
-    Each signal needs direction, stop_distance and target_distance in price units.
+    """Signals are known after bar close; entries fill at the following bar open.
+
+    Open positions are marked to market on each bar's executable close side.
+    Daily-loss and maximum-drawdown limits block new entries; they do not
+    forcibly liquidate an existing position (its SL/TP/end-of-data rules remain).
     """
-    c=config or BacktestConfig(); _validate(c); has_bid_ask = _bars(bars)
-    if len(signals)!=len(bars): raise ValueError("signals length must equal bars length")
-    equity=c.initial_balance; trades=[]; curve=[{"time":str(bars[0].get("time",0)),"equity":equity}]
-    pos=None; half=c.spread/2
-    day_key=None; day_start_equity=equity; high_water_equity=equity
-    daily_halted=False; max_drawdown_halted=False; daily_halt_days=0
-    for i,b in enumerate(bars):
-        stamp=str(b.get("time",i))
+    c=config or BacktestConfig()
+    _validate(c)
+    has_bid_ask = _bars(bars)
+    if len(signals) != len(bars):
+        raise ValueError("signals length must equal bars length")
+
+    equity = c.initial_balance  # realized balance
+    trades = []
+    pos = None
+    half = c.spread / 2
+    day_key = None
+    day_start_equity = equity
+    high_water_equity = equity
+    daily_halted = False
+    max_drawdown_halted = False
+    daily_halt_days = 0
+    curve = [{"time": str(bars[0].get("time", 0)), "equity": equity,
+              "balance": equity, "unrealized_pnl": 0.0,
+              "daily_loss_pct": 0.0, "drawdown_pct": 0.0,
+              "daily_halted": False, "max_drawdown_halted": False}]
+
+    def marked_pnl(position, bar, at_open=False):
+        if position is None:
+            return 0.0
+        suffix = "open" if at_open else "close"
+        side = position["direction"]
+        if has_bid_ask:
+            mark = float(bar[f"bid_{suffix}"]) if side == "BUY" else float(bar[f"ask_{suffix}"])
+        else:
+            mid = float(bar[suffix])
+            mark = mid - half if side == "BUY" else mid + half
+        move = mark - position["entry"] if side == "BUY" else position["entry"] - mark
+        return move / c.tick_size * c.tick_value * position["volume"]
+
+    for i, b in enumerate(bars):
+        stamp = str(b.get("time", i))
         current_day = stamp[:10] if len(stamp) >= 10 and stamp[4:5] == "-" else "UNKNOWN"
+
         if current_day != day_key:
-            day_key=current_day
-            day_start_equity=equity
-            daily_halted=False
+            day_key = current_day
+            # Establish the UTC-day baseline at this bar's executable open,
+            # including any overnight floating PnL on an existing position.
+            day_start_equity = equity + marked_pnl(pos, b, at_open=True)
+            daily_halted = False
+
         if pos is not None:
             if has_bid_ask:
-                if pos["direction"]=="BUY":
-                    stop=float(b["bid_low"]) <= pos["sl"]; target=float(b["bid_high"]) >= pos["tp"]
+                if pos["direction"] == "BUY":
+                    stop = float(b["bid_low"]) <= pos["sl"]
+                    target = float(b["bid_high"]) >= pos["tp"]
                 else:
-                    stop=float(b["ask_high"]) >= pos["sl"]; target=float(b["ask_low"]) <= pos["tp"]
-            elif pos["direction"]=="BUY":
-                stop=float(b["low"])-half <= pos["sl"]; target=float(b["high"])-half >= pos["tp"]
+                    stop = float(b["ask_high"]) >= pos["sl"]
+                    target = float(b["ask_low"]) <= pos["tp"]
+            elif pos["direction"] == "BUY":
+                stop = float(b["low"]) - half <= pos["sl"]
+                target = float(b["high"]) - half >= pos["tp"]
             else:
-                stop=float(b["high"])+half >= pos["sl"]; target=float(b["low"])+half <= pos["tp"]
-            reason=level=None
-            if stop: reason,level="stop_loss",pos["sl"]
-            elif target: reason,level="take_profit",pos["tp"]
-            elif i==len(bars)-1: reason,level="end_of_data",float(b["close"])
+                stop = float(b["high"]) + half >= pos["sl"]
+                target = float(b["low"]) + half <= pos["tp"]
+
+            reason = level = None
+            if stop:
+                reason, level = "stop_loss", pos["sl"]
+            elif target:
+                reason, level = "take_profit", pos["tp"]
+            elif i == len(bars) - 1:
+                reason, level = "end_of_data", float(b["close"])
+
             if reason:
-                side=pos["direction"]
+                side = pos["direction"]
                 if reason == "end_of_data":
                     if has_bid_ask:
-                        fill=float(b["bid_close"])-c.slippage if side=="BUY" else float(b["ask_close"])+c.slippage
+                        fill = float(b["bid_close"]) - c.slippage if side == "BUY" else float(b["ask_close"]) + c.slippage
                     else:
-                        fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
-                else:
-                    # Stop-market orders can gap through their trigger. Use the
-                    # executable side's bar open when it is already beyond SL;
-                    # otherwise fill at the stop. Quote-side OHLC already
-                    # includes spread, so do not charge it a second time.
-                    if reason == "stop_loss":
-                        if has_bid_ask:
-                            executable_open = float(b["bid_open"]) if side == "BUY" else float(b["ask_open"])
-                        else:
-                            executable_open = float(b["open"]) - half if side == "BUY" else float(b["open"]) + half
-                        if side == "BUY":
-                            base_fill = min(level, executable_open)
-                            fill = base_fill - c.slippage
-                        else:
-                            base_fill = max(level, executable_open)
-                            fill = base_fill + c.slippage
-                    else:
-                        # Take-profit is modeled as a resting limit at its price.
-                        fill=level-c.slippage if side=="BUY" else level+c.slippage
-                move=fill-pos["entry"] if side=="BUY" else pos["entry"]-fill
-                gross=move/c.tick_size*c.tick_value*pos["volume"]
-                commission=c.commission_per_lot_round_turn*pos["volume"]
-                net=gross-commission; equity+=net
-                trades.append({**pos,"exit_time":stamp,"exit_price":fill,"exit_reason":reason,
-                  "gross_pnl":gross,"commission":commission,"net_pnl":net,"equity_after":equity})
-                high_water_equity=max(high_water_equity,equity)
-                daily_loss_pct=max(0.0, (day_start_equity-equity)/day_start_equity*100.0) if day_start_equity > 0 else 100.0
-                drawdown_pct=max(0.0, (high_water_equity-equity)/high_water_equity*100.0) if high_water_equity > 0 else 100.0
-                if daily_loss_pct >= c.daily_loss_limit_pct and not daily_halted:
-                    daily_halted=True
-                    daily_halt_days+=1
-                if drawdown_pct >= c.max_drawdown_pct:
-                    max_drawdown_halted=True
-                pos=None
-        if (pos is None and not daily_halted and not max_drawdown_halted
-                and i<len(bars)-1 and signals[i] is not None and len(trades)<c.max_trades):
-            s=signals[i]; direction=str(s.get("direction","")).upper()
-            if direction in ("BUY","SELL"):
-                sd=float(s.get("stop_distance",0)); td=float(s.get("target_distance",0))
-                if _valid(sd) and _valid(td):
-                    nb=bars[i+1]
+                        fill = level - half - c.slippage if side == "BUY" else level + half + c.slippage
+                elif reason == "stop_loss":
                     if has_bid_ask:
-                        entry=float(nb["ask_open"])+c.slippage if direction=="BUY" else float(nb["bid_open"])-c.slippage
+                        executable_open = float(b["bid_open"]) if side == "BUY" else float(b["ask_open"])
                     else:
-                        mid=float(nb["open"])
-                        entry=mid+half+c.slippage if direction=="BUY" else mid-half-c.slippage
-                    sl=entry-sd if direction=="BUY" else entry+sd
-                    tp=entry+td if direction=="BUY" else entry-td
-                    vol=_volume(equity,sd,c)
-                    if vol>0 and min(entry,sl,tp)>0:
-                        pos={"direction":direction,"signal_time":stamp,"entry_time":str(nb.get("time",i+1)),
-                             "entry":entry,"sl":sl,"tp":tp,"volume":vol}
-        curve.append({"time":stamp,"equity":equity})
-    metrics=_metrics(trades,curve,c.initial_balance,equity)
+                        executable_open = float(b["open"]) - half if side == "BUY" else float(b["open"]) + half
+                    if side == "BUY":
+                        fill = min(level, executable_open) - c.slippage
+                    else:
+                        fill = max(level, executable_open) + c.slippage
+                else:
+                    # TP is a resting limit fill at its price; retain the
+                    # configured conservative adverse execution adjustment.
+                    fill = level - c.slippage if side == "BUY" else level + c.slippage
+
+                move = fill - pos["entry"] if side == "BUY" else pos["entry"] - fill
+                gross = move / c.tick_size * c.tick_value * pos["volume"]
+                commission = c.commission_per_lot_round_turn * pos["volume"]
+                net = gross - commission
+                equity += net
+                trades.append({**pos, "exit_time": stamp, "exit_price": fill,
+                    "exit_reason": reason, "gross_pnl": gross,
+                    "commission": commission, "net_pnl": net, "equity_after": equity})
+                pos = None
+
+        # Mark remaining exposure to the executable close. This includes
+        # floating losses/profits in the curve and both protection thresholds.
+        unrealized = marked_pnl(pos, b, at_open=False)
+        marked_equity = equity + unrealized
+        high_water_equity = max(high_water_equity, marked_equity)
+        daily_loss_pct = (
+            max(0.0, (day_start_equity - marked_equity) / day_start_equity * 100.0)
+            if day_start_equity > 0 else 100.0
+        )
+        drawdown_pct = (
+            max(0.0, (high_water_equity - marked_equity) / high_water_equity * 100.0)
+            if high_water_equity > 0 else 100.0
+        )
+        if daily_loss_pct >= c.daily_loss_limit_pct and not daily_halted:
+            daily_halted = True
+            daily_halt_days += 1
+        if drawdown_pct >= c.max_drawdown_pct:
+            max_drawdown_halted = True
+
+        curve.append({
+            "time": stamp, "equity": marked_equity, "balance": equity,
+            "unrealized_pnl": unrealized, "daily_loss_pct": daily_loss_pct,
+            "drawdown_pct": drawdown_pct, "daily_halted": daily_halted,
+            "max_drawdown_halted": max_drawdown_halted,
+        })
+
+        if (pos is None and not daily_halted and not max_drawdown_halted
+                and i < len(bars) - 1 and signals[i] is not None
+                and len(trades) < c.max_trades):
+            signal = signals[i]
+            direction = str(signal.get("direction", "")).upper()
+            if direction in ("BUY", "SELL"):
+                stop_distance = float(signal.get("stop_distance", 0))
+                target_distance = float(signal.get("target_distance", 0))
+                if _valid(stop_distance) and _valid(target_distance):
+                    next_bar = bars[i + 1]
+                    if has_bid_ask:
+                        entry = (float(next_bar["ask_open"]) + c.slippage if direction == "BUY"
+                                 else float(next_bar["bid_open"]) - c.slippage)
+                    else:
+                        mid = float(next_bar["open"])
+                        entry = mid + half + c.slippage if direction == "BUY" else mid - half - c.slippage
+                    sl = entry - stop_distance if direction == "BUY" else entry + stop_distance
+                    tp = entry + target_distance if direction == "BUY" else entry - target_distance
+                    volume = _volume(marked_equity, stop_distance, c)
+                    if volume > 0 and min(entry, sl, tp) > 0:
+                        pos = {"direction": direction, "signal_time": stamp,
+                               "entry_time": str(next_bar.get("time", i + 1)),
+                               "entry": entry, "sl": sl, "tp": tp, "volume": volume}
+
+    metrics = _metrics(trades, curve, c.initial_balance, equity)
     metrics.update({
-      "daily_loss_halt_days": daily_halt_days,
-      "max_drawdown_halted": max_drawdown_halted,
-      "daily_loss_limit_pct": c.daily_loss_limit_pct,
-      "max_drawdown_limit_pct": c.max_drawdown_pct,
+        "daily_loss_halt_days": daily_halt_days,
+        "max_drawdown_halted": max_drawdown_halted,
+        "daily_loss_limit_pct": c.daily_loss_limit_pct,
+        "max_drawdown_limit_pct": c.max_drawdown_pct,
+        "mark_to_market": True,
+        "risk_limits_force_liquidation": False,
     })
-    return BacktestResult(c.initial_balance,equity,equity-c.initial_balance,
-      (equity/c.initial_balance-1)*100,tuple(trades),tuple(curve),metrics)
+    return BacktestResult(c.initial_balance, equity, equity - c.initial_balance,
+        (equity / c.initial_balance - 1) * 100, tuple(trades), tuple(curve), metrics)
 
 def walk_forward_splits(length: int, train_size: int, test_size: int, step: int|None=None) -> tuple[dict,...]:
     """Build expanding chronological train/test folds with no overlap."""
