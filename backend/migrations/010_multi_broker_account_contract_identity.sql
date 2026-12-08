@@ -1,29 +1,3 @@
--- Account UUID is canonical for all account-owned state. Legacy rows are
--- backfilled before making the new FK columns mandatory.
-ALTER TABLE open_positions ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE pending_orders ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE position_snapshots ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE position_management_state ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE position_tp_extensions ADD COLUMN IF NOT EXISTS account_id UUID;
-
--- Legacy rows only have account_number. Stop before UUID backfill if a login
--- maps to multiple broker/server accounts; never guess ownership.
-DO $migration_guard$
-BEGIN
-  IF EXISTS (SELECT 1 FROM open_positions p JOIN trading_accounts a USING(account_number)
-             WHERE p.account_id IS NULL GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
-  OR EXISTS (SELECT 1 FROM pending_orders p JOIN trading_accounts a USING(account_number)
-             WHERE p.account_id IS NULL GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
-  OR EXISTS (SELECT 1 FROM position_snapshots p JOIN trading_accounts a USING(account_number)
-             WHERE p.account_id IS NULL GROUP BY p.account_number HAVING COUNT(DISTINCT a.id)>1)
-  OR EXISTS (SELECT 1 FROM position_management_state p JOIN trading_accounts a USING(account_number)
-             WHERE p.account_id IS NULL GROUP BY p.account_number,p.position_ticket HAVING COUNT(DISTINCT a.id)>1)
-  OR EXISTS (SELECT 1 FROM position_tp_extensions p JOIN trading_accounts a USING(account_number)
-             WHERE p.account_id IS NULL GROUP BY p.account_number,p.position_identifier HAVING COUNT(DISTINCT a.id)>1)
-  THEN RAISE EXCEPTION 'Account identity migration blocked: ambiguous account_number rows require manual reconciliation';
-  END IF;
-END $migration_guard$;
-
 -- 010_multi_broker_account_contract_identity.sql
 -- Introduces canonical account scoping and broker/server-specific contracts.
 -- Safe to re-run. Existing accounts are backfilled from their current MT5 server.
@@ -66,6 +40,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_trading_accounts_broker_server_login
     ON trading_accounts (broker_key, server_key, account_number);
 CREATE INDEX IF NOT EXISTS ix_trading_accounts_ea_broker_server
     ON trading_accounts (ea_id, broker_key, server_key);
+
+ALTER TABLE open_positions ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE pending_orders ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE position_snapshots ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE position_management_state ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE position_tp_extensions ADD COLUMN IF NOT EXISTS account_id UUID;
+
+-- Legacy rows only have account_number. Stop before UUID backfill if a login
+-- maps to multiple broker/server accounts; never guess ownership.
+DO $migration_guard$
+BEGIN
+  IF EXISTS (SELECT 1 FROM open_positions p JOIN trading_accounts a USING(account_number)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
+  OR EXISTS (SELECT 1 FROM pending_orders p JOIN trading_accounts a USING(account_number)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
+  OR EXISTS (SELECT 1 FROM position_snapshots p JOIN trading_accounts a USING(account_number)
+             WHERE p.account_id IS NULL GROUP BY p.account_number HAVING COUNT(DISTINCT a.id)>1)
+  OR EXISTS (SELECT 1 FROM position_management_state p JOIN trading_accounts a USING(account_number)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.position_ticket HAVING COUNT(DISTINCT a.id)>1)
+  OR EXISTS (SELECT 1 FROM position_tp_extensions p JOIN trading_accounts a USING(account_number)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.position_identifier HAVING COUNT(DISTINCT a.id)>1)
+  THEN RAISE EXCEPTION 'Account identity migration blocked: ambiguous account_number rows require manual reconciliation';
+  END IF;
+END $migration_guard$;
+
+
 
 
 
