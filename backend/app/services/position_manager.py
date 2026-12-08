@@ -577,6 +577,7 @@ class SmartPositionManager:
                 money=locked_money,
                 volume=volume,
                 symbol=symbol,
+                contract_spec=contract_spec,
             )
             if lock_sl is not None:
                 candidates.append(lock_sl)
