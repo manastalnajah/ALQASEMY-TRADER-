@@ -16,12 +16,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Install PostgreSQL client and age
+      - name: Install PostgreSQL client and GnuPG
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes postgresql-client age
+          sudo apt-get install --yes postgresql-client gnupg
 
       - name: Create, encrypt, and verify database archive
         shell: bash
@@ -38,7 +38,7 @@ jobs:
           WORKDIR="$(mktemp -d)"
           trap 'rm -rf "$WORKDIR"' EXIT
           ARCHIVE="$WORKDIR/alqasemy-trader.dump"
-          ENCRYPTED="$WORKDIR/alqasemy-trader.dump.age"
+          ENCRYPTED="$WORKDIR/alqasemy-trader.dump.gpg"
           PASSPHRASE_FILE="$WORKDIR/backup-passphrase"
 
           printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$PASSPHRASE_FILE"
@@ -73,14 +73,14 @@ jobs:
           cat > "$WORKDIR/backup-manifest.txt" <<EOF
           project=ALQASEMY-TRADER
           created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          format=PostgreSQL custom archive, encrypted with age passphrase mode
+          format=PostgreSQL custom archive, encrypted with GnuPG AES-256 passphrase mode
           contents=database schemas and table data included by pg_dump
           validation=pg_restore --list succeeded before encryption
           storage_objects=not included; Supabase Storage object files require a separate export
           restore_note=restore only into an isolated PostgreSQL/Supabase target after reviewing extensions and roles
           EOF
 
-          cp "$ENCRYPTED" "$GITHUB_WORKSPACE/alqasemy-trader-db-backup.dump.age"
+          cp "$ENCRYPTED" "$GITHUB_WORKSPACE/alqasemy-trader-db-backup.dump.gpg"
           cp "$WORKDIR/SHA256SUMS" "$GITHUB_WORKSPACE/SHA256SUMS"
           cp "$WORKDIR/backup-manifest.txt" "$GITHUB_WORKSPACE/backup-manifest.txt"
 
