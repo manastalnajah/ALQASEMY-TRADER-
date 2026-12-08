@@ -114,3 +114,22 @@ def test_live_feed_namespace_is_independent_from_broker_contract_identity():
     from app.services.broker_contracts import build_feed_key
     assert build_feed_key("mt5","broker-a","live-1") == "mt5:broker-a:live-1"
     assert build_feed_key("dukascopy","research","global") == "dukascopy:research:global"
+
+
+
+def test_ea_publishes_fresh_account_scoped_bid_ask_quotes():
+    from pathlib import Path
+    ea=(Path(__file__).resolve().parents[1]/"ALQASEMY_TRADER_EA_v15.5.0.mq5").read_text(encoding="utf-8")
+    assert "bool SyncMarketQuotes()" in ea
+    assert '"/api/v1/mt5/quotes/sync"' in ea
+    assert '"bid":%.10f,"ask":%.10f' in ea
+    assert "last_quote_sync_time" in ea
+    timer=ea[ea.index("void OnTimer()"):]
+    assert "SyncMarketQuotes()" in timer
+
+
+def test_quote_ingestion_resolves_exact_broker_server_account():
+    source=inspect.getsource(mt5_router.sync_market_quotes)
+    assert "broker_key=:bk AND server_key=:sk" in source
+    assert "account_number=:n AND ea_id=:ea" in source
+    assert "ON CONFLICT (account_id,symbol)" in source

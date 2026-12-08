@@ -259,6 +259,7 @@ datetime last_mgmt_poll       = 0;   // ✅ جديد
 datetime last_sync_step_time  = 0;
 ENUM_SYNC_STEP sync_step      = SYNC_IDLE;
 datetime last_heartbeat_time  = 0;
+datetime last_quote_sync_time = 0;
 datetime last_management      = 0;
 ulong    last_manage_ms       = 0;
 ulong    last_diag_ms         = 0;
@@ -338,6 +339,7 @@ bool SyncPendingOrders();
 bool SyncSymbol(string symbol);
 bool SyncHistoryDeals();
 bool SyncHeartbeatAndAccount();
+bool SyncMarketQuotes();
 bool PerformInitialSync();
 
 void TrackPositions();
@@ -2310,6 +2312,52 @@ bool SyncHeartbeatAndAccount()
    return ok1 && ok2;
 }
 
+bool SyncMarketQuotes()
+{
+   string quotes = "";
+   string symbols[3];
+   symbols[0] = SymbolEUR;
+   symbols[1] = SymbolGBP;
+   symbols[2] = SymbolXAU;
+
+   long login = (long)AccountInfoInteger(ACCOUNT_LOGIN);
+   string broker = EscapeJson(AccountInfoString(ACCOUNT_COMPANY));
+   string server = EscapeJson(AccountInfoString(ACCOUNT_SERVER));
+   string ea_id = EscapeJson(EAId);
+
+   for(int i = 0; i < ArraySize(symbols); i++)
+   {
+      string broker_symbol = symbols[i];
+      if(broker_symbol == "") continue;
+      string canonical = Canonical(broker_symbol);
+
+      bool duplicate = false;
+      for(int j = 0; j < i; j++)
+         if(Canonical(symbols[j]) == canonical) { duplicate = true; break; }
+      if(duplicate) continue;
+
+      if(!SymbolSelect(broker_symbol, true)) continue;
+      MqlTick tick;
+      if(!SymbolInfoTick(broker_symbol, tick)) continue;
+      if(tick.bid <= 0 || tick.ask < tick.bid || tick.time <= 0) continue;
+
+      string item = StringFormat(
+         "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
+         "\"ea_id\":\"%s\",\"symbol\":\"%s\","
+         "\"bid\":%.10f,\"ask\":%.10f,\"quote_time\":\"%s\"}",
+         login, broker, server, ea_id, EscapeJson(canonical),
+         tick.bid, tick.ask, IsoTime(tick.time)
+      );
+      if(quotes != "") quotes += ",";
+      quotes += item;
+   }
+
+   if(quotes == "") return false;
+   string body = StringFormat("{\"quotes\":[%s]}", quotes);
+   string out;
+   return HttpWithRetry("POST", "/api/v1/mt5/quotes/sync", body, out, 1);
+}
+
 bool PerformInitialSync()
 {
    bool critical_failed = false;
@@ -3316,6 +3364,13 @@ void OnTimer()
 
       UpdateDiagnosticsPanel();
       return;
+   }
+
+   if(now - last_quote_sync_time >= 5)
+   {
+      if(!SyncMarketQuotes())
+         LogWarn("Live quote sync failed or no fresh symbol ticks; backend entry gate will remain closed");
+      last_quote_sync_time = now;
    }
 
    if(now - last_sync_step_time >= SyncIntervalSeconds)

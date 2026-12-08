@@ -36,10 +36,11 @@ Execution broker identity and price-source identity are separate dimensions.
 Live MT5 bars use `mt5:<broker_key>:<server_key>`; imported research bars use an
 independent source key such as `dukascopy:research:global`. The exact `feed_key`
 is used consistently by candle ingestion, candle watermarks, strategy windows,
-worker grouping, and position-manager ATR reads. Live quotes remain account-scoped
-by `account_id`; the candle-triggered evaluator also requires a fresh quote for
-the same account (maximum age 15 seconds) and never falls back to a candle close
-for live order entry.
+worker grouping, and position-manager ATR reads. Live quotes are published by EA v15.5 through
+`/api/v1/mt5/quotes/sync` every five seconds and stored under the exact
+`account_id + symbol`. The candle-triggered evaluator and background worker
+both require a fresh quote for the same account (maximum age 15 seconds) and
+never fall back to a candle close for live order entry.
 
 ## CI and validation gates
 Push/PR validation runs the backend suite and disposable PostgreSQL migration
