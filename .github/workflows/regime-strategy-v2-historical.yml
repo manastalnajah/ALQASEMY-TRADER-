@@ -1,0 +1,46 @@
+name: Regime strategy v2 historical signal diagnostics
+
+on:
+  push:
+    branches:
+      - research/regime-based-strategy-v2
+    paths:
+      - "backend/scripts/diagnose_signal_rejections.py"
+      - "backend/app/services/regime_strategy_engine.py"
+      - "backend/app/services/signal_decision.py"
+      - ".github/workflows/regime-strategy-v2-historical.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-quote-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run EURUSD and GBPUSD regime-v2 diagnostics
+        run: |
+          PYTHONPATH=. python scripts/diagnose_signal_rejections.py \
+            --symbols EURUSD,GBPUSD \
+            --start 2025-12-01T00:00:00Z \
+            --end 2026-01-01T00:00:00Z \
+            --summary-only \
+            --output-dir reports/regime_strategy_v2
+      - name: Upload per-symbol diagnostic reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: regime-strategy-v2-signal-diagnostics
+          path: backend/reports/regime_strategy_v2/
+          if-no-files-found: error
