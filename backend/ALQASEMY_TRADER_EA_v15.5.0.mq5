@@ -65,6 +65,9 @@ input group "=== TRADING SYMBOLS ==="
 input string SymbolXAU               = "XAUUSD";
 input string SymbolEUR               = "EURUSD";
 input string SymbolGBP               = "GBPUSD";
+input bool   EnableEURUSDTrading      = true;
+input bool   EnableGBPUSDTrading      = true;
+input bool   EnableXAUUSDTrading      = false; // Optional legacy market; never blocks EURUSD/GBPUSD.
 input ENUM_TIMEFRAMES DirectionTimeframe      = PERIOD_H1;
 input ENUM_TIMEFRAMES ConfirmationTimeframe   = PERIOD_M15;
 input ENUM_TIMEFRAMES EntryTimeframe          = PERIOD_M5;
@@ -552,8 +555,19 @@ string Canonical(string sym)
    return s;
 }
 
+bool IsConfiguredSymbolEnabled(string canonical)
+{
+   canonical = Canonical(canonical);
+   if(canonical == "EURUSD") return EnableEURUSDTrading && SymbolEUR != "";
+   if(canonical == "GBPUSD") return EnableGBPUSDTrading && SymbolGBP != "";
+   if(canonical == "XAUUSD") return EnableXAUUSDTrading && SymbolXAU != "";
+   return false;
+}
+
 string BrokerSymbol(string canonical)
 {
+   canonical = Canonical(canonical);
+   if(!IsConfiguredSymbolEnabled(canonical)) return "";
    if(canonical == "XAUUSD") return SymbolXAU;
    if(canonical == "EURUSD") return SymbolEUR;
    if(canonical == "GBPUSD") return SymbolGBP;
@@ -1318,6 +1332,8 @@ bool Execute(string command_id, string side, string canonical,
    datetime now_time = TimeCurrent();
 
    if(command_id == "") return false;
+   if(!IsConfiguredSymbolEnabled(canonical))
+   { Report(command_id, "ignored", 0, 0, "SYMBOL_DISABLED_BY_EA_CONFIG", 0, 0); return true; }
    if(symbol == "") { Report(command_id, "failed", 0, 0, "SYMBOL_EMPTY", 0, 0); return false; }
 
    if(canonical == "XAUUSD" && (now_time - g_last_trade_time_xau) < TradeCooldownSeconds)
@@ -1947,6 +1963,8 @@ bool SyncTimeframe(string symbol, ENUM_TIMEFRAMES timeframe)
 // ✅ محدث: يرسل freeze_level_points
 bool SyncSymbol(string symbol)
 {
+   // A disabled optional market must not block synchronization of enabled symbols.
+   if(!IsConfiguredSymbolEnabled(Canonical(symbol))) return true;
    if(!SymbolSelect(symbol, true)) return false;
 
    int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
@@ -2316,16 +2334,17 @@ bool SyncMarketQuotes()
 {
    string quotes = "";
    string symbols[3];
-   symbols[0] = SymbolEUR;
-   symbols[1] = SymbolGBP;
-   symbols[2] = SymbolXAU;
+   int symbol_count = 0;
+   if(IsConfiguredSymbolEnabled("EURUSD")) symbols[symbol_count++] = SymbolEUR;
+   if(IsConfiguredSymbolEnabled("GBPUSD")) symbols[symbol_count++] = SymbolGBP;
+   if(IsConfiguredSymbolEnabled("XAUUSD")) symbols[symbol_count++] = SymbolXAU;
 
    long login = (long)AccountInfoInteger(ACCOUNT_LOGIN);
    string broker = EscapeJson(AccountInfoString(ACCOUNT_COMPANY));
    string server = EscapeJson(AccountInfoString(ACCOUNT_SERVER));
    string ea_id = EscapeJson(EAId);
 
-   for(int i = 0; i < ArraySize(symbols); i++)
+   for(int i = 0; i < symbol_count; i++)
    {
       string broker_symbol = symbols[i];
       if(broker_symbol == "") continue;
@@ -2365,9 +2384,18 @@ bool PerformInitialSync()
    if(!SyncHeartbeatAndAccount()) { LogError("Initial Sync: Account/Heartbeat failed"); critical_failed = true; }
    if(!SyncPositions())           { LogError("Initial Sync: SyncPositions failed");     critical_failed = true; }
    if(!SyncPendingOrders())       { LogError("Initial Sync: SyncPendingOrders failed"); critical_failed = true; }
-   if(!SyncSymbol(SymbolEUR))     { LogError("Initial Sync: SyncSymbol(EUR) failed");   critical_failed = true; }
-   if(!SyncSymbol(SymbolXAU))     { LogError("Initial Sync: SyncSymbol(XAU) failed");   critical_failed = true; }
-   if(!SyncSymbol(SymbolGBP))     { LogError("Initial Sync: SyncSymbol(GBP) failed");   critical_failed = true; }
+   if(!IsConfiguredSymbolEnabled("EURUSD") && !IsConfiguredSymbolEnabled("GBPUSD") &&
+      !IsConfiguredSymbolEnabled("XAUUSD"))
+   { LogError("Initial Sync: no trading symbols enabled"); critical_failed = true; }
+   if(IsConfiguredSymbolEnabled("EURUSD") && !SyncSymbol(SymbolEUR))
+   { LogError("Initial Sync: SyncSymbol(EURUSD) failed"); critical_failed = true; }
+   if(IsConfiguredSymbolEnabled("XAUUSD") && !SyncSymbol(SymbolXAU))
+   { LogError("Initial Sync: SyncSymbol(XAUUSD) failed"); critical_failed = true; }
+   if(IsConfiguredSymbolEnabled("GBPUSD") && !SyncSymbol(SymbolGBP))
+   { LogError("Initial Sync: SyncSymbol(GBPUSD) failed"); critical_failed = true; }
+   // Require a fresh broker quote snapshot before enabling backend command polling.
+   if(!SyncMarketQuotes())
+   { LogError("Initial Sync: live BID/ASK quote synchronization failed"); critical_failed = true; }
 
    if(critical_failed) { LogError("Initial Sync FAILED — backend NOT ready"); return false; }
    LogInfo("Initial Sync completed successfully");
@@ -3227,12 +3255,27 @@ void RunSyncStep()
          }
          break;
 
-      case SYNC_POSITIONS:  SyncPositions();       break;
-      case SYNC_PENDING:    SyncPendingOrders();   break;
-      case SYNC_SYMBOL_EUR: SyncSymbol(SymbolEUR); break;
-      case SYNC_SYMBOL_XAU: SyncSymbol(SymbolXAU); break;
-      case SYNC_SYMBOL_GBP: SyncSymbol(SymbolGBP); break;
-      case SYNC_HISTORY:    SyncHistoryDeals();    break;
+      case SYNC_POSITIONS:
+         if(!SyncPositions()) { LogError("Position snapshot sync failed; pausing backend commands"); backend_ready = false; }
+         break;
+      case SYNC_PENDING:
+         if(!SyncPendingOrders()) { LogError("Pending-order snapshot sync failed; pausing backend commands"); backend_ready = false; }
+         break;
+      case SYNC_SYMBOL_EUR:
+         if(IsConfiguredSymbolEnabled("EURUSD") && !SyncSymbol(SymbolEUR))
+         { LogError("EURUSD market-data/spec sync failed; pausing backend commands"); backend_ready = false; }
+         break;
+      case SYNC_SYMBOL_XAU:
+         if(IsConfiguredSymbolEnabled("XAUUSD") && !SyncSymbol(SymbolXAU))
+         { LogError("XAUUSD market-data/spec sync failed; pausing backend commands"); backend_ready = false; }
+         break;
+      case SYNC_SYMBOL_GBP:
+         if(IsConfiguredSymbolEnabled("GBPUSD") && !SyncSymbol(SymbolGBP))
+         { LogError("GBPUSD market-data/spec sync failed; pausing backend commands"); backend_ready = false; }
+         break;
+      case SYNC_HISTORY:
+         if(!SyncHistoryDeals()) LogWarn("Trade history sync failed; retrying on next sync cycle");
+         break;
 
       case SYNC_WRAP:
          sync_step = SYNC_HEARTBEAT;
@@ -3289,8 +3332,11 @@ int OnInit()
    if(WarnIfSyncScopeWide && SyncScope == ALL_ACCOUNT_POSITIONS)
       LogWarn("SyncScope = ALL_ACCOUNT_POSITIONS. Make sure Backend DB keys rows by (account_number, magic, ticket).");
 
-   LogInfo(StringFormat("v15.5 started | Login=%I64d | MgmtScope=%s | SyncScope=%s | TrailingTP=%s | MgmtPoll=%s",
+   LogInfo(StringFormat("v15.5 started | Login=%I64d | EURUSD=%s | GBPUSD=%s | XAUUSD=%s | MgmtScope=%s | SyncScope=%s | TrailingTP=%s | MgmtPoll=%s",
                         (long)AccountInfoInteger(ACCOUNT_LOGIN),
+                        EnableEURUSDTrading ? "ON" : "OFF",
+                        EnableGBPUSDTrading ? "ON" : "OFF",
+                        EnableXAUUSDTrading ? "ON" : "OFF",
                         EnumToString(ManagementScope),
                         EnumToString(SyncScope),
                         EnableTrailingTP ? "ON" : "OFF",
