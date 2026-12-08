@@ -144,12 +144,13 @@ def calculate_position_size(equity: float, risk_pct: float, entry: float, stop: 
             
     distance = abs(entry - stop)
     tick_size = float(v("tick_size"))
-    tick_value = float(v("tick_value"))
+    tick_value = float(v("tick_value_loss") or v("tick_value"))
     
     if distance <= 0 or tick_size <= 0 or tick_value <= 0:
         return 0.0
         
-    loss_per_lot = (distance / tick_size) * tick_value
+    commission = max(0.0, float(v("commission_per_lot") or 0.0))
+    loss_per_lot = (distance / tick_size) * tick_value + commission
     if loss_per_lot <= 0:
         return 0.0
         
