@@ -831,6 +831,11 @@ async def sync_pending_orders(
     account = req.account_number
     if not account or account <= 0:
         raise HTTPException(400, "account_number مطلوب")
+    broker_name, broker_key, server_key = _identity_keys(req.broker, req.server)
+    account_row = (await db.execute(text("SELECT id FROM trading_accounts WHERE broker_key=:b AND server_key=:s AND account_number=:n LIMIT 1"), {"b": broker_key, "s": server_key, "n": account})).mappings().first()
+    if not account_row:
+        raise HTTPException(409, "Unknown broker/server/account identity; sync account first")
+    account_id = str(account_row["id"])
     sync_scope = (req.sync_scope or "ALL_ACCOUNT_POSITIONS").upper()
     if sync_scope not in {"ALL_ACCOUNT_POSITIONS", "EA_POSITIONS_ONLY"}:
         raise HTTPException(400, "Invalid sync_scope")
