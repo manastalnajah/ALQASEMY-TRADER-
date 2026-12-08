@@ -19,13 +19,13 @@ Do not use the ERP project `llrgiomzyryyswzxtfan`.
 ## Run
 
 1. Add both secrets.
-2. Open **Actions → Supabase encrypted logical backup**.
+2. After the workflow file is present on the repository's default branch (via a reviewed PR), open **Actions → Supabase encrypted logical backup**.
 3. Select **Run workflow** on the approved branch.
 4. Wait for the job to finish successfully.
 5. Download the artifact named `alqasemy-trader-supabase-backup-<run-id>`.
 6. Keep a second copy outside GitHub (for example, encrypted local storage).
 
-The artifact contains an encrypted PostgreSQL custom-format dump, SHA-256 checksum,
+The artifact contains an GnuPG-encrypted PostgreSQL custom-format dump, SHA-256 checksum,
 and manifest. GitHub artifact retention is 90 days; it is not permanent archival
 storage. Download it and store it independently.
 
@@ -47,7 +47,7 @@ storage. Download it and store it independently.
 ## Restore outline (isolated target only)
 
 1. Download the encrypted artifact and verify `SHA256SUMS`.
-2. Decrypt with the same passphrase using `age --decrypt`.
+2. Decrypt with the same passphrase using `gpg --batch --pinentry-mode loopback --passphrase-file <passphrase-file> --decrypt`.
 3. Inspect with `pg_restore --list`.
 4. Restore into a disposable PostgreSQL/Supabase target compatible with the source
    PostgreSQL major version and required extensions.
