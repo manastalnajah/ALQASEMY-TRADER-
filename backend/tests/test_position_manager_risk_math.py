@@ -10,7 +10,7 @@ def test_initial_risk_uses_broker_tick_value_not_symbol_name_multiplier():
         side="BUY", entry=1.1000, sl=1.0950, volume=0.20,
         tick_size=0.00001, tick_value=1.0,
     )
-    assert risk == pytest.approx(10.0)
+    assert risk == pytest.approx(100.0)
 
 
 def test_profit_lock_converts_account_currency_using_tick_economics():
@@ -18,7 +18,7 @@ def test_profit_lock_converts_account_currency_using_tick_economics():
         side="BUY", entry=1.1000, money=5.0, volume=0.20,
         tick_size=0.00001, tick_value=1.0,
     )
-    assert sl == pytest.approx(1.1025)
+    assert sl == pytest.approx(1.10025)
 
 
 def test_invalid_tick_economics_fail_closed():
