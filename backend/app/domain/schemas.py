@@ -316,9 +316,9 @@ class AccountHeartbeat(BaseModel):
 
     margin_level: Optional[float] = None
 
-    server: Optional[str] = None
+    server: str = Field(min_length=1, max_length=128)
 
-    broker: Optional[str] = None
+    broker: str = Field(min_length=1, max_length=128)
 
     currency: Optional[str] = None
 

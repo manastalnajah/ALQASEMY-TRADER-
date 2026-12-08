@@ -115,8 +115,8 @@ class TPExtensionReport(BaseModel):
     """EA report for a completed trailing take-profit extension."""
 
     account_number: int = Field(gt=0)
-    broker: Optional[str] = None
-    server: Optional[str] = None
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
     ea_id: str = Field(min_length=1, max_length=128)
     magic: int
     position_identifier: int = Field(gt=0)
@@ -1212,6 +1212,13 @@ async def report_execution(
             cmd_id = getattr(rep, "command_id", None)
             if not cmd_id:
                 continue
+            if rep.account_id is None:
+                raise HTTPException(422, "account_id is required for batch command reports")
+            owner=(await db.execute(text("""
+                SELECT account_id FROM trade_commands WHERE id=CAST(:id AS UUID)
+            """),{"id":str(cmd_id)})).scalar_one_or_none()
+            if owner is None or str(owner)!=str(rep.account_id):
+                raise HTTPException(404, "Command not found for this account")
             await repo.update_command_result(
                 command_id=str(cmd_id),
                 status=rep.status,
@@ -1223,6 +1230,9 @@ async def report_execution(
             )
         return {"status": "success", "count": len(reports)}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
         logger.exception("Batch report failed: %s", exc)

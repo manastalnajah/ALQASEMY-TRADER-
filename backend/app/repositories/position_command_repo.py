@@ -122,6 +122,7 @@ class PositionCommandRepository:
 
         # 1. فحص وجود أمر نشط
         active = await self.get_active_command_for_position(
+            account_id=account_id,
             account_number=account_number,
             position_ticket=position_ticket,
         )
@@ -192,14 +193,14 @@ class PositionCommandRepository:
 
         يُستخدم لمنع إنشاء أمر جديد أثناء وجود أمر قيد التنفيذ.
         """
-        if account_number <= 0 or position_ticket <= 0:
+        if account_id is None or account_number <= 0 or position_ticket <= 0:
             return None
 
         stmt = (
             select(PositionManagementCommand)
             .filter(
+                PositionManagementCommand.account_id == account_id,
                 PositionManagementCommand.account_number == account_number,
-                PositionManagementCommand.account_id == account_id if account_id is not None else True,
                 PositionManagementCommand.position_ticket == position_ticket,
                 PositionManagementCommand.status.in_(ACTIVE_STATUSES),
             )
