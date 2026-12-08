@@ -39,12 +39,10 @@ class TradingAccount(Base):
         server_default=text("uuid_generate_v4()"),
     )
 
-    account_number = Column(
-        BigInteger,
-        unique=True,
-        nullable=False,
-        index=True,
-    )
+    account_number = Column(BigInteger, nullable=False, index=True)
+    broker_name = Column(String(128), nullable=False, default="legacy")
+    broker_key = Column(String(160), nullable=False, default="legacy", index=True)
+    server_key = Column(String(160), nullable=False, default="legacy", index=True)
 
     ea_id = Column(
         String,
@@ -70,6 +68,8 @@ class TradingAccount(Base):
         server_default=text("NOW()"),
         onupdate=text("NOW()"),
     )
+
+    __table_args__ = (UniqueConstraint("broker_key", "server_key", "account_number", name="uq_trading_accounts_broker_server_login"),)
 
 
 # ============================================================
@@ -308,12 +308,20 @@ class SymbolSpec(Base):
         autoincrement=True,
     )
 
-    symbol = Column(
-        String,
-        unique=True,
-        nullable=False,
-        index=True,
-    )
+    symbol = Column(String(64), nullable=False, index=True)
+    broker_key = Column(String(160), nullable=False, default="legacy", index=True)
+    server_key = Column(String(160), nullable=False, default="legacy", index=True)
+    base_symbol = Column(String(64), nullable=False, default="")
+    profit_currency = Column(String(16), nullable=False, default="")
+    margin_currency = Column(String(16), nullable=False, default="")
+    calculation_mode = Column(String(32), nullable=False, default="")
+    tick_value_profit = Column(Float, nullable=True)
+    tick_value_loss = Column(Float, nullable=True)
+    spread_points = Column(Integer, nullable=False, default=0)
+    commission_per_lot = Column(Float, nullable=False, default=0.0)
+    swap_long = Column(Float, nullable=False, default=0.0)
+    swap_short = Column(Float, nullable=False, default=0.0)
+    source = Column(String(32), nullable=False, default="MT5")
 
     digits = Column(Integer, nullable=False, default=5)
     point = Column(Float, nullable=False, default=0.00001)
@@ -337,6 +345,8 @@ class SymbolSpec(Base):
         server_default=text("NOW()"),
         onupdate=text("NOW()"),
     )
+
+    __table_args__ = (UniqueConstraint("broker_key", "server_key", "symbol", name="uq_symbol_specs_broker_server_symbol"),)
 
 
 # ============================================================
@@ -393,7 +403,8 @@ class RiskState(Base):
 class PositionSnapshot(Base):
     __tablename__ = "position_snapshots"
 
-    account_number = Column(BigInteger, primary_key=True)
+    account_id = Column(UUID(as_uuid=True), ForeignKey("trading_accounts.id", ondelete="CASCADE"), primary_key=True)
+    account_number = Column(BigInteger, nullable=False, index=True)
 
     last_sync = Column(
         DateTime(timezone=True),
@@ -410,6 +421,7 @@ class OpenPosition(Base):
     __tablename__ = "open_positions"
 
     ticket = Column(BigInteger, primary_key=True)
+    account_id = Column(UUID(as_uuid=True), ForeignKey("trading_accounts.id", ondelete="CASCADE"), primary_key=True)
 
     account_number = Column(
         BigInteger,
@@ -481,6 +493,7 @@ class PendingOrder(Base):
     __tablename__ = "pending_orders"
 
     ticket = Column(BigInteger, primary_key=True)
+    account_id = Column(UUID(as_uuid=True), ForeignKey("trading_accounts.id", ondelete="CASCADE"), primary_key=True)
 
     account_number = Column(
         BigInteger,
@@ -658,6 +671,7 @@ class PositionTPExtensionEvent(Base):
         server_default=text("uuid_generate_v4()"),
     )
 
+    account_id = Column(UUID(as_uuid=True), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
     account_number = Column(BigInteger, nullable=False, index=True)
     ea_id = Column(String(128), nullable=False, default="")
     magic = Column(BigInteger, nullable=False)
@@ -674,13 +688,13 @@ class PositionTPExtensionEvent(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "account_number", "ea_id", "position_identifier",
+            "account_id", "ea_id", "position_identifier",
             "tp_extension_count", "new_tp",
             name="uq_position_tp_extension_event",
         ),
         Index(
             "idx_position_tp_extensions_lookup",
-            "account_number", "position_identifier", "reported_at",
+            "account_id", "position_identifier", "reported_at",
         ),
     )
 
@@ -695,10 +709,8 @@ class PositionManagementState(Base):
 
     # ✅ مفتاح مركب: الحساب + تذكرة الصفقة
     # لأن رقم التذكرة لا يُفترض أنه فريد بين جميع الحسابات
-    account_number = Column(
-        BigInteger,
-        primary_key=True,
-    )
+    account_id = Column(UUID(as_uuid=True), ForeignKey("trading_accounts.id", ondelete="CASCADE"), primary_key=True)
+    account_number = Column(BigInteger, nullable=False, index=True)
 
     position_ticket = Column(
         BigInteger,
