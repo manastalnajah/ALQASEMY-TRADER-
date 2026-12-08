@@ -132,10 +132,14 @@ async def load_contract_spec(db, symbol: str, *, account_id: str) -> ContractSpe
     row=(await db.execute(query,{"account_id":str(account_id),"symbol":symbol})).mappings().first()
     if not row:
         raise ValueError(f"account-specific broker contract valuation not found for {account_id}/{symbol}")
-    if str(row["account_currency"] or "").upper() != str((await db.execute(
+    valuation_currency=str(row["account_currency"] or "").upper()
+    account_currency=str((await db.execute(
         text("SELECT currency FROM trading_accounts WHERE id=CAST(:account_id AS UUID)"),
         {"account_id":str(account_id)},
-    )).scalar_one_or_none() or "").upper():
+    )).scalar_one_or_none() or "").upper()
+    if not valuation_currency or not account_currency:
+        raise ValueError("account currency has not been synchronized")
+    if valuation_currency != account_currency:
         raise ValueError("contract valuation currency does not match account currency")
     return ContractSpec.from_mapping(row)
 
