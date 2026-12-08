@@ -28,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.models import OpenPosition, PositionManagementState
+from app.config import config
 from app.domain.schemas import PositionRiskAnalysis
 from app.repositories.position_command_repo import PositionCommandRepository
 from app.services.position_risk_analyzer import PositionRiskAnalyzer
@@ -791,7 +792,8 @@ class SmartPositionManager:
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=timezone.utc)
             age = (datetime.now(timezone.utc) - stamp).total_seconds()
-            if age < -30 or age > 300 or not isfinite(tick_size) or not isfinite(tick_value):
+            max_age = float(getattr(config, "symbol_spec_stale_seconds", config.account_stale_seconds))
+            if age < -30 or age > max_age or not isfinite(tick_size) or not isfinite(tick_value):
                 return None
             if tick_size <= 0 or tick_value <= 0:
                 return None
