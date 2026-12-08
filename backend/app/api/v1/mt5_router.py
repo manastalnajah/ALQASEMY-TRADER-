@@ -357,6 +357,7 @@ async def account_heartbeat(
 ):
     _authorize(x_mt5_key)
     try:
+        broker_name, broker_key, server_key = _identity_keys(account_data.broker, account_data.server)
         margin_level = (
             account_data.margin_level
             if account_data.margin_level is not None
@@ -375,12 +376,15 @@ async def account_heartbeat(
                 margin_level = CAST(:margin_level AS NUMERIC),
                 is_connected = :connected,
                 is_active = true,
+                broker_name = :broker_name,
+                broker_key = :broker_key,
+                server_key = :server_key,
                 ea_id = COALESCE(NULLIF(:ea_id, ''), ea_id),
                 ea_version = COALESCE(NULLIF(:ea_version, ''), ea_version),
                 last_heartbeat = NOW(),
                 last_sync = NOW(),
                 updated_at = NOW()
-            WHERE account_number = CAST(:account AS BIGINT)
+            WHERE broker_key = :broker_key AND server_key = :server_key AND account_number = CAST(:account AS BIGINT)
         """), {
             "balance": account_data.balance,
             "equity": account_data.equity,
@@ -392,6 +396,9 @@ async def account_heartbeat(
             "ea_id": account_data.ea_id or "",
             "ea_version": account_data.ea_version or "",
             "account": account_data.account_number,
+            "broker_name": broker_name,
+            "broker_key": broker_key,
+            "server_key": server_key,
         })
         if result.rowcount == 0:
             raise HTTPException(404, "Trading account not found; sync account before heartbeat")
