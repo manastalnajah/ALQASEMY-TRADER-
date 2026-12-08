@@ -45,6 +45,7 @@ def parse_args():
     parser.add_argument("--broker-key", required=True)
     parser.add_argument("--server-key", required=True)
     parser.add_argument("--feed-key", required=True)
+    parser.add_argument("--account-id", required=True)
     parser.add_argument("--start", required=True, type=_utc_datetime, help="Inclusive ISO-8601 start timestamp")
     parser.add_argument("--end", required=True, type=_utc_datetime, help="Exclusive ISO-8601 end timestamp")
     parser.add_argument("--costs-json", required=True, type=Path,
@@ -100,6 +101,7 @@ async def main():
                     db,
                     symbol=symbol,
                     broker_key=args.broker_key, server_key=args.server_key, feed_key=args.feed_key,
+                    account_id=args.account_id,
                     start=args.start,
                     end=args.end,
                     costs=normalized_costs[symbol],

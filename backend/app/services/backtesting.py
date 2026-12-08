@@ -24,6 +24,8 @@ class BacktestConfig:
     broker_key: str = ""
     server_key: str = ""
     feed_key: str = ""
+    account_id: str = ""
+    account_currency: str = ""
     contract_size: float = 0.0
     profit_currency: str = ""
     margin_currency: str = ""
@@ -196,6 +198,8 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
       "broker_key": c.broker_key,
       "server_key": c.server_key,
       "feed_key": c.feed_key,
+      "account_id": c.account_id,
+      "account_currency": c.account_currency,
       "contract_size": c.contract_size,
       "profit_currency": c.profit_currency,
       "margin_currency": c.margin_currency,

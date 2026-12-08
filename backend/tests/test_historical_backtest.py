@@ -85,7 +85,7 @@ def test_database_historical_replay_scopes_candles_by_feed_and_contract_by_broke
     import inspect
     source=inspect.getsource(historical_backtest.run_symbol_historical_report)
     assert source.count("feed_key=:feed_key") >= 2
-    assert "broker_key=:broker_key AND server_key=:server_key" in source
+    assert "load_contract_spec(db, symbol, account_id=account_id)" in source
 
 
 def test_historical_replay_requires_one_matching_source_across_timeframes():
@@ -220,4 +220,5 @@ def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():
     source=inspect.getsource(historical_backtest.run_symbol_historical_report)
     assert "WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe" in source
     assert "tick_value_loss" in source
+    assert "load_contract_spec(db, symbol, account_id=account_id)" in source
     assert "broker_key=broker_key, server_key=server_key, feed_key=feed_key" in source

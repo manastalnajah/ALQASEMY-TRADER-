@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from dataclasses import asdict
 from typing import Mapping
 
 import numpy as np
@@ -16,7 +17,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.indicators.atr import calculate_atr
-from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
+from app.services.backtesting import BacktestConfig, run_backtest, walk_forward
+from app.services.broker_contracts import load_contract_spec_splits
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
@@ -248,7 +250,7 @@ async def run_symbol_historical_report(
     costs: Mapping[str, float], initial_balance: float = 10000.0,
     risk_pct: float | None = None, train_size: int = 2000, test_size: int = 500,
     daily_loss_limit_pct: float | None = None, max_drawdown_pct: float | None = None,
-    broker_key: str, server_key: str, feed_key: str,
+    broker_key: str, server_key: str, feed_key: str, account_id: str,
 ):
     """Run one isolated symbol/date report and chronological walk-forward folds.
 
@@ -315,24 +317,10 @@ async def run_symbol_historical_report(
         })
         rows[tf] = result.mappings().all()
     data_source = resolve_historical_data_source(rows)
-    specs_result = await db.execute(text("""
-        SELECT digits, point, tick_size, tick_value,
-               tick_value_profit, tick_value_loss, volume_min, volume_max,
-               volume_step, stops_level_points, contract_size, profit_currency,
-               margin_currency, commission_per_lot, swap_long, swap_short
-        FROM symbol_specs
-        WHERE symbol = :symbol AND broker_key = :broker_key AND server_key = :server_key
-        LIMIT 1
-    """), {"symbol": symbol, "broker_key": broker_key, "server_key": server_key})
-    specs = specs_result.mappings().first()
-    if not specs:
-        raise ValueError(f"missing broker symbol_specs for {symbol}")
-    if (
-        any(float(specs[k] or 0) <= 0 for k in
-            ("point", "tick_size", "volume_min", "volume_max", "volume_step"))
-        or float(specs.get("tick_value_loss") or specs["tick_value"] or 0) <= 0
-    ):
-        raise ValueError(f"incomplete broker contract specifications for {symbol}")
+    contract = await load_contract_spec(db, symbol, account_id=account_id)
+    if contract.broker_key != broker_key or contract.server_key != server_key:
+        raise ValueError("account UUID does not match requested broker/server profile")
+    specs = asdict(contract)
     m5 = validate_closed_bars(rows["M5"], "M5")
     if len(m5) < train_size + test_size + 2:
         raise ValueError(f"not enough M5 bars for requested walk-forward: {len(m5)}")
@@ -352,6 +340,7 @@ async def run_symbol_historical_report(
         daily_loss_limit_pct=daily_loss_limit_pct,
         max_drawdown_pct=max_drawdown_pct,
         symbol=symbol, broker_key=broker_key, server_key=server_key, feed_key=feed_key,
+        account_id=account_id, account_currency=str(specs.get("account_currency") or ""),
         contract_size=float(specs["contract_size"] or 0),
         profit_currency=str(specs.get("profit_currency") or ""),
         margin_currency=str(specs.get("margin_currency") or ""),
