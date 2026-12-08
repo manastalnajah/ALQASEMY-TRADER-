@@ -616,6 +616,15 @@ async def sync_positions(
     account = req.account_number
     if not account or account <= 0:
         raise HTTPException(400, "account_number مطلوب")
+    broker_name, broker_key, server_key = _identity_keys(req.broker, req.server)
+    account_row = (await db.execute(text("""
+        SELECT id FROM trading_accounts
+        WHERE broker_key=:broker_key AND server_key=:server_key
+          AND account_number=:account_number LIMIT 1
+    """), {"broker_key": broker_key, "server_key": server_key, "account_number": account})).mappings().first()
+    if not account_row:
+        raise HTTPException(409, "Unknown broker/server/account identity; sync account first")
+    account_id = str(account_row["id"])
     sync_scope = (req.sync_scope or "ALL_ACCOUNT_POSITIONS").upper()
     if sync_scope not in {"ALL_ACCOUNT_POSITIONS", "EA_POSITIONS_ONLY"}:
         raise HTTPException(400, "Invalid sync_scope")
@@ -636,18 +645,18 @@ async def sync_positions(
 
             result = await db.execute(text("""
                 INSERT INTO open_positions (
-                    ticket, account_number, identifier, magic,
+                    account_id, ticket, account_number, identifier, magic,
                     symbol, position_type, volume,
                     open_price, current_price, sl, tp, profit,
                     open_time, updated_at
                 )
                 VALUES (
-                    :ticket, :account_number, :identifier, :magic,
+                    :account_id, :ticket, :account_number, :identifier, :magic,
                     :sym, :type, :vol,
                     :open_p, :curr_p, :sl, :tp, :profit,
                     :open_time, NOW()
                 )
-                ON CONFLICT (ticket) DO UPDATE SET
+                ON CONFLICT (account_id, ticket) DO UPDATE SET
                     account_number = EXCLUDED.account_number,
                     identifier = EXCLUDED.identifier,
                     magic = EXCLUDED.magic,
@@ -664,8 +673,9 @@ async def sync_positions(
                         EXCLUDED.open_time
                     ),
                     updated_at = NOW()
-                WHERE open_positions.account_number = EXCLUDED.account_number
+                WHERE open_positions.account_id = EXCLUDED.account_id
             """), {
+                "account_id": account_id,
                 "ticket": int(pos.ticket),
                 "account_number": account,
                 "identifier": int(pos.identifier) if pos.identifier else None,
@@ -689,8 +699,8 @@ async def sync_positions(
         # --------------------------------------------------------
         from sqlalchemy import bindparam
 
-        scope_filter = "account_number = :acc"
-        delete_params = {"acc": account}
+        scope_filter = "account_id = :account_id"
+        delete_params = {"account_id": account_id}
         if sync_scope == "EA_POSITIONS_ONLY":
             scope_filter += " AND magic = :magic"
             delete_params["magic"] = req.magic
@@ -834,14 +844,14 @@ async def sync_pending_orders(
                 raise HTTPException(400, "Pending order magic does not match EA scope")
             result = await db.execute(text("""
                 INSERT INTO pending_orders (
-                    ticket, account_number, magic, symbol, side, volume,
+                    account_id, ticket, account_number, magic, symbol, side, volume,
                     price_open, stop_loss, take_profit, updated_at
                 )
                 VALUES (
-                    :ticket, :account_number, :magic, :sym, :side, :vol,
+                    :account_id, :ticket, :account_number, :magic, :sym, :side, :vol,
                     :price_open, :sl, :tp, NOW()
                 )
-                ON CONFLICT (ticket) DO UPDATE SET
+                ON CONFLICT (account_id, ticket) DO UPDATE SET
                     account_number = EXCLUDED.account_number,
                     magic = EXCLUDED.magic,
                     symbol = EXCLUDED.symbol,
@@ -851,8 +861,9 @@ async def sync_pending_orders(
                     stop_loss = EXCLUDED.stop_loss,
                     take_profit = EXCLUDED.take_profit,
                     updated_at = NOW()
-                WHERE pending_orders.account_number = EXCLUDED.account_number
+                WHERE pending_orders.account_id = EXCLUDED.account_id
             """), {
+                "account_id": account_id,
                 "ticket": int(o.ticket),
                 "account_number": account,
                 "magic": int(o.magic) if o.magic is not None else None,
@@ -869,8 +880,8 @@ async def sync_pending_orders(
         # 2. Scope-aware cleanup for pending orders.
         from sqlalchemy import bindparam
 
-        scope_filter = "account_number = :acc"
-        delete_params = {"acc": account}
+        scope_filter = "account_id = :account_id"
+        delete_params = {"account_id": account_id}
         if sync_scope == "EA_POSITIONS_ONLY":
             scope_filter += " AND magic = :magic"
             delete_params["magic"] = req.magic
