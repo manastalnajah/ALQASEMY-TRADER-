@@ -307,6 +307,7 @@ class SmartPositionManager:
 
         state = await self.command_repo.upsert_state(
             account_number=account_number,
+            account_id=position.account_id,
             position_ticket=ticket,
             symbol=symbol,
             position_identifier=int(position.identifier) if position.identifier else None,
@@ -327,6 +328,7 @@ class SmartPositionManager:
         state = await self.command_repo.update_peak_profit(
             account_number=account_number,
             position_ticket=ticket,
+            account_id=position.account_id,
             current_profit=profit,
             current_price=max_favorable,
         )
@@ -343,6 +345,7 @@ class SmartPositionManager:
         active_cmd = await self.command_repo.get_active_command_for_position(
             account_number=account_number,
             position_ticket=ticket,
+            account_id=position.account_id,
         )
         if active_cmd is not None:
             return "active"
