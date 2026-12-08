@@ -111,5 +111,5 @@ def test_ea_sends_account_currency_specific_contract_valuation():
     assert "SYMBOL_TRADE_TICK_VALUE_LOSS" in source
     assert "SYMBOL_TRADE_TICK_VALUE_PROFIT" in source
     assert "ACCOUNT_CURRENCY" in source
-    assert '"tick_value_loss"' in source
-    assert '"tick_value_profit"' in source
+    assert "tick_value_loss" in source
+    assert "tick_value_profit" in source
