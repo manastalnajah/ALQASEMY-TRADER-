@@ -20,6 +20,7 @@ from app.indicators.moving_average import calculate_sma
 from app.indicators.rsi import calculate_rsi
 from app.indicators.atr import calculate_atr
 from app.services.strategy_evaluator import evaluate_and_execute_strategy
+from app.services.broker_contracts import load_contract_spec
 from app.logging.logger import system_logger
 from app.api.v1.bot_router import is_bot_running
 
@@ -207,27 +208,16 @@ async def _analyze_symbol_feed(
     # --------------------------------------------------------
     # 4. مواصفات الرمز
     # --------------------------------------------------------
-    spec = (await db.execute(text("""
-        SELECT point, digits, tick_size,
-               COALESCE(tick_value_loss,tick_value) AS tick_value,
-               tick_value_profit,tick_value_loss,contract_size,
-               volume_min,volume_max,volume_step,stops_level_points,
-               freeze_level_points,profit_currency,margin_currency,
-               commission_per_lot,swap_long,swap_short
-        FROM symbol_specs
-        WHERE broker_key=:broker_key AND server_key=:server_key AND symbol=:symbol
-    """), {"broker_key":broker_key,"server_key":server_key,"symbol":symbol})).mappings().first()
-
-    if not spec:
-        system_logger.warning(
-            "🛑 %s: symbol specification missing; trading blocked",
-            symbol,
+    try:
+        spec = await load_contract_spec(
+            db, symbol, broker_key=broker_key, server_key=server_key,
         )
+    except ValueError as exc:
+        system_logger.warning("🛑 %s: broker contract unavailable; trading blocked: %s",symbol,exc)
         return
 
-    # استخراج مسبق لقيم المواصفات (تُستخدم لكل حساب)
-    tick_size_val = float(spec["tick_size"] or 0.0)
-    tick_value_val = float(spec["tick_value"] or 0.0)
+    tick_size_val = float(spec.tick_size)
+    tick_value_val = float(spec.tick_value_loss or spec.tick_value)
 
     # --------------------------------------------------------
     # 5. بناء market_data
@@ -266,21 +256,24 @@ async def _analyze_symbol_feed(
         "atr": _get_last_val(atr),
         "ma_14": _get_last_val(ma14),
         "ma_14_prev": _get_last_val(ma14_prev),
-        "point": float(spec["point"]),
+        "point": float(spec.point),
         "tick_size": tick_size_val,
         "tick_value": tick_value_val,
-        "digits": int(spec["digits"]),
-        "contract_size": float(spec["contract_size"]),
-        "volume_min": float(spec["volume_min"]),
-        "volume_max": float(spec["volume_max"]),
-        "volume_step": float(spec["volume_step"]),
-        "stops_level_points": int(spec["stops_level_points"]),
-        "freeze_level_points": int(spec["freeze_level_points"]),
-        "profit_currency": spec["profit_currency"],
-        "margin_currency": spec["margin_currency"],
-        "commission_per_lot": float(spec["commission_per_lot"] or 0),
-        "swap_long": float(spec["swap_long"] or 0),
-        "swap_short": float(spec["swap_short"] or 0),
+        "tick_value_loss": spec.tick_value_loss,
+        "tick_value_profit": spec.tick_value_profit,
+        "account_currency": spec.account_currency,
+        "digits": int(spec.digits),
+        "contract_size": float(spec.contract_size),
+        "volume_min": float(spec.volume_min),
+        "volume_max": float(spec.volume_max),
+        "volume_step": float(spec.volume_step),
+        "stops_level_points": int(spec.stops_level_points),
+        "freeze_level_points": int(spec.freeze_level_points),
+        "profit_currency": spec.profit_currency,
+        "margin_currency": spec.margin_currency,
+        "commission_per_lot": float(spec.commission_per_lot or 0),
+        "swap_long": float(spec.swap_long or 0),
+        "swap_short": float(spec.swap_short or 0),
     }
 
     # --------------------------------------------------------
@@ -309,7 +302,7 @@ async def _analyze_symbol_feed(
             "account_id": str(account["id"]),
             "symbol": symbol,
         })).mappings().first()
-        if not quote or float(spec["point"]) <= 0:
+        if not quote or float(spec.point) <= 0:
             system_logger.warning(
                 "🛑 %s account %s: missing/stale live quote; consensus entry blocked",
                 symbol, account["account_number"],
@@ -320,7 +313,7 @@ async def _analyze_symbol_feed(
             continue
         market_for_account["bid"] = bid
         market_for_account["ask"] = ask
-        market_for_account["spread_points"] = (ask - bid) / float(spec["point"])
+        market_for_account["spread_points"] = (ask - bid) / float(spec.point)
 
         account_id = str(account["id"])
 
