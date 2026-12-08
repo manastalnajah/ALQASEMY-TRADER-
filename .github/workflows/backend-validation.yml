@@ -7,12 +7,14 @@ on:
         description: Run historical replay matrices after backend validation
         required: false
         type: boolean
-        default: false
+        default: true
       check_deployed_backend:
         description: Probe deployed backend health (read-only)
         required: false
         type: boolean
-        default: false
+        default: true
+  schedule:
+    - cron: '17 3 * * 1'
   push:
     branches:
       - fix/integration-contracts
@@ -81,7 +83,7 @@ jobs:
         run: PYTHONPATH=. pytest -q
 
   live-db-health:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.check_deployed_backend }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.check_deployed_backend) || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[check-render]')) }}
     name: Check deployed backend database connectivity
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -134,7 +136,7 @@ jobs:
           PY
 
   historical-signal-replay:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
     needs: backend-tests
     name: Signal replay ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
@@ -178,7 +180,7 @@ jobs:
           retention-days: 90
 
   historical-rejection-diagnostic:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
     needs: backend-tests
     name: Rejection diagnostics ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
@@ -231,14 +233,15 @@ jobs:
           retention-days: 90
 
   historical-metaquotes-pnl-baseline:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
     needs: backend-tests
-    name: MetaQuotes-Demo EURUSD PnL ${{ matrix.year }}
+    name: MetaQuotes-Demo ${{ matrix.symbol }} PnL ${{ matrix.year }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
+        symbol: [EURUSD, GBPUSD]
         year: [2025]
     defaults:
       run:
@@ -254,10 +257,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Create isolated MetaQuotes-Demo EURUSD baseline profile
+      - name: Create isolated MetaQuotes-Demo ${{ matrix.symbol }} baseline profile
+        env:
+          SYMBOL: ${{ matrix.symbol }}
         shell: bash
         run: |
-          cat > /tmp/metaquotes_demo_eurusd_profile.json <<'JSON'
+          set -euo pipefail
+          case "$SYMBOL" in EURUSD|GBPUSD) ;; *) echo "Unsupported symbol: $SYMBOL"; exit 2 ;; esac
+          cat > /tmp/metaquotes_demo_profile.json <<JSON
           {
             "profile_name": "MetaQuotes-Demo",
             "broker": "MetaQuotes Ltd.",
@@ -265,10 +272,10 @@ jobs:
             "account_type": "DEMO",
             "account_currency": "USD",
             "leverage": 100,
-            "symbol_spec_source": "EA v15.5-synced symbol_specs snapshot, 2026-10-13",
+            "symbol_spec_source": "5-digit USD-quoted FX baseline; verify against current MT5 SYMBOL_TRADE_TICK_VALUE before demo acceptance",
             "execution_cost_scenario": "observed variable BID/ASK spread; zero commission and zero slippage baseline only",
             "symbols": {
-              "EURUSD": {
+              "$SYMBOL": {
                 "point": 0.00001,
                 "tick_size": 0.00001,
                 "tick_value_per_lot": 1.0,
@@ -282,25 +289,41 @@ jobs:
             }
           }
           JSON
-      - name: Run yearly EURUSD PnL and walk-forward replay
+          python -m json.tool /tmp/metaquotes_demo_profile.json >/dev/null
+      - name: Run yearly ${{ matrix.symbol }} PnL and walk-forward replay
         env:
           PYTHONPATH: .
+          SYMBOL: ${{ matrix.symbol }}
           YEAR: ${{ matrix.year }}
         run: |
+          set -euo pipefail
           NEXT_YEAR=$((YEAR + 1))
           python scripts/run_repository_historical_backtest.py \
-            --symbols EURUSD \
+            --symbols "$SYMBOL" \
             --start "${YEAR}-01-01T00:00:00Z" \
             --end "${NEXT_YEAR}-01-01T00:00:00Z" \
-            --profile-json /tmp/metaquotes_demo_eurusd_profile.json \
+            --profile-json /tmp/metaquotes_demo_profile.json \
             --initial-balance 10000 \
             --train-size 8000 \
             --test-size 2000 \
             --output-dir reports/local_historical_backtests
-      - name: Upload yearly MetaQuotes-Demo EURUSD report
+          REPORT="reports/local_historical_backtests/${SYMBOL}_M5_LOCAL_${YEAR}0101_${NEXT_YEAR}0101.json"
+          test -s "$REPORT"
+          python - "$REPORT" "$SYMBOL" <<'PY'
+          import json, sys
+          path, expected = sys.argv[1:]
+          with open(path, encoding="utf-8") as stream:
+              report = json.load(stream)
+          assert report.get("symbol") == expected, (report.get("symbol"), expected)
+          assert report.get("walk_forward", {}).get("fold_count", 0) > 0, "walk-forward folds missing"
+          assert report.get("data", {}).get("tested_m5_bars", 0) > 10000, "insufficient M5 coverage"
+          assert "metrics" in report.get("full_period", {}), "full-period metrics missing"
+          print(json.dumps({"symbol": expected, "report": path, "tested_m5_bars": report["data"]["tested_m5_bars"], "walk_forward_folds": report["walk_forward"]["fold_count"], "metrics": report["full_period"]["metrics"]}, ensure_ascii=False))
+          PY
+      - name: Upload yearly MetaQuotes-Demo ${{ matrix.symbol }} PnL report
         uses: actions/upload-artifact@v4
         with:
-          name: metaquotes-demo-eurusd-pnl-${{ matrix.year }}
-          path: reports/local_historical_backtests/EURUSD_M5_LOCAL_*.json
+          name: metaquotes-demo-${{ matrix.symbol }}-pnl-${{ matrix.year }}
+          path: backend/reports/local_historical_backtests/${{ matrix.symbol }}_M5_LOCAL_*.json
           if-no-files-found: error
           retention-days: 90
