@@ -94,3 +94,6 @@ the schema migration succeeds.
 
 ## Account-currency valuation and commission gate
 Tick values, profit/loss tick values, account currency, and carrying costs are stored in `account_symbol_valuations`, keyed by `(account_id, exact_symbol)`. This is deliberately separate from broker/server structural rules because MT5 tick values are reported in the account deposit currency and can differ between two accounts on the same broker server. The EA sync refreshes those values per account. Commission is not assumed to be zero: new-risk sizing fails closed with `COMMISSION_PROFILE_MISSING` until a commission value is explicitly configured/known for that account and symbol. Existing-position protection remains available while the commission profile is unresolved.
+
+
+The current historical replay records broker swap rates but does not yet accrue overnight or triple-rollover swap into trade PnL. Such reports are pre-swap estimates and must not be used as final profitability evidence for multi-day positions until a broker-specific swap-mode and rollover-calendar model is added.

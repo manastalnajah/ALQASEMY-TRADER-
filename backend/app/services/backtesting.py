@@ -207,6 +207,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
       "margin_currency": c.margin_currency,
       "swap_long": c.swap_long,
       "swap_short": c.swap_short,
+      "swap_modelled": False,
       "daily_loss_halt_days": daily_halt_days,
       "max_drawdown_halted": max_drawdown_halted,
       "daily_loss_limit_pct": c.daily_loss_limit_pct,
