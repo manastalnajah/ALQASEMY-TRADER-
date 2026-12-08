@@ -1193,10 +1193,10 @@ void ReportTPExtension(string symbol, ulong identifier, int ext_count,
 
    string out;
    string body = StringFormat(
-      "{\"account_number\":%I64d,\"ea_id\":\"%s\",\"magic\":%I64d,"
+      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\",\"ea_id\":\"%s\",\"magic\":%I64d,"
       "\"position_identifier\":%I64u,\"symbol\":\"%s\","
       "\"tp_extension_count\":%d,\"old_tp\":%.10f,\"new_tp\":%.10f}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN), EscapeJson(EAId), Magic,
+      (long)AccountInfoInteger(ACCOUNT_LOGIN), EscapeJson(AccountInfoString(ACCOUNT_COMPANY)), EscapeJson(AccountInfoString(ACCOUNT_SERVER)), EscapeJson(EAId), Magic,
       identifier, EscapeJson(Canonical(symbol)), ext_count, old_tp, new_tp
    );
    HttpWithRetry("POST", "/api/v1/mt5/positions/tp-extension", body, out, 1);
