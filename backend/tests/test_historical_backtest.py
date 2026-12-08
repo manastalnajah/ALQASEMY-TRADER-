@@ -213,3 +213,11 @@ def test_historical_replay_uses_complete_shared_live_gate(
         assert all(signal["active_strategies"] == ["golden_setup"] for signal in emitted)
     else:
         assert emitted == []
+
+
+def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():
+    import inspect
+    source=inspect.getsource(historical_backtest.run_symbol_historical_report)
+    assert "WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe" in source
+    assert "tick_value_loss" in source
+    assert "broker_key=broker_key, server_key=server_key, feed_key=feed_key" in source

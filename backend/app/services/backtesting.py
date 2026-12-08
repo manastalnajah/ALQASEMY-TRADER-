@@ -20,6 +20,15 @@ class BacktestConfig:
     daily_loss_limit_pct: float = 3.0
     max_drawdown_pct: float = 10.0
     max_trades: int = 100000
+    symbol: str = ""
+    broker_key: str = ""
+    server_key: str = ""
+    feed_key: str = ""
+    contract_size: float = 0.0
+    profit_currency: str = ""
+    margin_currency: str = ""
+    swap_long: float = 0.0
+    swap_short: float = 0.0
 
 @dataclass(frozen=True)
 class BacktestResult:
@@ -183,6 +192,15 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         curve.append({"time":stamp,"equity":equity})
     metrics=_metrics(trades,curve,c.initial_balance,equity)
     metrics.update({
+      "symbol": c.symbol,
+      "broker_key": c.broker_key,
+      "server_key": c.server_key,
+      "feed_key": c.feed_key,
+      "contract_size": c.contract_size,
+      "profit_currency": c.profit_currency,
+      "margin_currency": c.margin_currency,
+      "swap_long": c.swap_long,
+      "swap_short": c.swap_short,
       "daily_loss_halt_days": daily_halt_days,
       "max_drawdown_halted": max_drawdown_halted,
       "daily_loss_limit_pct": c.daily_loss_limit_pct,

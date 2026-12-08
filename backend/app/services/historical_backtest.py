@@ -147,6 +147,7 @@ def build_consensus_signals(
     spread_price: float, point: float, max_spread_points: float | None = None,
     atr_sl_multiplier: float | None = None, reward_risk: float | None = None,
     *, strategy_manager=None, settings=None, feed_key: str = "legacy",
+    broker_key: str = "", server_key: str = "",
 ):
     """Generate signals through the exact fail-closed gate used by live evaluation.
 
@@ -205,7 +206,7 @@ def build_consensus_signals(
         quant_report = quant.analyze_single_asset(closes)
         structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
         candle_time = current["open_time"].isoformat()
-        snapshot = f"{feed_key}|{symbol}|M5|{candle_time}"
+        snapshot = f"{broker_key}|{server_key}|{feed_key}|{symbol}|M5|{candle_time}"
         spread_points = (
             (float(current["ask_open"]) - float(current["bid_open"])) / point
             if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
@@ -278,7 +279,7 @@ async def run_symbol_historical_report(
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                 FROM candles
-                WHERE symbol_name = :symbol AND timeframe = :timeframe
+                WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe
                   AND is_closed = true AND open_time >= :start AND open_time < :end
                 ORDER BY open_time ASC
             """
@@ -315,8 +316,10 @@ async def run_symbol_historical_report(
         rows[tf] = result.mappings().all()
     data_source = resolve_historical_data_source(rows)
     specs_result = await db.execute(text("""
-        SELECT digits, point, tick_size, tick_value, volume_min, volume_max,
-               volume_step, stops_level_points, contract_size
+        SELECT digits, point, tick_size, tick_value,
+               tick_value_profit, tick_value_loss, volume_min, volume_max,
+               volume_step, stops_level_points, contract_size, profit_currency,
+               margin_currency, commission_per_lot, swap_long, swap_short
         FROM symbol_specs
         WHERE symbol = :symbol AND broker_key = :broker_key AND server_key = :server_key
         LIMIT 1
@@ -325,7 +328,8 @@ async def run_symbol_historical_report(
     if not specs:
         raise ValueError(f"missing broker symbol_specs for {symbol}")
     if any(float(specs[k] or 0) <= 0 for k in
-           ("point", "tick_size", "tick_value", "volume_min", "volume_max", "volume_step")):
+           ("point", "tick_size", "volume_min", "volume_max", "volume_step")) or
+           float(specs.get("tick_value_loss") or specs["tick_value"] or 0) <= 0:
         raise ValueError(f"incomplete broker contract specifications for {symbol}")
     m5 = validate_closed_bars(rows["M5"], "M5")
     if len(m5) < train_size + test_size + 2:
@@ -333,6 +337,7 @@ async def run_symbol_historical_report(
     signals = build_consensus_signals(
         rows["M5"], rows["M15"], rows["H1"], symbol,
         float(costs["spread_price"]), point=float(specs["point"]), feed_key=feed_key,
+        broker_key=broker_key, server_key=server_key,
     )
     bars = _as_candles(m5)
     cfg = BacktestConfig(
@@ -344,6 +349,12 @@ async def run_symbol_historical_report(
         commission_per_lot_round_turn=float(costs["commission_per_lot_round_turn"]),
         daily_loss_limit_pct=daily_loss_limit_pct,
         max_drawdown_pct=max_drawdown_pct,
+        symbol=symbol, broker_key=broker_key, server_key=server_key, feed_key=feed_key,
+        contract_size=float(specs["contract_size"] or 0),
+        profit_currency=str(specs.get("profit_currency") or ""),
+        margin_currency=str(specs.get("margin_currency") or ""),
+        swap_long=float(specs.get("swap_long") or 0),
+        swap_short=float(specs.get("swap_short") or 0),
     )
     full = run_backtest(bars, signals, cfg)
     folds = []
