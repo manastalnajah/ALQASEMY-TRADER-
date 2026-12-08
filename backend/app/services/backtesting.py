@@ -169,6 +169,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
 
         position_during_bar = pos
         balance_before_bar_exit = equity
+        bar_exit_reason = None
         if pos is not None:
             if has_bid_ask:
                 if pos["direction"] == "BUY":
@@ -193,6 +194,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                 reason, level = "end_of_data", float(b["close"])
 
             if reason:
+                bar_exit_reason = reason
                 side = pos["direction"]
                 if reason == "end_of_data":
                     if has_bid_ask:
@@ -231,11 +233,15 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         # and pre-exit balance so an intrabar adverse excursion is not erased
         # merely because TP/SL also filled somewhere inside this same candle.
         if position_during_bar is not None and pos is None:
-            adverse_equity = balance_before_bar_exit + marked_pnl(
-                position_during_bar, b, excursion="adverse"
+            # A stop-market exit already has a modeled executable fill (including
+            # gaps); do not replace it with the candle's lower/higher extreme.
+            adverse_equity = (
+                equity if bar_exit_reason == "stop_loss"
+                else balance_before_bar_exit + marked_pnl(position_during_bar, b, excursion="adverse")
             )
-            favorable_equity = balance_before_bar_exit + marked_pnl(
-                position_during_bar, b, excursion="favorable"
+            favorable_equity = max(
+                equity,
+                balance_before_bar_exit + marked_pnl(position_during_bar, b, excursion="favorable")
             )
         else:
             adverse_equity = equity + marked_pnl(pos, b, excursion="adverse")
