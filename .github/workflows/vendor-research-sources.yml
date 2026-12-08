@@ -1,0 +1,60 @@
+name: Vendor open-source trading references
+
+on:
+  push:
+    branches:
+      - research/open-source-trading-audit
+    paths:
+      - 'tools/research/clone_open_source_refs.sh'
+      - '.github/workflows/vendor-research-sources.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vendor-open-source-references
+  cancel-in-progress: false
+
+jobs:
+  vendor:
+    if: "!contains(github.event.head_commit.message, '[vendor-snapshot]')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+        with:
+          ref: research/open-source-trading-audit
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Clone pinned upstream source snapshots
+        shell: bash
+        run: |
+          bash tools/research/clone_open_source_refs.sh
+
+      - name: Verify source snapshots and license notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in lean freqtrade jesse hummingbot; do
+            test -d "research/vendor/$name"
+            test -s "research/vendor/$name/UPSTREAM_PINNED_COMMIT"
+            test -s "research/vendor/$name/LICENSE"
+          done
+          printf 'Verified four pinned source snapshots and their LICENSE files.\n'
+
+      - name: Commit snapshots to research branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add research/vendor
+          if git diff --cached --quiet; then
+            echo "No source snapshot changes to commit."
+            exit 0
+          fi
+          git commit -m "[vendor-snapshot] Add pinned open-source trading references"
+          git push origin HEAD:research/open-source-trading-audit
