@@ -1011,18 +1011,18 @@ async def sync_symbol_specs(
 
             await db.execute(text("""
                 INSERT INTO symbol_specs (
-                    symbol, digits, point, tick_size, tick_value,
+                    broker_key, server_key, symbol, digits, point, tick_size, tick_value,
                     volume_min, volume_max, volume_step,
                     stops_level_points, freeze_level_points,
                     contract_size, updated_at
                 )
                 VALUES (
-                    :sym, :digits, :point, :ts, :tv,
+                    :broker_key, :server_key, :sym, :digits, :point, :ts, :tv,
                     :vmin, :vmax, :vstep,
                     :stops, :freeze,
                     :cs, NOW()
                 )
-                ON CONFLICT (symbol) DO UPDATE SET
+                ON CONFLICT (broker_key, server_key, symbol) DO UPDATE SET
                     digits = EXCLUDED.digits,
                     point = EXCLUDED.point,
                     tick_size = EXCLUDED.tick_size,
@@ -1035,6 +1035,8 @@ async def sync_symbol_specs(
                     contract_size = EXCLUDED.contract_size,
                     updated_at = NOW()
             """), {
+                "broker_key": broker_key,
+                "server_key": server_key,
                 "sym": symbol,
                 "digits": digits,
                 "point": point,
