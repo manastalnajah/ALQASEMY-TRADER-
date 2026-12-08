@@ -122,7 +122,7 @@ def test_ea_publishes_fresh_account_scoped_bid_ask_quotes():
     ea=(Path(__file__).resolve().parents[1]/"ALQASEMY_TRADER_EA_v15.5.0.mq5").read_text(encoding="utf-8")
     assert "bool SyncMarketQuotes()" in ea
     assert '"/api/v1/mt5/quotes/sync"' in ea
-    assert '"bid":%.10f,"ask":%.10f' in ea
+    assert "tick.bid, tick.ask, IsoTime(tick.time)" in ea
     assert "last_quote_sync_time" in ea
     timer=ea[ea.index("void OnTimer()"):]
     assert "SyncMarketQuotes()" in timer
