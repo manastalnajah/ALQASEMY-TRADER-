@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -56,8 +57,7 @@ class _DB:
         return _Result(self.rows)
 
 
-@pytest.mark.asyncio
-async def test_atr_is_calculated_from_recent_closed_candles():
+def test_atr_is_calculated_from_recent_closed_candles():
     now = datetime.now(timezone.utc)
     from datetime import timedelta
     rows = [
@@ -66,12 +66,11 @@ async def test_atr_is_calculated_from_recent_closed_candles():
         {"open_time": now - timedelta(minutes=30), "high": 1.2, "low": 1.0, "close": 1.1},
     ]
     manager = SmartPositionManager(_DB(rows))
-    atr = await manager._fetch_atr_distance(symbol="EURUSD", timeframe="M15", period=2)
+    atr = asyncio.run(manager._fetch_atr_distance(symbol="EURUSD", timeframe="M15", period=2))
     assert atr == pytest.approx(0.20)
 
 
-@pytest.mark.asyncio
-async def test_atr_rejects_stale_candles():
+def test_atr_rejects_stale_candles():
     from datetime import timedelta
 
     stale = datetime.now(timezone.utc) - timedelta(hours=2)
@@ -81,6 +80,6 @@ async def test_atr_rejects_stale_candles():
         {"open_time": stale - timedelta(minutes=30), "high": 1.2, "low": 1.0, "close": 1.1},
     ]
     manager = SmartPositionManager(_DB(rows))
-    assert await manager._fetch_atr_distance(
+    assert asyncio.run(manager._fetch_atr_distance(
         symbol="EURUSD", timeframe="M15", period=2
-    ) is None
+    )) is None
