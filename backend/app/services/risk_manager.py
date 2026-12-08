@@ -61,44 +61,38 @@ async def _fresh_account(db: AsyncSession, account_id: str):
 
 # 🛠️ تحويل إلى async
 async def _get_or_create_risk_state(db: AsyncSession, account_id: str, equity: float):
-    """إدارة حالة المخاطر بطريقة آمنة بالكامل"""
+    """Lock/read risk state without committing; caller owns the whole transaction."""
     day_key = _utcnow().strftime("%Y-%m-%d")
-    
     state = (await db.execute(text("""
-        SELECT * FROM risk_state 
-        WHERE account_id = :account_id AND day_key = :day_key 
+        SELECT * FROM risk_state
+        WHERE account_id = :account_id AND day_key = :day_key
         FOR UPDATE
     """), {"account_id": account_id, "day_key": day_key})).mappings().first()
-    
+
     if not state:
-        try:
-            await db.execute(text("""
-                INSERT INTO risk_state (account_id, day_key, day_start_equity, high_water_equity, trading_halted, halt_reason, updated_at)
-                VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
-                ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
-            """), {"account_id": account_id, "day_key": day_key, "equity": equity, "now": _utcnow()})
-            await db.commit()
-        except Exception as insert_err:
-            await db.rollback() 
-            system_logger.debug(f"Risk state insert handled gracefully: {insert_err}")
-            
+        # ON CONFLICT makes concurrent first-use creation safe. Do not commit:
+        # committing here would release validate_and_size's transaction advisory lock.
+        await db.execute(text("""
+            INSERT INTO risk_state
+                (account_id, day_key, day_start_equity, high_water_equity,
+                 trading_halted, halt_reason, updated_at)
+            VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
+            ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
+        """), {"account_id": account_id, "day_key": day_key, "equity": equity, "now": _utcnow()})
         state = (await db.execute(text("""
-            SELECT * FROM risk_state 
+            SELECT * FROM risk_state
             WHERE account_id = :account_id AND day_key = :day_key
             FOR UPDATE
         """), {"account_id": account_id, "day_key": day_key})).mappings().first()
-        
         if not state:
-            return {"day_key": day_key, "day_start_equity": equity, "high_water_equity": equity, "trading_halted": False, "halt_reason": ""}
+            raise RuntimeError("RISK_STATE_UNAVAILABLE")
 
     high = max(float(state["high_water_equity"] or equity), equity)
     if high != float(state["high_water_equity"] or 0):
         await db.execute(text("""
-            UPDATE risk_state SET high_water_equity=:high, updated_at=:now 
+            UPDATE risk_state SET high_water_equity=:high, updated_at=:now
             WHERE account_id=:account_id AND day_key=:day_key
         """), {"high": high, "now": _utcnow(), "account_id": account_id, "day_key": day_key})
-        await db.commit()
-        
     return dict(state, high_water_equity=high)
 
 
@@ -124,7 +118,8 @@ async def _active_counts(db: AsyncSession, account_id: str, account_number: int,
 async def _symbol_spec(db: AsyncSession, symbol: str):
     return (await db.execute(text("""
         SELECT symbol, digits, point, tick_size, tick_value,
-               volume_min, volume_max, volume_step, stops_level_points, contract_size
+               volume_min, volume_max, volume_step, stops_level_points, contract_size,
+               updated_at
         FROM symbol_specs WHERE symbol=:symbol
     """), {"symbol": symbol})).mappings().first()
 
@@ -260,6 +255,26 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     spec = await _symbol_spec(db, symbol)
     if not spec:
         return None, "SYMBOL_SPEC_MISSING"
+    stamp = spec.get("updated_at")
+    if isinstance(stamp, str):
+        try:
+            stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            return None, "SYMBOL_SPEC_TIMESTAMP_INVALID"
+    if stamp is None:
+        return None, "SYMBOL_SPEC_TIMESTAMP_MISSING"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    spec_age = (_utcnow() - stamp).total_seconds()
+    max_spec_age = float(getattr(config, "symbol_spec_stale_seconds", config.account_stale_seconds))
+    if spec_age < -30 or spec_age > max_spec_age:
+        return None, "SYMBOL_SPEC_STALE"
+    try:
+        required = ("point", "tick_size", "tick_value", "volume_min", "volume_max", "volume_step")
+        if any(float(spec[key]) <= 0 or not math.isfinite(float(spec[key])) for key in required):
+            return None, "SYMBOL_SPEC_INVALID"
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None, "SYMBOL_SPEC_INVALID"
 
     lot = calculate_position_size(equity, config.risk_per_trade_pct, entry, stop, spec)
     if lot <= 0:
