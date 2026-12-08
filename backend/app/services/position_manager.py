@@ -306,7 +306,7 @@ class SmartPositionManager:
         sl = self._safe_float(position.sl)
         tp = self._safe_float(position.tp)
         profit = self._safe_float(position.profit)
-        contract_spec = (await self.db.execute(text("SELECT ss.tick_size, COALESCE(ss.tick_value_loss, ss.tick_value) AS tick_value_loss FROM symbol_specs ss JOIN trading_accounts ta ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key WHERE ta.id=:aid AND ss.symbol=:sym LIMIT 1"), {"aid": str(position.account_id), "sym": symbol})).mappings().first()
+        contract_spec = (await self.db.execute(text("SELECT ss.tick_size, COALESCE(ss.tick_value_loss, ss.tick_value) AS tick_value_loss, ss.commission_per_lot FROM symbol_specs ss JOIN trading_accounts ta ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key WHERE ta.id=:aid AND ss.symbol=:sym LIMIT 1"), {"aid": str(position.account_id), "sym": symbol})).mappings().first()
         if not contract_spec or float(contract_spec["tick_size"] or 0) <= 0 or float(contract_spec["tick_value_loss"] or 0) <= 0:
             logger.warning("Missing broker contract specification; position protection skipped for %s", symbol)
             return "skipped"
@@ -763,7 +763,7 @@ class SmartPositionManager:
         tick_value = float(contract_spec["tick_value_loss"] or 0)
         if tick_size <= 0 or tick_value <= 0:
             return 0.0
-        return abs(entry - sl) / tick_size * tick_value * volume
+        return (abs(entry - sl) / tick_size * tick_value + float(contract_spec.get("commission_per_lot") or 0)) * volume
 
     @staticmethod
     def _calculate_favorable_price(
