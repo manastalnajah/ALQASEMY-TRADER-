@@ -337,7 +337,7 @@ async def run_symbol_historical_report(
     bars = _as_candles(m5)
     cfg = BacktestConfig(
         initial_balance=initial_balance, risk_pct=risk_pct,
-        tick_size=float(specs["tick_size"]), tick_value=float(specs["tick_value"]),
+        tick_size=float(specs["tick_size"]), tick_value=float(specs.get("tick_value_loss") or specs["tick_value"]),
         volume_min=float(specs["volume_min"]), volume_max=float(specs["volume_max"]),
         volume_step=float(specs["volume_step"]), max_volume=float(specs["volume_max"]),
         spread=float(costs["spread_price"]), slippage=float(costs["slippage_price"]),
