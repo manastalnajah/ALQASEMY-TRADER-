@@ -976,7 +976,16 @@ async def sync_symbol_specs(
         except Exception:
             raw_json = request._json if hasattr(request, "_json") else {}
 
-        specs_data = raw_json if isinstance(raw_json, list) else [raw_json]
+        if not isinstance(raw_json, dict):
+            raise HTTPException(422, "Broker/server/account identity required")
+        broker_name, broker_key, server_key = _identity_keys(raw_json.get("broker"), raw_json.get("server"))
+        account_number = int(raw_json.get("account_number") or 0)
+        if account_number <= 0:
+            raise HTTPException(422, "account_number required")
+        account = (await db.execute(text("SELECT id FROM trading_accounts WHERE broker_key=:b AND server_key=:s AND account_number=:n LIMIT 1"), {"b": broker_key, "s": server_key, "n": account_number})).first()
+        if not account:
+            raise HTTPException(409, "Sync account before symbol specifications")
+        specs_data = [raw_json]
 
         count = 0
         for s in specs_data:
@@ -1055,6 +1064,9 @@ async def sync_symbol_specs(
         await db.commit()
         return {"status": "success", "count": count}
 
+    except HTTPException:
+        await db.rollback()
+        raise
     except Exception as exc:
         await db.rollback()
         logger.exception("Specs sync failed: %s", exc)
