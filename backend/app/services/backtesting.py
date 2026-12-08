@@ -134,11 +134,18 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
               "daily_loss_pct": 0.0, "drawdown_pct": 0.0,
               "daily_halted": False, "max_drawdown_halted": False}]
 
-    def marked_pnl(position, bar, at_open=False):
+    def marked_pnl(position, bar, at_open=False, excursion=None):
         if position is None:
             return 0.0
-        suffix = "open" if at_open else "close"
         side = position["direction"]
+        if at_open:
+            suffix = "open"
+        elif excursion == "adverse":
+            suffix = "low" if side == "BUY" else "high"
+        elif excursion == "favorable":
+            suffix = "high" if side == "BUY" else "low"
+        else:
+            suffix = "close"
         if has_bid_ask:
             mark = float(bar[f"bid_{suffix}"]) if side == "BUY" else float(bar[f"ask_{suffix}"])
         else:
@@ -216,13 +223,19 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         # floating losses/profits in the curve and both protection thresholds.
         unrealized = marked_pnl(pos, b, at_open=False)
         marked_equity = equity + unrealized
-        high_water_equity = max(high_water_equity, marked_equity)
+        # OHLC cannot reveal the intrabar path. Use the worst executable
+        # excursion for risk-limit checks and the best excursion for the
+        # high-water mark, while retaining close equity in the visible curve.
+        adverse_equity = equity + marked_pnl(pos, b, excursion="adverse")
+        favorable_equity = equity + marked_pnl(pos, b, excursion="favorable")
+        risk_equity = min(marked_equity, adverse_equity)
+        high_water_equity = max(high_water_equity, marked_equity, favorable_equity)
         daily_loss_pct = (
-            max(0.0, (day_start_equity - marked_equity) / day_start_equity * 100.0)
+            max(0.0, (day_start_equity - risk_equity) / day_start_equity * 100.0)
             if day_start_equity > 0 else 100.0
         )
         drawdown_pct = (
-            max(0.0, (high_water_equity - marked_equity) / high_water_equity * 100.0)
+            max(0.0, (high_water_equity - risk_equity) / high_water_equity * 100.0)
             if high_water_equity > 0 else 100.0
         )
         if daily_loss_pct >= c.daily_loss_limit_pct and not daily_halted:
@@ -233,8 +246,10 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
 
         curve.append({
             "time": stamp, "equity": marked_equity, "balance": equity,
-            "unrealized_pnl": unrealized, "daily_loss_pct": daily_loss_pct,
-            "drawdown_pct": drawdown_pct, "daily_halted": daily_halted,
+            "unrealized_pnl": unrealized, "intrabar_worst_equity": risk_equity,
+            "intrabar_peak_equity": high_water_equity,
+            "daily_loss_pct": daily_loss_pct, "drawdown_pct": drawdown_pct,
+            "daily_halted": daily_halted,
             "max_drawdown_halted": max_drawdown_halted,
         })
 
