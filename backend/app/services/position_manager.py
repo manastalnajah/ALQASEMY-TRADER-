@@ -20,6 +20,7 @@
 # ============================================================
 
 import logging
+from math import isfinite
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -296,13 +297,14 @@ class SmartPositionManager:
         tp = self._safe_float(position.tp)
         profit = self._safe_float(position.profit)
 
-        # حساب المخاطرة الأصلية
+        spec = await self._fetch_symbol_spec(symbol)
+        if spec is None:
+            logger.warning("Skipping %s management: symbol specifications missing or stale", symbol)
+            return "skipped"
         initial_risk = self._calculate_initial_risk(
-            side=side,
-            entry=entry,
-            sl=sl,
+            side=side, entry=entry, sl=sl,
             volume=self._safe_float(position.volume),
-            symbol=symbol,
+            tick_size=spec["tick_size"], tick_value=spec["tick_value"],
         )
 
         state = await self.command_repo.upsert_state(
@@ -382,16 +384,17 @@ class SmartPositionManager:
             )
 
         # 6.2 حساب المقترح لـ SL (Break-Even, Profit Lock, Trailing)
+        atr_distance = None
+        if current_r >= settings["trailing_start_r"]:
+            atr_distance = await self._fetch_atr_distance(
+                symbol=symbol, timeframe="M15", period=int(settings["atr_period"])
+            )
         proposed_sl = self._calculate_proposed_sl(
-            side=side,
-            entry=entry,
-            current_price=current,
-            current_r=current_r,
-            initial_risk=stored_risk,
+            side=side, entry=entry, current_price=current,
+            current_r=current_r, initial_risk=stored_risk,
             volume=self._safe_float(position.volume),
-            symbol=symbol,
-            settings=settings,
-            current_sl=sl,
+            tick_size=spec["tick_size"], tick_value=spec["tick_value"],
+            atr_distance=atr_distance, settings=settings, current_sl=sl,
         )
 
         # 6.3 TP Progress Protection
@@ -522,7 +525,9 @@ class SmartPositionManager:
         current_r: float,
         initial_risk: float,
         volume: float,
-        symbol: str,
+        tick_size: float,
+        tick_value: float,
+        atr_distance: Optional[float],
         settings: dict,
         current_sl: float,
     ) -> Optional[float]:
@@ -554,7 +559,8 @@ class SmartPositionManager:
                 entry=entry,
                 money=locked_money,
                 volume=volume,
-                symbol=symbol,
+                tick_size=tick_size,
+                tick_value=tick_value,
             )
             if lock_sl is not None:
                 candidates.append(lock_sl)
@@ -563,7 +569,6 @@ class SmartPositionManager:
         # 3. ATR Trailing
         # --------------------------------------------------------
         if current_r >= settings["trailing_start_r"]:
-            atr_distance = self._calculate_atr_distance(symbol, settings)
             if atr_distance is not None and atr_distance > 0:
                 if side == "BUY":
                     trailing_sl = current_price - atr_distance
@@ -732,38 +737,14 @@ class SmartPositionManager:
 
     @staticmethod
     def _calculate_initial_risk(
-        *,
-        side: str,
-        entry: float,
-        sl: float,
-        volume: float,
-        symbol: str,
+        *, side: str, entry: float, sl: float, volume: float,
+        tick_size: float, tick_value: float,
     ) -> float:
-        """
-        حساب المخاطرة الأصلية بالدولار.
-
-        ملاحظة: هذه قيمة تقديرية. الطريقة الدقيقة تتطلب
-        مواصفات الرمز (tick_value, tick_size).
-        """
-        if entry <= 0 or sl <= 0 or volume <= 0:
+        """Initial stop risk in the account currency using broker tick economics."""
+        if min(entry, sl, volume, tick_size, tick_value) <= 0:
             return 0.0
-
         distance = abs(entry - sl)
-        if distance <= 0:
-            return 0.0
-
-        # محاولة استخدام مواصفات الرمز من قاعدة البيانات
-        # سنستخدم قيمًا افتراضية هنا؛ يمكن تحسينها لاحقًا
-        # بجلب tick_value و tick_size من symbol_specs.
-        # للنسخة الحالية، نستخدم تقديرًا:
-        if "XAU" in symbol.upper():
-            # الذهب: 1$ حركة = 100$ لكل 1.0 لوت (تقريبًا)
-            # 1 لوت = 100 أونصة
-            return distance * volume * 100.0
-        else:
-            # الفوركس: 1 pip = 10$ لكل 1.0 لوت (للأزواج الدولارية)
-            # 1 pip = 0.0001
-            return distance * volume * 100000.0
+        return distance / tick_size * tick_value * volume if distance > 0 else 0.0
 
     @staticmethod
     def _calculate_favorable_price(
@@ -776,45 +757,83 @@ class SmartPositionManager:
 
     @staticmethod
     def _money_to_sl(
-        *,
-        side: str,
-        entry: float,
-        money: float,
-        volume: float,
-        symbol: str,
+        *, side: str, entry: float, money: float, volume: float,
+        tick_size: float, tick_value: float,
     ) -> Optional[float]:
-        """تحويل مبلغ بالدولار إلى مسافة سعرية."""
-        if money <= 0 or volume <= 0:
+        """Convert account-currency profit lock into a price distance."""
+        if min(money, volume, tick_size, tick_value) <= 0:
             return None
-
-        # نفس افتراضات _calculate_initial_risk
-        if "XAU" in symbol.upper():
-            distance = money / (volume * 100.0)
-        else:
-            distance = money / (volume * 100000.0)
-
+        distance = money * tick_size / (volume * tick_value)
+        if not isfinite(distance) or distance <= 0:
+            return None
         if side == "BUY":
             return entry + distance
-        else:
+        if side == "SELL":
             return entry - distance
+        return None
 
-    @staticmethod
-    def _calculate_atr_distance(
-        symbol: str,
-        settings: dict,
+    async def _fetch_symbol_spec(self, symbol: str) -> Optional[dict]:
+        """Return complete, fresh broker specifications or fail closed."""
+        result = await self.db.execute(text("""
+            SELECT tick_size, tick_value, updated_at
+            FROM symbol_specs WHERE symbol = :symbol
+        """), {"symbol": symbol})
+        row = result.mappings().first()
+        if not row:
+            return None
+        try:
+            tick_size, tick_value = float(row["tick_size"]), float(row["tick_value"])
+            stamp = row["updated_at"]
+            if isinstance(stamp, str):
+                stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if stamp is None:
+                return None
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - stamp).total_seconds()
+            if age < -30 or age > 300 or not isfinite(tick_size) or not isfinite(tick_value):
+                return None
+            if tick_size <= 0 or tick_value <= 0:
+                return None
+            return {"tick_size": tick_size, "tick_value": tick_value}
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+
+    async def _fetch_atr_distance(
+        self, *, symbol: str, timeframe: str, period: int,
     ) -> Optional[float]:
-        """
-        حساب مسافة ATR.
-
-        ملاحظة: للحصول على ATR حقيقي، يجب جلب آخر شمعة
-        من قاعدة البيانات. النسخة الحالية تستخدم تقديرًا.
-        """
-        # TODO: جلب ATR من قاعدة البيانات
-        # للنسخة الحالية، نستخدم قيمًا تقديرية:
-        if "XAU" in symbol.upper():
-            return 3.0  # 3$ للذهب
-        else:
-            return 0.0020  # 20 pip لليورو
+        """Calculate ATR from fresh, closed candles; no hard-coded price fallback."""
+        if period <= 0:
+            return None
+        result = await self.db.execute(text("""
+            SELECT open_time, high, low, close FROM candles
+            WHERE symbol_name = :symbol AND timeframe = :timeframe AND is_closed = true
+            ORDER BY open_time DESC LIMIT :limit
+        """), {"symbol": symbol, "timeframe": timeframe, "limit": period + 1})
+        rows = list(result.mappings().all())
+        if len(rows) < period + 1:
+            return None
+        rows.reverse()
+        try:
+            stamp = rows[-1]["open_time"]
+            if isinstance(stamp, str):
+                stamp = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - stamp).total_seconds()
+            if age < -30 or age > 1800:
+                return None
+            ranges, previous_close = [], float(rows[0]["close"])
+            for row in rows[1:]:
+                high, low, close = float(row["high"]), float(row["low"]), float(row["close"])
+                if not all(isfinite(v) and v > 0 for v in (high, low, close)) or high < low:
+                    return None
+                ranges.append(max(high - low, abs(high - previous_close), abs(low - previous_close)))
+                previous_close = close
+            atr = sum(ranges[-period:]) / period
+            return atr if isfinite(atr) and atr > 0 else None
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
 
     @staticmethod
     def _most_protective(
