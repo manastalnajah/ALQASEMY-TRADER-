@@ -151,13 +151,14 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
     # 🛡️ نظام المراقبة النشطة (Active Trade Management)
     # ==================================================
     account_number_int = int(market_data.get("account_number", 0))
-    if account_number_int > 0:
+    account_id = str(account_id) if account_id else ""
+    if account_id:
         open_position = (await db.execute(text("""
-            SELECT ticket, position_type, volume 
-            FROM open_positions 
-            WHERE symbol = :sym AND account_number = :acc
+            SELECT ticket, position_type, volume
+            FROM open_positions
+            WHERE account_id=CAST(:account_id AS UUID) AND symbol=:sym
             LIMIT 1
-        """), {"sym": symbol, "acc": account_number_int})).mappings().first()
+        """), {"account_id":account_id,"sym":symbol})).mappings().first()
 
         if open_position:
             pos_ticket = int(open_position["ticket"])

@@ -251,7 +251,6 @@ class SmartPositionManager:
         for row in rows:
             pos = OpenPosition()
             pos.account_id = row["account_id"]
-            pos.account_id = row["account_id"]
             pos.ticket = int(row["ticket"])
             pos.account_number = int(row["account_number"])
             pos.symbol = str(row["symbol"])
