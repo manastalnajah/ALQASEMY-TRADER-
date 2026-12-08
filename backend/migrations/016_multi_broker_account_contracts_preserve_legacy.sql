@@ -161,10 +161,20 @@ ALTER TABLE public.symbol_specs
  ADD COLUMN IF NOT EXISTS swap_short float NOT NULL DEFAULT 0,
  ADD COLUMN IF NOT EXISTS source varchar(32) NOT NULL DEFAULT 'MT5';
 
+DO $
+BEGIN
+ IF EXISTS(SELECT 1 FROM public.symbol_specs WHERE broker_key IS NULL OR server_key IS NULL)
+    AND (SELECT COUNT(*) FROM (
+      SELECT DISTINCT broker_key,server_key FROM public.trading_accounts
+    ) identities) <> 1
+ THEN
+   RAISE EXCEPTION 'Legacy symbol specifications cannot be assigned safely: expected exactly one broker/server identity';
+ END IF;
+END $;
 UPDATE public.symbol_specs ss
-SET broker_key=ta.broker_key, server_key=ta.server_key,
+SET broker_key=(SELECT ta.broker_key FROM public.trading_accounts ta ORDER BY ta.created_at,ta.id LIMIT 1),
+    server_key=(SELECT ta.server_key FROM public.trading_accounts ta ORDER BY ta.created_at,ta.id LIMIT 1),
     base_symbol=COALESCE(ss.base_symbol,ss.symbol)
-FROM public.trading_accounts ta
 WHERE ss.broker_key IS NULL OR ss.server_key IS NULL;
 UPDATE public.symbol_specs SET base_symbol=symbol WHERE base_symbol IS NULL;
 
