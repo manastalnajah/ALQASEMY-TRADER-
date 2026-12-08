@@ -134,7 +134,7 @@ jobs:
           PY
 
   historical-signal-replay:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
     needs: backend-tests
     name: Signal replay ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
@@ -143,7 +143,7 @@ jobs:
       fail-fast: false
       matrix:
         symbol: [EURUSD, GBPUSD]
-        year: [2020, 2021, 2022, 2023, 2024, 2025]
+        year: [2025]
     defaults:
       run:
         working-directory: backend
@@ -178,7 +178,7 @@ jobs:
           retention-days: 90
 
   historical-rejection-diagnostic:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
     needs: backend-tests
     name: Rejection diagnostics ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
@@ -187,7 +187,7 @@ jobs:
       fail-fast: false
       matrix:
         symbol: [EURUSD, GBPUSD]
-        year: [2020, 2021, 2022, 2023, 2024, 2025]
+        year: [2025]
     defaults:
       run:
         working-directory: backend
@@ -231,7 +231,7 @@ jobs:
           retention-days: 90
 
   historical-metaquotes-pnl-baseline:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
     needs: backend-tests
     name: MetaQuotes-Demo EURUSD PnL ${{ matrix.year }}
     runs-on: ubuntu-latest
@@ -239,7 +239,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        year: [2020, 2021, 2022, 2023, 2024, 2025]
+        year: [2025]
     defaults:
       run:
         working-directory: backend
