@@ -20,6 +20,8 @@ def test_quote_upsert_uses_account_uuid_and_exact_symbol():
     source=inspect.getsource(mt5_router.sync_market_quotes)
     assert "ON CONFLICT (account_id,symbol)" in source
     assert "SELECT id FROM trading_accounts" in source
+    assert 'build_feed_key("mt5",bk,sk)' in source
+    assert "broker_key,server_key,feed_key" in source
 
 
 def test_heartbeat_requires_broker_and_server_identity():
@@ -134,3 +136,13 @@ def test_quote_ingestion_resolves_exact_broker_server_account():
     assert "broker_key=:bk AND server_key=:sk" in source
     assert "account_number=:n AND ea_id=:ea" in source
     assert "ON CONFLICT (account_id,symbol)" in source
+
+
+def test_position_management_state_creation_persists_canonical_account_id():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/repositories/position_command_repo.py").read_text()
+    start=source.index("async def upsert_state(")
+    end=source.index("async def get_state(",start)
+    block=source[start:end]
+    assert "PositionManagementState(" in block
+    assert "account_id=self._to_uuid(account_id)" in block
