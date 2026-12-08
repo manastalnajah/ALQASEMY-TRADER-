@@ -82,19 +82,21 @@ from the closed candle window. It no longer fabricates contract defaults.
 No strategy source code has been copied. Check each upstream license before
 any future source-level reuse.
 
-## Validation status and next gates
+## Validation status — 2026-12-08
 
-The code and focused regression tests have been added on
-`research/regime-based-strategy-v2`. They have **not yet been executed** at the
-time of this report. The next steps are:
-1. Run focused regime-engine/shared-gate tests and fix all failures.
-2. Run the complete backend test suite.
-3. Re-run per-symbol full-gate diagnostics for EURUSD and GBPUSD.
-4. Re-run realistic historical PnL and walk-forward using the exact same signal
-   gate and observed BID/ASK data.
-5. Review out-of-sample trade count, expectancy, drawdown, cost sensitivity,
-   and rejection reasons. More signals alone are not success.
-6. Compare with actual MetaQuotes-Demo deal history before any EA rollout.
+- Focused regime-engine/shared-gate tests: **15 passed**.
+- Full backend suite: **154 passed, 1 skipped**.
+- Current paired BID/ASK signal diagnostics are running for EURUSD and GBPUSD;
+  the output is not yet available, so no improvement in trade frequency or
+  profitability is claimed.
+- Quantitative PnL and walk-forward remain blocked until verified MetaQuotes-Demo
+  symbol specifications and execution-cost assumptions are supplied. The
+  repository GBPUSD profile is explicitly pending and must not be filled with
+  EURUSD values.
+
+Next: inspect per-symbol signal diagnostics, then run spread sensitivity and
+broker-profile-gated PnL/walk-forward. Compare actual Demo deal history before
+any EA rollout.
 
 This branch is research-only. `main`, backup refs, the production EA, and live
 trade settings have not been changed.
