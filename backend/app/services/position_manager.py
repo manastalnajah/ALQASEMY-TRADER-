@@ -386,6 +386,7 @@ class SmartPositionManager:
         if giveback_action:
             return await self._create_command(
                 account_number=account_number,
+                account_id=str(position.account_id),
                 ea_id=ea_id,
                 ticket=ticket,
                 identifier=position.identifier,
@@ -681,6 +682,7 @@ class SmartPositionManager:
         self,
         *,
         account_number: int,
+        account_id: str,
         ea_id: str,
         ticket: int,
         identifier,
@@ -700,7 +702,7 @@ class SmartPositionManager:
         try:
             result = await trade_service.process_position_command(
                 db=self.db,
-                account_id="",  # سيُستخرج من account_number
+                account_id=account_id,
                 account_number=account_number,
                 ea_id=ea_id,
                 position_ticket=ticket,
