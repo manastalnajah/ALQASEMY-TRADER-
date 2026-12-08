@@ -245,7 +245,7 @@ def evaluate_regime_strategy(
     # Mean-reversion is considered only in a demonstrably weak-trend regime.
     # It uses a Bollinger re-entry plus RSI turn, not a prediction that price
     # must return to a simple moving average.
-    elif range_enabled and h1_adx <= RANGE_ADX_MAX:
+    elif range_enabled and h1_adx <= RANGE_ADX_MAX and m15_adx <= 22.0:
         regime = "RANGE"
         m5_mid = close.rolling(20).mean()
         m5_std = close.rolling(20).std(ddof=0)
@@ -257,14 +257,24 @@ def evaluate_regime_strategy(
             return blocked("invalid_range_bands", diagnostics=diagnostics)
         buy_reentry = float(close.iloc[-2]) <= prev_lower and price > now_lower
         sell_reentry = float(close.iloc[-2]) >= prev_upper and price < now_upper
-        if buy_reentry and rsi_prev < 38.0 and rsi_now > rsi_prev and price > candle_open:
+        if buy_reentry and sell_reentry:
+            return blocked("ambiguous_two_sided_range_reentry", diagnostics=diagnostics)
+        if buy_reentry:
             direction = "BUY"
             score_parts = {"low_ADX_range_regime": 30, "bollinger_reentry": 30,
-                           "rsi_reversal": 20, "candle_confirmation": 10, "spread_quality": 10}
-        elif sell_reentry and rsi_prev > 62.0 and rsi_now < rsi_prev and price < candle_open:
+                           "spread_quality": 10}
+            if rsi_prev < 38.0 and rsi_now > rsi_prev:
+                score_parts["rsi_reversal"] = 20
+            if price > candle_open:
+                score_parts["candle_confirmation"] = 10
+        elif sell_reentry:
             direction = "SELL"
             score_parts = {"low_ADX_range_regime": 30, "bollinger_reentry": 30,
-                           "rsi_reversal": 20, "candle_confirmation": 10, "spread_quality": 10}
+                           "spread_quality": 10}
+            if rsi_prev > 62.0 and rsi_now < rsi_prev:
+                score_parts["rsi_reversal"] = 20
+            if price < candle_open:
+                score_parts["candle_confirmation"] = 10
         score = sum(score_parts.values())
         selected_name = "volatility_band_reversal_v2"
         diagnostics.update({
