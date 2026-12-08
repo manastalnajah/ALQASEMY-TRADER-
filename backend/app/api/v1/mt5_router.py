@@ -167,7 +167,7 @@ async def run_strategy_in_background(
                 )
                 return
 
-            # جلب مواصفات الرمز
+            # Require current broker symbol specifications; do not invent fallbacks.
             spec = (await db.execute(
                 text("""
                     SELECT tick_size, tick_value, point, digits,
@@ -179,11 +179,40 @@ async def run_strategy_in_background(
                 """),
                 {"sym": symbol},
             )).mappings().first()
-
-            tick_size = float(spec["tick_size"]) if spec and spec.get("tick_size") else (
-                0.01 if "XAU" in symbol.upper() else 0.00001
+            required_spec = (
+                "tick_size", "tick_value", "point",
+                "volume_min", "volume_max", "volume_step",
             )
-            tick_value = float(spec["tick_value"]) if spec and spec.get("tick_value") else 1.0
+            if not spec or any(float(spec.get(key) or 0.0) <= 0 for key in required_spec):
+                logger.warning("Strategy skipped: incomplete symbol contract for %s", symbol)
+                return
+
+            # The same recent account/EA quote contract is used by the trading worker.
+            quote = (await db.execute(
+                text("""
+                    SELECT bid, ask, quote_time
+                    FROM market_quotes
+                    WHERE account_number = :account
+                      AND ea_id = :ea_id
+                      AND symbol = :symbol
+                      AND quote_time >= NOW() - INTERVAL '15 seconds'
+                    ORDER BY quote_time DESC
+                    LIMIT 1
+                """),
+                {
+                    "account": int(account["account_number"]),
+                    "ea_id": ea_id,
+                    "symbol": symbol.upper(),
+                },
+            )).mappings().first()
+            if not quote:
+                logger.warning("Strategy skipped: missing or stale live quote for %s", symbol)
+                return
+            bid, ask = float(quote["bid"]), float(quote["ask"])
+            point = float(spec["point"])
+            if bid <= 0 or ask < bid or point <= 0:
+                logger.warning("Strategy skipped: invalid quote/point for %s", symbol)
+                return
 
             market_data = {
                 "symbol": symbol,
@@ -196,8 +225,19 @@ async def run_strategy_in_background(
                 "volume": float(latest_candle.volume),
                 "balance": real_balance,
                 "equity": real_equity,
-                "tick_size": tick_size,
-                "tick_value": tick_value,
+                "bid": bid,
+                "ask": ask,
+                "spread_points": (ask - bid) / point,
+                "max_spread_points": float(config.max_spread_points),
+                "point": point,
+                "tick_size": float(spec["tick_size"]),
+                "tick_value": float(spec["tick_value"]),
+                "digits": int(spec["digits"]),
+                "volume_min": float(spec["volume_min"]),
+                "volume_max": float(spec["volume_max"]),
+                "volume_step": float(spec["volume_step"]),
+                "stops_level_points": int(spec["stops_level_points"] or 0),
+                "freeze_level_points": int(spec["freeze_level_points"] or 0),
                 "ea_id": ea_id,
                 "account_number": int(account["account_number"]) or None,
                 "candle_key": str(latest_candle.open_time),
