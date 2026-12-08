@@ -166,3 +166,14 @@ def test_mean_reversion_profile_does_not_trade_a_strong_trend():
     result = _evaluate(_trend_market(), settings=_settings("rsi_reversion"))
     assert not result["approved"]
     assert result["reason"] == "market_regime_not_suitable_for_enabled_playbooks"
+
+
+def test_disabling_golden_does_not_allow_a_trend_entry():
+    settings = SimpleNamespace(
+        enabled_strategies=("regime_adaptive",),
+        allow_golden_setup=False,
+        allow_scalping=False,
+    )
+    result = _evaluate(_trend_market(), settings=settings)
+    assert not result["approved"]
+    assert result["reason"] == "market_regime_not_suitable_for_enabled_playbooks"
