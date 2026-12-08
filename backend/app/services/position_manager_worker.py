@@ -41,7 +41,7 @@ async def run_position_management_once():
         try:
             # جلب الحسابات النشطة
             accounts = (await db.execute(text("""
-                SELECT account_number, ea_id
+                SELECT id AS account_id, account_number, ea_id
                 FROM trading_accounts
                 WHERE is_active = true
                   AND is_trade_allowed = true
@@ -59,6 +59,7 @@ async def run_position_management_once():
                     summary = await manager.run_for_account(
                         account_number=acc["account_number"],
                         ea_id=acc["ea_id"] or "",
+                        account_id=str(acc["account_id"]),
                     )
 
                     if summary["commands_created"] > 0:
