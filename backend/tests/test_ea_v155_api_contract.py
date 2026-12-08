@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from app.api.v1 import mt5_router
+from app.api.v1.history_router import router as mt5_history_router
 
 
 def _ea_source():
@@ -13,7 +14,8 @@ def _ea_source():
 def test_ea_v155_endpoints_are_implemented_by_backend():
     source = _ea_source()
     backend_paths = {
-        route.path for route in mt5_router.router.routes
+        route.path for router in (mt5_router.router, mt5_history_router)
+        for route in router.routes
         if getattr(route, "methods", None)
     }
 
@@ -32,6 +34,8 @@ def test_ea_v155_endpoints_are_implemented_by_backend():
         "/api/v1/mt5/position-commands/{command_id}/ack",
         "/api/v1/mt5/position-commands/{command_id}/report",
         "/api/v1/mt5/positions/tp-extension",
+        "/api/v1/mt5/quotes/sync",
+        "/api/v1/mt5/history/sync",
     }
 
     assert required_backend_paths.issubset(backend_paths)
@@ -47,6 +51,8 @@ def test_ea_v155_endpoints_are_implemented_by_backend():
         "/api/v1/mt5/commands?limit=10&account_number=",
         "/api/v1/mt5/position-commands?limit=10&account_number=",
         "/api/v1/mt5/positions/tp-extension",
+        "/api/v1/mt5/quotes/sync",
+        "/api/v1/mt5/history/sync",
         "X-MT5-Key: ",
     )
     for fragment in required_ea_fragments:
@@ -114,3 +120,22 @@ def test_ea_sends_account_currency_specific_contract_valuation():
     assert "ACCOUNT_CURRENCY" in source
     assert "tick_value_loss" in source
     assert "tick_value_profit" in source
+
+
+def test_ea_v155_symbol_enablement_matches_current_market_scope():
+    source = _ea_source()
+    assert "input bool   EnableEURUSDTrading      = true;" in source
+    assert "input bool   EnableGBPUSDTrading      = true;" in source
+    assert "input bool   EnableXAUUSDTrading      = false;" in source
+    assert "SYMBOL_DISABLED_BY_EA_CONFIG" in source
+    assert "if(IsConfiguredSymbolEnabled(\"EURUSD\") && !SyncSymbol(SymbolEUR))" in source
+    assert "if(IsConfiguredSymbolEnabled(\"GBPUSD\") && !SyncSymbol(SymbolGBP))" in source
+    assert "if(IsConfiguredSymbolEnabled(\"XAUUSD\") && !SyncSymbol(SymbolXAU))" in source
+
+
+def test_ea_v155_initialization_requires_live_quotes_and_fails_closed_on_core_sync():
+    source = _ea_source()
+    assert "if(!SyncMarketQuotes())" in source
+    assert "Position snapshot sync failed; pausing backend commands" in source
+    assert "Pending-order snapshot sync failed; pausing backend commands" in source
+    assert "live BID/ASK quote synchronization failed" in source
