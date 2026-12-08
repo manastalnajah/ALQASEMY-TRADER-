@@ -202,3 +202,51 @@ def test_bid_ask_long_stop_gap_uses_bid_open_and_does_not_double_charge_spread()
     assert trade["exit_reason"] == "stop_loss"
     assert trade["exit_price"] == pytest.approx(96.9)  # BID open - slippage, no extra spread
 
+
+
+def test_floating_loss_marks_to_market_and_blocks_new_entries_without_forced_close():
+    bars = make_bars([
+        (100,101,99,100),
+        (100,101,95,96),
+        (96,97,95,96),
+    ])
+    signals = [
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        None,
+    ]
+    result = run_backtest(
+        bars, signals,
+        cfg(risk_pct=1, daily_loss_limit_pct=0.3, max_drawdown_pct=10),
+    )
+    floating_bar = result.equity_curve[2]
+    assert floating_bar["balance"] == pytest.approx(10000)
+    assert floating_bar["unrealized_pnl"] < 0
+    assert floating_bar["equity"] < floating_bar["balance"]
+    assert floating_bar["daily_halted"] is True
+    assert len(result.trades) == 1
+    assert result.trades[0]["exit_reason"] == "end_of_data"
+    assert result.metrics["risk_limits_force_liquidation"] is False
+
+
+def test_floating_drawdown_is_included_in_max_drawdown_and_halts_entries():
+    bars = make_bars([
+        (100,101,99,100),
+        (100,101,95,96),
+        (96,101,95,100),
+        (100,101,99,100),
+    ])
+    signals = [
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        None,
+    ]
+    result = run_backtest(
+        bars, signals,
+        cfg(risk_pct=1, daily_loss_limit_pct=100, max_drawdown_pct=0.3),
+    )
+    assert result.equity_curve[2]["drawdown_pct"] >= 0.3
+    assert result.equity_curve[2]["max_drawdown_halted"] is True
+    assert result.metrics["max_drawdown_halted"] is True
+    assert len(result.trades) == 1
