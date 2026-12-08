@@ -1947,39 +1947,60 @@ bool SyncSymbol(string symbol)
 {
    if(!SymbolSelect(symbol, true)) return false;
 
-   int    digits      = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
-   double point       = SymbolInfoDouble(symbol, SYMBOL_POINT);
-   double tick_size   = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
-   double tick_value  = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
-   double vmin        = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
-   double vmax        = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX);
-   double vstep       = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
-   int    stops       = (int)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
-   int    freeze      = (int)SymbolInfoInteger(symbol, SYMBOL_TRADE_FREEZE_LEVEL); // ✅ جديد
-   double contract    = SymbolInfoDouble(symbol, SYMBOL_TRADE_CONTRACT_SIZE);
+   int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   double point=SymbolInfoDouble(symbol,SYMBOL_POINT);
+   double tick_size=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE);
+   double tick_value=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE);
+   double tick_value_loss=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_LOSS);
+   double tick_value_profit=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_PROFIT);
+   double vmin=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
+   double vmax=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX);
+   double vstep=SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP);
+   int stops=(int)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL);
+   int freeze=(int)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL);
+   int spread_points=(int)SymbolInfoInteger(symbol,SYMBOL_SPREAD);
+   int calculation_mode=(int)SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE);
+   double contract=SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE);
+   double swap_long=SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG);
+   double swap_short=SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT);
+   string account_currency=AccountInfoString(ACCOUNT_CURRENCY);
+   string profit_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT);
+   string margin_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN);
 
-   if(point <= 0 || tick_size <= 0 || vmin <= 0 || vmax <= 0 || vstep <= 0) return false;
+   if(point<=0 || tick_size<=0 || tick_value<=0 || tick_value_loss<=0 ||
+      tick_value_profit<=0 || vmin<=0 || vmax<=0 || vstep<=0 || contract<=0 ||
+      account_currency=="") return false;
 
-   string body = StringFormat(
-      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\",\"symbol\":\"%s\",\"digits\":%d,\"point\":%.12f,\"tick_size\":%.12f,"
-      "\"tick_value\":%.12f,\"volume_min\":%.8f,\"volume_max\":%.8f,"
-      "\"volume_step\":%.8f,\"stops_level_points\":%d,"
-      "\"freeze_level_points\":%d,"
-      "\"contract_size\":%.8f}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN), EscapeJson(AccountInfoString(ACCOUNT_COMPANY)), EscapeJson(AccountInfoString(ACCOUNT_SERVER)), EscapeJson(Canonical(symbol)), digits, point, tick_size, tick_value,
-      vmin, vmax, vstep, stops, freeze, contract
+   string exact_symbol=Canonical(symbol);
+   string body=StringFormat(
+      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
+      "\"symbol\":\"%s\",\"base_symbol\":\"%s\",\"digits\":%d,"
+      "\"point\":%.12f,\"tick_size\":%.12f,\"tick_value\":%.12f,"
+      "\"tick_value_loss\":%.12f,\"tick_value_profit\":%.12f,"
+      "\"account_currency\":\"%s\",\"profit_currency\":\"%s\","
+      "\"margin_currency\":\"%s\",\"calculation_mode\":%d,\"spread_points\":%d,"
+      "\"volume_min\":%.8f,\"volume_max\":%.8f,\"volume_step\":%.8f,"
+      "\"stops_level_points\":%d,\"freeze_level_points\":%d,"
+      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),
+      EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
+      EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
+      EscapeJson(exact_symbol),EscapeJson(exact_symbol),digits,point,tick_size,tick_value,
+      tick_value_loss,tick_value_profit,EscapeJson(account_currency),
+      EscapeJson(profit_currency),EscapeJson(margin_currency),calculation_mode,spread_points,
+      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short
    );
 
    string out;
-   if(!Http("POST", "/api/v1/mt5/specs/sync", body, out)) return false;
+   if(!Http("POST","/api/v1/mt5/specs/sync",body,out)) return false;
 
-   ENUM_TIMEFRAMES timeframes[3] = {DirectionTimeframe, ConfirmationTimeframe, EntryTimeframe};
-   for(int t = 0; t < 3; t++)
+   ENUM_TIMEFRAMES timeframes[3]={DirectionTimeframe,ConfirmationTimeframe,EntryTimeframe};
+   for(int t=0;t<3;t++)
    {
-      bool already = false;
-      for(int p = 0; p < t; p++) if(timeframes[p] == timeframes[t]) { already = true; break; }
+      bool already=false;
+      for(int p=0;p<t;p++) if(timeframes[p]==timeframes[t]) { already=true; break; }
       if(already) continue;
-      if(!SyncTimeframe(symbol, timeframes[t])) return false;
+      if(!SyncTimeframe(symbol,timeframes[t])) return false;
    }
    return true;
 }
