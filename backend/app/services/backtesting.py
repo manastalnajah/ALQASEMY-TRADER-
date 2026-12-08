@@ -94,9 +94,11 @@ def _metrics(trades, curve, initial, final):
     pnl=[t["net_pnl"] for t in trades]
     wins=[x for x in pnl if x>0]; losses=[x for x in pnl if x<0]
     gp=sum(wins); gl=abs(sum(losses)); peak=initial; dd=0.0
-    for p in curve:
-        peak=max(peak,p["equity"])
-        if peak>0: dd=max(dd,(peak-p["equity"])/peak*100)
+    for point in curve:
+        peak = max(peak, point.get("intrabar_peak_equity", point["equity"]))
+        trough = point.get("intrabar_worst_equity", point["equity"])
+        if peak > 0:
+            dd = max(dd, (peak - trough) / peak * 100)
     n=len(pnl)
     return {"trade_count":n,"win_rate_pct":len(wins)/n*100 if n else 0.0,
       "profit_factor":gp/gl if gl else (float("inf") if gp else 0.0),
