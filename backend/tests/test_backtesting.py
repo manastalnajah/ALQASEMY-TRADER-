@@ -250,3 +250,26 @@ def test_floating_drawdown_is_included_in_max_drawdown_and_halts_entries():
     assert result.equity_curve[2]["max_drawdown_halted"] is True
     assert result.metrics["max_drawdown_halted"] is True
     assert len(result.trades) == 1
+
+
+def test_intrabar_adverse_excursion_triggers_daily_loss_even_if_bar_closes_recovered():
+    bars = make_bars([
+        (100,101,99,100),
+        (100,101,95,100),
+        (100,101,99,100),
+    ])
+    signals = [
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        {"direction":"BUY","stop_distance":10,"target_distance":20},
+        None,
+    ]
+    result = run_backtest(
+        bars, signals,
+        cfg(risk_pct=1, daily_loss_limit_pct=0.3, max_drawdown_pct=10),
+    )
+    bar = result.equity_curve[2]
+    assert bar["equity"] == pytest.approx(bar["balance"])
+    assert bar["intrabar_worst_equity"] < bar["equity"]
+    assert bar["daily_loss_pct"] >= 0.3
+    assert bar["daily_halted"] is True
+    assert result.metrics["max_drawdown_pct"] >= 0.3
