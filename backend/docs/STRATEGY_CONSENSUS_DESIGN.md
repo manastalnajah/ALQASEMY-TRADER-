@@ -1,68 +1,100 @@
-# Strategy consensus redesign
+# Strategy architecture — regime-adaptive v2
 
-## Current architectural finding
+## Previous design and why it was retired
 
-The former evaluator selected the first configured strategy that passed a permissive
-market-structure gate, then broke from the loop. That was strategy selection, not
-unanimous consensus. The old manager registered only Golden Setup and Smart Limits;
-RSI was handled separately, while MA Crossover and Scalping were not wired into it.
-The MA file was explicitly labelled as a relaxed test implementation.
+The previous active signal gate required three core analytical layers to agree,
+vetoed on opposing optional momentum/quant votes, then required every enabled
+named strategy to produce the same direction. This treated abstention as a veto
+and forced different strategy families to agree even when their market premises
+were mutually exclusive.
 
-## Phase 2 implementation
+The 2025-12-01 to 2026-01-01 paired BID/ASK replay tested 7,654 M5 bars per
+symbol. The full gate approved zero EURUSD bars and zero GBPUSD bars. GBPUSD had
+nine analytical approvals, all rejected by the enabled Golden Setup strategy.
+The detailed evidence is recorded in
+`HISTORICAL_STRATEGY_REPLAY_FINDINGS_2026-12-07.md`.
 
-app.services.strategy_layers now runs five distinct analytical roles on one
-closed-candle input snapshot:
+## Active decision architecture
 
-1. **Regime** — H1 EMA20/EMA50 direction with ADX strength confirmation.
-2. **Structure** — H1 and M15 structure alignment, with M5 not opposing.
-3. **Momentum** — M5 RSI zone plus closed-candle directional impulse.
-4. **Entry** — M5 EMA20 pullback distance measured against ATR, candle direction,
-   and spread ceiling.
-5. **Quant** — QuantAnalyzer regime; mean-reversion signal when its model classifies
-   mean reversion, or H1 slope when it classifies a trending market.
+`app.services.signal_decision.evaluate_signal_decision` delegates to
+`app.services.regime_strategy_engine.evaluate_regime_strategy`. The same
+function is called by live evaluation and historical signal replay.
 
-Each role emits the normalized StrategyVote contract. The evaluator now invokes
-all five layers, evaluates unanimous consensus, and returns HOLD before command
-creation on any veto. The old first-approved-strategy loop is no longer used in
-this evaluator path. Approved commands are labelled consensus_v1.
+The engine classifies the current closed-candle market regime and activates
+exactly one compatible playbook:
 
-## Fail-closed data rules
+1. **Trend pullback:** H1 EMA20/EMA50 + ADX/DI direction, M15 directional
+   confirmation, then a closed M5 EMA20 pullback/reclaim trigger. RSI and
+   market structure add score; they do not independently veto a valid trigger.
+2. **Range reversal:** H1 ADX <= 16, then M5 Bollinger-band re-entry, RSI turn,
+   and candle confirmation. It does not assume price must return to a simple
+   arithmetic average.
+3. **Transitional or conflicting regime:** HOLD until the evidence supports a
+   defined playbook.
 
-H1, M15, and M5 histories must each contain at least 60 valid closed candles.
-The requested candle key must match the newest stored closed entry candle.
-All votes carry the same symbol, entry timeframe, snapshot ID, and candle time.
-Missing or weak evidence emits HOLD; HOLD vetoes consensus. A limit order type
-remains execution metadata, not a directional vote.
+Trend score weights: H1 regime 25, M15 alignment 20, M5 trigger 25, RSI support
+10, structure support 10, spread quality 10. Minimum 70/100.
 
-## Important limitations
+Range score weights: low-trend regime 30, Bollinger re-entry 30, RSI reversal
+20, candle confirmation 10, spread quality 10. Minimum 75/100.
 
-The analytical thresholds are initial engineering rules, not optimized parameters
-or evidence of a profitable edge. Existing Golden Setup, Smart Limits, RSI
-Reversion, MA Crossover, and Scalping implementations remain in the repository
-for compatibility, but are no longer selected by this automated evaluator.
-No backtest, broker execution test, MT5 terminal test, or live trading result is
-claimed. The next required work is realistic historical validation, symbol-aware
-spread/tick/contract risk verification, and Demo execution tests.
+Scores are deterministic rule scores, not calibrated win probabilities.
 
+## Hard safety gates retained
 
-## Phase 3 — named strategy integration
+- Only the supplied closed M5/M15/H1 candles are used.
+- At least 60 valid closed candles are required for each timeframe.
+- The requested candle identity must match the newest closed M5 candle.
+- Missing or excessive live spread blocks entry.
+- ATR-based SL/TP geometry, broker stops/freeze constraints, contract-aware
+  volume sizing, exposure limits, daily loss cutoff, max drawdown, and the
+  independent fail-closed trade-command flags remain downstream.
+- No martingale, grid, daily profit target, or news filter was introduced.
 
-The evaluator now runs the explicitly configured named strategies through
-`StrategyManager` after the five analytical layers approve. Every configured
-strategy must return the same directional side; HOLD, exceptions, invalid
-protective prices, missing strategy registrations, or conflicting directions
-veto command creation. Pending-order decisions are normalized to their
-direction for consensus while retaining the unanimous pending order type for
-execution.
+The worker path already obtains a fresh quote and computes spread points. The
+direct MT5-router strategy path was updated to require a recent quote tied to
+the same account/EA, complete symbol contract specifications, and derived ATR
+from the closed candle window. It no longer fabricates contract defaults.
 
-Registered production candidates include Golden Setup, Smart Limits, and RSI
-Reversion. Smart Limits remains gated by `ALLOW_SMART_LIMITS`; Golden Setup
-remains gated by `ALLOW_GOLDEN_SETUP`. The default enabled list is Golden
-Setup only, matching the current conservative activation state. RSI Reversion
-must be explicitly enabled in `ENABLED_STRATEGIES`; the MA Crossover test
-implementation is intentionally not registered as a production strategy.
-Scalping remains disabled unless explicitly configured and allowed.
+## Legacy strategy status
 
-Golden Setup now evaluates the newest stored closed candle (not the prior
-closed candle) and the evaluator loads enough M5 history for its configured
-EMA period. This does not assert profitability or authorize live trading.
+- Golden Setup, RSI Reversion, and Scalping remain in the repository for
+  compatibility and isolated comparison, but they are no longer simultaneous
+  voters in the active shared gate.
+- Smart Limits is excluded from the automatic decision path. Its prior
+  equilibrium-return assumption and fixed-distance trigger were not supported
+  by a validated statistical model.
+- `ENABLED_STRATEGIES=regime_adaptive` enables both regime-selected playbooks.
+  Explicit legacy values such as `golden_setup` or `rsi_reversion` restrict
+  the profile to the corresponding playbook.
+- `ALLOW_GOLDEN_SETUP=false` disables the trend playbook. The adaptive profile
+  can still use the range playbook if its independent conditions are met.
+
+## Open-source principles adopted
+
+- Freqtrade: closed-candle discipline, explicit informative-timeframe handling,
+  and lookahead-bias verification.
+- QuantConnect LEAN: keep signal generation separate from execution and model
+  execution costs explicitly.
+- Jesse: use reproducible multi-timeframe strategy evaluation and chronological
+  walk-forward validation.
+
+No strategy source code has been copied. Check each upstream license before
+any future source-level reuse.
+
+## Validation status and next gates
+
+The code and focused regression tests have been added on
+`research/regime-based-strategy-v2`. They have **not yet been executed** at the
+time of this report. The next steps are:
+1. Run focused regime-engine/shared-gate tests and fix all failures.
+2. Run the complete backend test suite.
+3. Re-run per-symbol full-gate diagnostics for EURUSD and GBPUSD.
+4. Re-run realistic historical PnL and walk-forward using the exact same signal
+   gate and observed BID/ASK data.
+5. Review out-of-sample trade count, expectancy, drawdown, cost sensitivity,
+   and rejection reasons. More signals alone are not success.
+6. Compare with actual MetaQuotes-Demo deal history before any EA rollout.
+
+This branch is research-only. `main`, backup refs, the production EA, and live
+trade settings have not been changed.
