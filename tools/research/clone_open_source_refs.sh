@@ -22,20 +22,13 @@ clone_sparse() {
   mkdir -p "$dest"
   git -C "$dest" init -q
   git -C "$dest" remote add origin "$url"
-  git -C "$dest" config core.sparseCheckout true
-  git -C "$dest" config remote.origin.promisor true
-  git -C "$dest" config remote.origin.partialclonefilter blob:none
-
   git -C "$dest" fetch --filter=blob:none --depth=1 origin "$commit"
+
+  # Configure sparse paths BEFORE checkout to avoid downloading the full source tree.
+  git -C "$dest" sparse-checkout init --cone
+  git -C "$dest" sparse-checkout set "$@"
   git -C "$dest" checkout --detach FETCH_HEAD
 
-  {
-    for path in "$@"; do
-      printf '%s\n' "$path"
-    done
-  } > "$dest/.git/info/sparse-checkout"
-
-  git -C "$dest" read-tree -mu HEAD
   printf '%s\n' "$commit" > "$dest/UPSTREAM_PINNED_COMMIT"
   printf '%s\n' "$branch" > "$dest/UPSTREAM_BRANCH"
   echo "Ready: $dest"
