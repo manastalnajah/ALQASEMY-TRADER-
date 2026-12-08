@@ -12,7 +12,8 @@ class ITradeRepository(ABC):
         pass
 
     @abstractmethod
-    def get_pending_commands(self) -> list[models.TradeCommand]:
+    def get_pending_commands(self, account_id: str) -> list[models.TradeCommand]:
+        """Return pending commands for one canonical trading account UUID."""
         pass
 
     @abstractmethod

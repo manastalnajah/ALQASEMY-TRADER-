@@ -32,17 +32,14 @@ async def create_command(  # 🛠️ تحويل لـ Async
 
 
 @router.get("/commands/pending", response_model=list[schemas.CommandResponse])
-async def get_pending_commands(  # 🛠️ تحويل لـ Async
-    db: AsyncSession = Depends(get_db),  # 🛠️ استخدام AsyncSession
-    x_control_key: str | None = Header(default=None)
+async def get_pending_commands(
+    account_id: str = Query(..., min_length=36, max_length=36),
+    db: AsyncSession = Depends(get_db),
+    x_control_key: str | None = Header(default=None),
 ):
-    _authorize_control(x_control_key) # تأمين المسار
+    _authorize_control(x_control_key)
     repo = TradeRepository(db)
-    
-    # التحقق مما إذا كانت الدالة في الـ Repo متزامنة أم لا
-    if hasattr(repo.get_pending_commands, '__await__'):
-        return await repo.get_pending_commands()
-    return repo.get_pending_commands()
+    return await repo.get_pending_commands(account_id=account_id)
 
 
 @router.put("/commands/{command_id}/claim", response_model=schemas.CommandResponse)

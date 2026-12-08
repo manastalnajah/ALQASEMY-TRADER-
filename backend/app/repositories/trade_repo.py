@@ -161,12 +161,8 @@ class TradeRepository(ITradeRepository):
         limit: int = 10,
     ) -> list[TradeCommand]:
         """
-        جلب الأوامر المعلقة (status=pending) للحساب المحدد.
-
-        ⚠️ مهم: account_number إلزامي لمنع ظهور أوامر حساب آخر.
-
-        ملاحظة: إذا كان ea_id فارغًا، لا نُصفّي به.
-        لكن account_number يبقى إلزاميًا.
+        جلب الأوامر المعلقة للحساب المحدد بواسطة UUID.
+        رقم الدخول وحده غير صالح لعزل حسابات الوسطاء.
         """
         if account_id is None: return []
 
