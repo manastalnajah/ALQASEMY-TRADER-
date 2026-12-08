@@ -36,7 +36,7 @@ jobs:
           root = Path("data/dukascopy")
           manifest = json.loads((root / "manifest.json").read_text())
           selected = [x for x in manifest["files"] if "/2025/" in x["path"] and any(s in x["path"] for s in ("eurusd", "gbpusd"))]
-          assert len(selected) == 8, f"Expected 8 EURUSD/GBPUSD BID/ASK 2025 files, got {len(selected)}"
+          assert len(selected) == 4, f"Expected 4 EURUSD/GBPUSD BID/ASK 2025 files (2 symbols x 2 sides), got {len(selected)}"
           for item in selected:
               path = Path(item["path"])
               assert path.is_file(), f"Missing {path}"
