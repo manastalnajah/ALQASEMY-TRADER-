@@ -27,7 +27,7 @@ def _round_step(value: float, step: float) -> float:
 async def _account(db: AsyncSession, account_id: str):
     """جلب الحساب بناءً على المعرف الفريد UUID وليس عشوائياً"""
     return (await db.execute(text("""
-        SELECT id AS account_id, account_number, balance, equity, margin, free_margin, margin_level,
+        SELECT id AS account_id, account_number, broker_key, server_key, currency, balance, equity, margin, free_margin, margin_level,
                is_connected, last_heartbeat, last_sync
         FROM trading_accounts
         WHERE id = :account_id
@@ -114,19 +114,23 @@ async def _active_counts(db: AsyncSession, account_id: str, account_number: int,
     # استخدام الجدول الصحيح pending_orders
     live_pending = (await db.execute(text("""
         SELECT COUNT(*) AS pending
-        FROM pending_orders WHERE account_number=:account_number AND symbol=:symbol
-    """), {"account_number": account_number, "symbol": symbol})).mappings().first()
+        FROM pending_orders WHERE account_id=:account_id AND symbol=:symbol
+    """), {"account_id": account_id, "symbol": symbol})).mappings().first()
     
     return int(command_row["pending"] or 0) + int(live_pending["pending"] or 0)
 
 
 # 🛠️ تحويل إلى async
-async def _symbol_spec(db: AsyncSession, symbol: str):
+async def _symbol_spec(db: AsyncSession, symbol: str, account_id: str):
     return (await db.execute(text("""
-        SELECT symbol, digits, point, tick_size, tick_value,
-               volume_min, volume_max, volume_step, stops_level_points, contract_size
-        FROM symbol_specs WHERE symbol=:symbol
-    """), {"symbol": symbol})).mappings().first()
+        SELECT ss.symbol, ss.digits, ss.point, ss.tick_size, ss.tick_value,
+               ss.tick_value_profit, ss.tick_value_loss, ss.volume_min, ss.volume_max,
+               ss.volume_step, ss.stops_level_points, ss.contract_size, ss.profit_currency,
+               ss.margin_currency, ss.commission_per_lot, ss.swap_long, ss.swap_short
+        FROM symbol_specs ss
+        JOIN trading_accounts ta ON ta.id=:account_id
+        WHERE ss.symbol=:symbol AND ss.broker_key=ta.broker_key AND ss.server_key=ta.server_key
+    """), {"symbol": symbol, "account_id": account_id})).mappings().first()
 
 
 def calculate_position_size(equity: float, risk_pct: float, entry: float, stop: float, spec) -> float:
@@ -238,13 +242,13 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
 
     counts = (await db.execute(text("""
         SELECT COUNT(*) AS total
-        FROM open_positions WHERE account_number=:account_number
-    """), {"account_number": account_number})).mappings().first()
+        FROM open_positions WHERE account_id=:account_id
+    """), {"account_id": account_id})).mappings().first()
     
     symbol_counts = (await db.execute(text("""
         SELECT COALESCE(SUM(volume),0) AS symbol_volume
-        FROM open_positions WHERE account_number=:account_number AND symbol=:symbol
-    """), {"account_number": account_number, "symbol": symbol})).mappings().first()
+        FROM open_positions WHERE account_id=:account_id AND symbol=:symbol
+    """), {"account_id": account_id, "symbol": symbol})).mappings().first()
     
     open_total = int(counts["total"] or 0)
     symbol_exposure = float(symbol_counts["symbol_volume"] or 0)
@@ -257,7 +261,7 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     if pending >= config.max_pending_orders:
         return None, "MAX_PENDING_ORDERS"
 
-    spec = await _symbol_spec(db, symbol)
+    spec = await _symbol_spec(db, symbol, account_id)
     if not spec:
         return None, "SYMBOL_SPEC_MISSING"
 
