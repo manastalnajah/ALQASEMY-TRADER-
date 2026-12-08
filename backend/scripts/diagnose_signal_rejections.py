@@ -86,7 +86,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     reason_counts = Counter()
     consensus_counts = Counter()
     named_strategy_rejections = Counter()
-    named_strategy_directions = {name: Counter() for name in config.enabled_strategies}
+    named_strategy_directions = Counter()
     decision_stage_counts = Counter()
     atr_invalid = 0
 
@@ -136,7 +136,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         decision_stage_counts[decision["stage"]] += 1
         for name, strategy_result in decision["strategy_votes"].items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
-            named_strategy_directions.setdefault(name, Counter())[direction] += 1
+            named_strategy_directions[f"{name}:{direction}"] += 1
         if decision["stage"] == "named_strategy_consensus":
             named_strategy_rejections[decision["reason"]] += 1
         for item in vote_items:
@@ -195,7 +195,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "layer_hold_reason_counts": dict(reason_counts),
         "consensus_contract_rejections": dict(consensus_counts),
         "named_strategy_rejections": dict(named_strategy_rejections),
-        "named_strategy_direction_counts": {k: dict(v) for k, v in named_strategy_directions.items()},
+        "selected_playbook_direction_counts": dict(named_strategy_directions),
         "decision_stage_counts": dict(decision_stage_counts),
         "invalid_atr_after_consensus": atr_invalid,
         "warmup_skips": dict(skip_counts),
