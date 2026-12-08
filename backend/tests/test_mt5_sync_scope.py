@@ -30,6 +30,8 @@ def test_pending_orders_sync_defaults_to_full_account_snapshot():
 def test_pending_orders_sync_accepts_magic_scoped_snapshot():
     request = PendingOrdersSyncRequest(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         magic=987,
         sync_scope="EA_POSITIONS_ONLY",
         orders=[],
@@ -57,6 +59,8 @@ def test_pending_order_preserves_each_order_magic_number():
 def test_full_account_pending_snapshot_can_contain_multiple_magic_numbers():
     request = PendingOrdersSyncRequest(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         magic=987,
         sync_scope="ALL_ACCOUNT_POSITIONS",
         orders=[
@@ -178,6 +182,8 @@ def test_pending_order_snapshot_rejects_magic_outside_ea_scope(monkeypatch):
     db = FakeDB()
     request = PendingOrdersSyncRequest(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         ea_id="ci-ea",
         magic=987,
         sync_scope="EA_POSITIONS_ONLY",
