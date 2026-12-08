@@ -164,11 +164,8 @@ class SmartPositionManager:
         # 1. جلب الصفقات المفتوحة
         # --------------------------------------------------------
         if not account_id:
-            matches = (await self.db.execute(text("SELECT id FROM trading_accounts WHERE account_number=:n AND ea_id=:e ORDER BY updated_at DESC LIMIT 2"), {"n": account_number, "e": ea_id})).mappings().all()
-            if len(matches) != 1:
-                summary["errors"].append("AMBIGUOUS_ACCOUNT_IDENTITY")
-                return summary
-            account_id = str(matches[0]["id"])
+            summary["errors"].append("MISSING_CANONICAL_ACCOUNT_ID")
+            return summary
         positions = await self._fetch_open_positions(account_id)
 
         if not positions:

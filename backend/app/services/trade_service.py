@@ -296,18 +296,17 @@ async def process_position_command(
     await validate_position_action(action, new_sl, new_tp, close_volume)
 
     # --------------------------------------------------------
-    # 2. استرجاع account_id إذا كان مفقودًا
+    # 2. Canonical account UUID is mandatory; never infer ownership from login.
     # --------------------------------------------------------
     if not account_id:
-        # نحاول استرجاعه من account_number
-        query = text(
-            "SELECT id FROM trading_accounts "
-            "WHERE account_number = CAST(:acc_num AS BIGINT) LIMIT 1"
-        )
-        result = await db.execute(query, {"acc_num": account_number})
-        row = result.fetchone()
-        if row:
-            account_id = str(row[0])
+        raise HTTPException(409, "account_id is required for position commands")
+    owner = (await db.execute(text("""
+        SELECT id FROM trading_accounts
+        WHERE id=CAST(:account_id AS UUID) AND account_number=:account_number
+        LIMIT 1
+    """), {"account_id":account_id,"account_number":account_number})).scalar_one_or_none()
+    if owner is None:
+        raise HTTPException(409, "Account UUID does not match account_number")
 
     # --------------------------------------------------------
     # 3. الإنشاء عبر المستودع

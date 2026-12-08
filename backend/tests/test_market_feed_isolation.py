@@ -77,3 +77,10 @@ def test_strategy_active_position_lookup_uses_account_uuid():
     source=(Path(__file__).resolve().parents[1]/"app/services/strategy_evaluator.py").read_text()
     assert "WHERE account_id=CAST(:account_id AS UUID) AND symbol=:sym" in source
     assert "WHERE symbol = :sym AND account_number = :acc" not in source
+
+
+def test_position_command_service_never_infers_account_from_login_number():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/services/trade_service.py").read_text()
+    assert "account_id is required for position commands" in source
+    assert "WHERE account_number = CAST(:acc_num AS BIGINT)" not in source
