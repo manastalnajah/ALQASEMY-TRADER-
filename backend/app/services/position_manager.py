@@ -306,6 +306,10 @@ class SmartPositionManager:
         sl = self._safe_float(position.sl)
         tp = self._safe_float(position.tp)
         profit = self._safe_float(position.profit)
+        contract_spec = (await self.db.execute(text("SELECT ss.tick_size, COALESCE(ss.tick_value_loss, ss.tick_value) AS tick_value_loss FROM symbol_specs ss JOIN trading_accounts ta ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key WHERE ta.id=:aid AND ss.symbol=:sym LIMIT 1"), {"aid": str(position.account_id), "sym": symbol})).mappings().first()
+        if not contract_spec or float(contract_spec["tick_size"] or 0) <= 0 or float(contract_spec["tick_value_loss"] or 0) <= 0:
+            logger.warning("Missing broker contract specification; position protection skipped for %s", symbol)
+            return "skipped"
 
         # حساب المخاطرة الأصلية
         initial_risk = self._calculate_initial_risk(
@@ -314,6 +318,7 @@ class SmartPositionManager:
             sl=sl,
             volume=self._safe_float(position.volume),
             symbol=symbol,
+            contract_spec=contract_spec,
         )
 
         state = await self.command_repo.upsert_state(
@@ -407,6 +412,7 @@ class SmartPositionManager:
             symbol=symbol,
             settings=settings,
             current_sl=sl,
+            contract_spec=contract_spec,
         )
 
         # 6.3 TP Progress Protection
@@ -538,6 +544,7 @@ class SmartPositionManager:
         initial_risk: float,
         volume: float,
         symbol: str,
+        contract_spec,
         settings: dict,
         current_sl: float,
     ) -> Optional[float]:
@@ -747,40 +754,18 @@ class SmartPositionManager:
             return default
 
     @staticmethod
-    def _calculate_initial_risk(
-        *,
-        side: str,
-        entry: float,
-        sl: float,
-        volume: float,
-        symbol: str,
-    ) -> float:
-        """
-        حساب المخاطرة الأصلية بالدولار.
-
-        ملاحظة: هذه قيمة تقديرية. الطريقة الدقيقة تتطلب
-        مواصفات الرمز (tick_value, tick_size).
-        """
-        if entry <= 0 or sl <= 0 or volume <= 0:
+    @staticmethod
+    def _calculate_initial_risk(*, side: str, entry: float, sl: float, volume: float, symbol: str, contract_spec) -> float:
+        """Calculate original risk using this account broker tick value."""
+        if entry <= 0 or sl <= 0 or volume <= 0 or not contract_spec:
             return 0.0
-
-        distance = abs(entry - sl)
-        if distance <= 0:
+        tick_size = float(contract_spec["tick_size"] or 0)
+        tick_value = float(contract_spec["tick_value_loss"] or 0)
+        if tick_size <= 0 or tick_value <= 0:
             return 0.0
+        return abs(entry - sl) / tick_size * tick_value * volume
 
-        # محاولة استخدام مواصفات الرمز من قاعدة البيانات
-        # سنستخدم قيمًا افتراضية هنا؛ يمكن تحسينها لاحقًا
-        # بجلب tick_value و tick_size من symbol_specs.
-        # للنسخة الحالية، نستخدم تقديرًا:
-        if "XAU" in symbol.upper():
-            # الذهب: 1$ حركة = 100$ لكل 1.0 لوت (تقريبًا)
-            # 1 لوت = 100 أونصة
-            return distance * volume * 100.0
-        else:
-            # الفوركس: 1 pip = 10$ لكل 1.0 لوت (للأزواج الدولارية)
-            # 1 pip = 0.0001
-            return distance * volume * 100000.0
-
+    @staticmethod
     @staticmethod
     def _calculate_favorable_price(
         *,
@@ -791,123 +776,14 @@ class SmartPositionManager:
         return current
 
     @staticmethod
-    def _money_to_sl(
-        *,
-        side: str,
-        entry: float,
-        money: float,
-        volume: float,
-        symbol: str,
-    ) -> Optional[float]:
-        """تحويل مبلغ بالدولار إلى مسافة سعرية."""
-        if money <= 0 or volume <= 0:
+    @staticmethod
+    def _money_to_sl(*, side: str, entry: float, money: float, volume: float, symbol: str, contract_spec) -> Optional[float]:
+        """Convert account-currency lock amount to a price level using broker tick values."""
+        if money <= 0 or volume <= 0 or not contract_spec:
             return None
-
-        # نفس افتراضات _calculate_initial_risk
-        if "XAU" in symbol.upper():
-            distance = money / (volume * 100.0)
-        else:
-            distance = money / (volume * 100000.0)
-
-        if side == "BUY":
-            return entry + distance
-        else:
-            return entry - distance
-
-    @staticmethod
-    def _calculate_atr_distance(
-        symbol: str,
-        settings: dict,
-    ) -> Optional[float]:
-        """
-        حساب مسافة ATR.
-
-        ملاحظة: للحصول على ATR حقيقي، يجب جلب آخر شمعة
-        من قاعدة البيانات. النسخة الحالية تستخدم تقديرًا.
-        """
-        # TODO: جلب ATR من قاعدة البيانات
-        # للنسخة الحالية، نستخدم قيمًا تقديرية:
-        if "XAU" in symbol.upper():
-            return 3.0  # 3$ للذهب
-        else:
-            return 0.0020  # 20 pip لليورو
-
-    @staticmethod
-    def _most_protective(
-        *,
-        side: str,
-        values: list[float],
-    ) -> Optional[float]:
-        """اختيار أكثر قيمة حماية."""
-        if not values:
+        tick_size = float(contract_spec["tick_size"] or 0)
+        tick_value = float(contract_spec["tick_value_loss"] or 0)
+        if tick_size <= 0 or tick_value <= 0:
             return None
-        if side == "BUY":
-            return max(values)  # الأعلى للشراء
-        else:
-            return min(values)  # الأدنى للبيع
-
-    @staticmethod
-    def _more_protective_sl(
-        *,
-        side: str,
-        sl_a: float,
-        sl_b: float,
-    ) -> float:
-        """اختيار الأكثر حماية من SLين."""
-        if side == "BUY":
-            return max(sl_a, sl_b)
-        else:
-            return min(sl_a, sl_b)
-
-    @staticmethod
-    def _is_significant_change(
-        *,
-        side: str,
-        current_sl: float,
-        proposed_sl: float,
-        entry: float,
-    ) -> bool:
-        """هل التعديل ذو معنى؟"""
-        if proposed_sl is None or proposed_sl <= 0:
-            return False
-
-        if current_sl <= 0:
-            # لا يوجد SL حالي
-            return True
-
-        # يجب أن يكون التعديل في الاتجاه الصحيح
-        if side == "BUY":
-            if proposed_sl <= current_sl:
-                return False
-        else:
-            if proposed_sl >= current_sl:
-                return False
-
-        # فرق أدنى
-        ref = abs(entry) if entry > 0 else 1.0
-        min_change = ref * MIN_SL_CHANGE_PCT
-        return abs(proposed_sl - current_sl) >= min_change * 0.01
-
-    @staticmethod
-    def _classify_sl_action(
-        *,
-        side: str,
-        entry: float,
-        proposed_sl: float,
-        current_r: float,
-        settings: dict,
-    ) -> str:
-        """تصنيف نوع الإجراء لأنسب سبب."""
-        # هل هو Break-Even؟
-        if abs(proposed_sl - entry) < 1e-9:
-            return "BREAK_EVEN"
-
-        # هل هو Profit Lock؟
-        if current_r >= settings["profit_lock_r"]:
-            return "PROFIT_LOCK"
-
-        # هل هو Trailing؟
-        if current_r >= settings["trailing_start_r"]:
-            return "TRAILING_STOP"
-
-        return "SL_MODIFICATION"
+        distance = money * tick_size / (volume * tick_value)
+        return entry + distance if side == "BUY" else entry - distance
