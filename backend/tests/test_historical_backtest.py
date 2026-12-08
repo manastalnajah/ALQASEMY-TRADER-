@@ -118,37 +118,12 @@ def test_historical_replay_treats_unlabelled_legacy_rows_consistently():
     }
     assert resolve_historical_data_source(rows) == "LEGACY"
 
-class _FakeNamedStrategyManager:
-    def __init__(self, decision):
-        self.decision = decision
-        self.calls = 0
-        self.max_candle_window = 0
-        self.last_market_data = None
-
-    def execute(self, name, market_data):
-        self.calls += 1
-        self.last_market_data = market_data
-        self.max_candle_window = max(self.max_candle_window, len(market_data["candles"]))
-        return {"decision": self.decision}
-
-
-def _unanimous_buy_votes(**kwargs):
-    return [
-        StrategyVote(
-            layer=layer, direction="BUY", symbol=kwargs["market"]["symbol"],
-            timeframe="M5", snapshot_id=kwargs["snapshot_id"],
-            candle_time=kwargs["candle_time"], ready=True, reason="test",
-        )
-        for layer in REQUIRED_LAYERS
-    ]
-
-
 @pytest.mark.parametrize(
-    ("named_decision", "expected_approved"),
-    [("BUY", True), ("SELL", False), ("HOLD", False)],
+    ("gate_approved", "expected_approved"),
+    [(True, True), (False, False)],
 )
-def test_historical_replay_uses_complete_shared_live_gate(
-    monkeypatch, named_decision, expected_approved
+def test_historical_replay_uses_shared_regime_gate(
+    monkeypatch, gate_approved, expected_approved
 ):
     start = datetime(2025, 12, 1, tzinfo=timezone.utc)
     m5 = _bars(start, 250, 5)
@@ -172,16 +147,29 @@ def test_historical_replay_uses_complete_shared_live_gate(
         historical_backtest, "calculate_atr",
         lambda frame, period: pd.Series([0.001] * len(frame)),
     )
-    monkeypatch.setattr(
-        signal_decision, "evaluate_strategy_layers", _unanimous_buy_votes
-    )
 
-    manager = _FakeNamedStrategyManager(named_decision)
+    seen = []
+
+    def fake_shared_gate(market_data, structure, quant_report, snapshot_id,
+                         candle_time, *, strategy_manager, settings):
+        seen.append(market_data)
+        return {
+            "approved": gate_approved,
+            "direction": "BUY" if gate_approved else "HOLD",
+            "reason": "test_regime_gate",
+            "active_strategies": ("trend_pullback_v2",) if gate_approved else (),
+        }
+
+    monkeypatch.setattr(historical_backtest, "evaluate_signal_decision", fake_shared_gate)
+    manager = object()
     settings = SimpleNamespace(
-        enabled_strategies=("golden_setup",),
+        enabled_strategies=("regime_adaptive",),
         allow_golden_setup=True,
         allow_smart_limits=False,
         allow_scalping=False,
+        max_spread_points=350.0,
+        atr_sl_multiplier=1.5,
+        reward_risk=2.0,
     )
     signals = build_consensus_signals(
         m5, m15, h1, "EURUSD",
@@ -191,18 +179,21 @@ def test_historical_replay_uses_complete_shared_live_gate(
 
     emitted = [signal for signal in signals if signal is not None]
     assert bool(emitted) is expected_approved
-    assert manager.calls > 0
-    # Golden Setup requires 210 bars; the live M5 window is 250, not 150.
-    assert manager.max_candle_window == 250
-    assert manager.last_market_data["point"] == pytest.approx(0.00001)
-    assert manager.last_market_data["strategy_close"] is not None
-    assert manager.last_market_data["close_prev"] is not None
-    assert manager.last_market_data["rsi"] is not None
-    assert manager.last_market_data["rsi_prev"] is not None
-    assert manager.last_market_data["ma_14"] is not None
-    assert manager.last_market_data["ma_14_prev"] is not None
+    assert seen
+    # The shared gate receives the same maximum closed-candle windows as live.
+    assert max(len(market["candles"]) for market in seen) == 250
+    last_market = seen[-1]
+    assert last_market["point"] == pytest.approx(0.00001)
+    assert last_market["strategy_close"] is not None
+    assert last_market["close_prev"] is not None
+    assert last_market["rsi"] is not None
+    assert last_market["rsi_prev"] is not None
+    assert last_market["ma_14"] is not None
+    assert last_market["ma_14_prev"] is not None
+    assert last_market["atr"] is not None
+    assert last_market["spread_points"] == pytest.approx(10.0)
     if expected_approved:
         assert all(signal["direction"] == "BUY" for signal in emitted)
-        assert all(signal["active_strategies"] == ["golden_setup"] for signal in emitted)
+        assert all(signal["active_strategies"] == ["trend_pullback_v2"] for signal in emitted)
     else:
         assert emitted == []
