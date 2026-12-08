@@ -138,57 +138,63 @@ def test_invalid_capital_protection_thresholds_are_rejected():
 
 
 def test_long_stop_loss_gap_fills_at_executable_open_not_stale_stop():
+    # Bar 0 emits the signal; bar 1 is the actual entry; bar 2 gaps through SL.
     bars = make_bars([
+        (100,101,99,100),
         (100,101,99,100),
         (95,96,94,95),
         (95,96,94,95),
     ])
     result = run_backtest(
         bars,
-        [{"direction":"BUY","stop_distance":2,"target_distance":10},None,None],
+        [{"direction":"BUY","stop_distance":2,"target_distance":10},None,None,None],
         cfg(slippage=0.1),
     )
     trade = result.trades[0]
+    assert trade["entry"] == pytest.approx(100)
     assert trade["sl"] == pytest.approx(98)
     assert trade["exit_reason"] == "stop_loss"
     assert trade["exit_price"] == pytest.approx(94.9)
-
-
 def test_short_stop_loss_gap_fills_at_executable_open_not_stale_stop():
     bars = make_bars([
+        (100,101,99,100),
         (100,101,99,100),
         (104,105,103,104),
         (104,105,103,104),
     ])
     result = run_backtest(
         bars,
-        [{"direction":"SELL","stop_distance":2,"target_distance":10},None,None],
+        [{"direction":"SELL","stop_distance":2,"target_distance":10},None,None,None],
         cfg(slippage=0.1),
     )
     trade = result.trades[0]
+    assert trade["entry"] == pytest.approx(100)
     assert trade["sl"] == pytest.approx(102)
     assert trade["exit_reason"] == "stop_loss"
     assert trade["exit_price"] == pytest.approx(104.1)
-
-
 def test_bid_ask_long_stop_gap_uses_bid_open_and_does_not_double_charge_spread():
     bars = [
         {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100,
          "bid_open":100,"bid_high":101,"bid_low":99,"bid_close":100,
          "ask_open":100.2,"ask_high":101.2,"ask_low":99.2,"ask_close":100.2},
-        {"time":"2026-01-01T00:05:00Z","open":97.1,"high":98,"low":96,"close":97,
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":101,"low":99.5,"close":100,
+         "bid_open":100,"bid_high":101,"bid_low":99.5,"bid_close":100,
+         "ask_open":100.2,"ask_high":101.2,"ask_low":99.7,"ask_close":100.2},
+        {"time":"2026-01-01T00:10:00Z","open":97.1,"high":98,"low":96,"close":97,
          "bid_open":97,"bid_high":98,"bid_low":96,"bid_close":97,
          "ask_open":97.2,"ask_high":98.2,"ask_low":96.2,"ask_close":97.2},
-        {"time":"2026-01-01T00:10:00Z","open":97,"high":98,"low":96,"close":97,
+        {"time":"2026-01-01T00:15:00Z","open":97,"high":98,"low":96,"close":97,
          "bid_open":97,"bid_high":98,"bid_low":96,"bid_close":97,
          "ask_open":97.2,"ask_high":98.2,"ask_low":96.2,"ask_close":97.2},
     ]
     result = run_backtest(
         bars,
-        [{"direction":"BUY","stop_distance":2,"target_distance":10},None,None],
+        [{"direction":"BUY","stop_distance":2,"target_distance":10},None,None,None],
         cfg(slippage=0.1),
     )
     trade = result.trades[0]
     assert trade["entry"] == pytest.approx(100.2)
     assert trade["sl"] == pytest.approx(98.2)
-    assert trade["exit_price"] == pytest.approx(96.9)
+    assert trade["exit_reason"] == "stop_loss"
+    assert trade["exit_price"] == pytest.approx(96.9)  # BID open - slippage, no extra spread
+
