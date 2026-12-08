@@ -140,3 +140,122 @@ def test_ea_v155_initialization_requires_live_quotes_and_fails_closed_on_core_sy
     assert "Pending-order snapshot sync failed; pausing backend commands" in source
     assert "live BID/ASK quote synchronization failed" in source
     assert "Do not continue into either command poll after a critical sync failure." in source
+
+
+def test_ea_v155_payload_examples_validate_against_backend_models():
+    from app.domain.history import HistorySyncRequest as TradeHistorySyncRequest
+    from app.domain.schemas import (
+        AccountHeartbeat,
+        CandlesSyncRequest,
+        MarketQuotesSyncRequest,
+        PendingOrdersSyncRequest,
+        PositionsSyncRequest,
+    )
+
+    account = {
+        "account_number": 123456,
+        "balance": 10000.0,
+        "equity": 10000.0,
+        "margin": 0.0,
+        "free_margin": 10000.0,
+        "profit": 0.0,
+        "is_connected": True,
+        "margin_level": 0.0,
+        "server": "MetaQuotes-Demo",
+        "broker": "MetaQuotes Ltd.",
+        "currency": "USD",
+        "leverage": 100,
+        "is_trade_allowed": True,
+        "ea_id": "MT5-ALQASEMY-01",
+        "ea_version": "15.5",
+    }
+    AccountHeartbeat.parse_obj(account)
+
+    identity = {
+        "account_number": 123456,
+        "broker": "MetaQuotes Ltd.",
+        "server": "MetaQuotes-Demo",
+        "ea_id": "MT5-ALQASEMY-01",
+        "magic": 2026082801,
+    }
+    PositionsSyncRequest.parse_obj({
+        **identity,
+        "sync_scope": "ALL_ACCOUNT_POSITIONS",
+        "positions": [{
+            "ticket": 1001,
+            "identifier": 1001,
+            "magic": 2026082801,
+            "symbol": "EURUSD",
+            "side": "BUY",
+            "volume": 0.01,
+            "price_open": 1.05,
+            "current_price": 1.051,
+            "stop_loss": 1.049,
+            "take_profit": 1.053,
+            "profit": 1.0,
+            "open_time": "2025-01-02T10:00:00Z",
+            "updated_at": "2025-01-02T10:01:00Z",
+        }],
+    })
+    PendingOrdersSyncRequest.parse_obj({
+        **identity,
+        "sync_scope": "ALL_ACCOUNT_POSITIONS",
+        "orders": [{
+            "ticket": 2001,
+            "magic": 2026082801,
+            "symbol": "GBPUSD",
+            "side": "BUY_LIMIT",
+            "volume": 0.01,
+            "price_open": 1.25,
+            "stop_loss": 1.249,
+            "take_profit": 1.252,
+            "updated_at": "2025-01-02T10:00:00Z",
+        }],
+    })
+    CandlesSyncRequest.parse_obj({
+        **{k: identity[k] for k in ("account_number", "broker", "server", "ea_id")},
+        "symbol": "EURUSD",
+        "timeframe": "M5",
+        "candles": [{
+            "symbol": "EURUSD",
+            "timeframe": "M5",
+            "open_time": "2025-01-02T10:00:00Z",
+            "open": 1.05,
+            "high": 1.051,
+            "low": 1.049,
+            "close": 1.0505,
+            "volume": 100,
+            "is_closed": True,
+        }],
+    })
+    MarketQuotesSyncRequest.parse_obj({
+        "quotes": [{
+            **{k: identity[k] for k in ("account_number", "broker", "server", "ea_id")},
+            "symbol": "EURUSD",
+            "bid": 1.05,
+            "ask": 1.0501,
+            "quote_time": "2025-01-02T10:00:00Z",
+        }],
+    })
+    TradeHistorySyncRequest.parse_obj({
+        **identity,
+        "deals": [{
+            "deal_ticket": 3001,
+            "order_ticket": 2001,
+            "position_ticket": 1001,
+            "symbol": "EURUSD",
+            "side": "BUY",
+            "volume": 0.01,
+            "open_price": 1.05,
+            "close_price": 1.051,
+            "sl": 1.049,
+            "tp": 1.053,
+            "profit": 1.0,
+            "commission": -0.05,
+            "swap": 0.0,
+            "comment": "EA v15.5",
+            "open_time": 1735812000,
+            "close_time": 1735812300,
+            "magic": 2026082801,
+        }],
+    })
