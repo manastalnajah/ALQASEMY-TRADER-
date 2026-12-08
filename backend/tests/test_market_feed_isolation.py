@@ -36,3 +36,22 @@ def test_position_command_deduplication_requires_account_uuid():
     block=source[start:end]
     assert "account_id is None" in block
     assert "PositionManagementCommand.account_id == account_id" in block
+
+
+def test_atr_is_computed_from_feed_bars_without_symbol_multipliers():
+    from app.services.position_manager import PositionManager
+    bars=[
+        {"high":10.0,"low":8.0,"close":9.0},
+        {"high":12.0,"low":10.0,"close":11.0},
+        {"high":13.0,"low":11.0,"close":12.0},
+    ]
+    assert PositionManager._calculate_atr_distance(bars,2)==2.5
+    assert PositionManager._calculate_atr_distance(bars[:2],2) is None
+
+
+def test_position_manager_reads_atr_from_the_exact_market_feed():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/services/position_manager.py").read_text()
+    assert "WHERE feed_key=:feed_key AND symbol_name=:symbol" in source
+    assert 'return 3.0  # 3$ للذهب' not in source
+    assert "return 0.0020  # 20 pip لليورو" not in source

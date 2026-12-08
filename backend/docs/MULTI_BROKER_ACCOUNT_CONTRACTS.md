@@ -55,3 +55,10 @@ succeeds.
 - Run two-broker collision tests against PostgreSQL, including duplicate login,
   duplicate ticket, and duplicate symbol cases.
 - Compile EA v15.5 in MetaEditor and verify the JSON contract on a demo terminal.
+
+
+## Market-data and closed-history isolation
+- Live candle storage uses `feed_key = broker_key + ":" + server_key`; candle uniqueness is `(feed_key, symbol, timeframe, open_time)`.
+- Research imports use an independent provider key such as `dukascopy`, so the same research feed can be replayed against several broker execution profiles without pretending the candles came from those brokers.
+- Live quotes and closed trades are scoped by canonical `account_id`; a deal ticket reused by another account cannot overwrite the first account's history.
+- Position-management ATR is calculated from closed candles for the exact account feed. If sufficient bars or broker contract values are missing, protection logic fails closed rather than substituting fixed gold/forex distances.
