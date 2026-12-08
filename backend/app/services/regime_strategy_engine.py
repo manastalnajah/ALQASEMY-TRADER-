@@ -1,4 +1,4 @@
-""""Regime-adaptive strategy selection with independent playbooks.
+"""Regime-adaptive strategy selection with independent playbooks.
 
 The engine selects one strategy family for the current market regime instead of
 requiring unrelated trend and mean-reversion strategies to vote unanimously.
@@ -136,7 +136,8 @@ def evaluate_regime_strategy(
 
     # A missing spread is not silently treated as free execution.
     spread = _number(market.get("spread_points"))
-    max_spread = _number(market.get("max_spread_points")) or 350.0
+    max_spread_value = _number(market.get("max_spread_points"))
+    max_spread = 350.0 if max_spread_value is None else max_spread_value
     if spread is None or spread < 0 or spread > max_spread:
         return blocked("spread_missing_or_above_limit", diagnostics={
             "spread_points": spread, "max_spread_points": max_spread,
