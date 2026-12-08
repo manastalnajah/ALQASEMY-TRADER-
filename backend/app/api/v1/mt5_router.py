@@ -26,6 +26,7 @@ from database import AsyncSessionLocal, get_db
 from app.config import config
 from app.domain import schemas
 from app.services.strategy_evaluator import evaluate_and_execute_strategy
+from app.services.broker_contracts import load_contract_spec
 from app.repositories.trade_repo import TradeRepository
 from app.repositories.position_command_repo import PositionCommandRepository
 from app.services import trade_service
@@ -146,28 +147,26 @@ async def run_strategy_in_background(
             """),{"aid":account_id,"bk":broker_key,"sk":server_key})).mappings().first()
             if not account or float(account["balance"] or 0)<=0:
                 logger.warning("Strategy blocked: inactive account_id=%s",account_id); return
-            spec=(await db.execute(text("""
-                SELECT tick_size,COALESCE(tick_value_loss,tick_value) AS tick_value,
-                       point,digits,volume_min,volume_max,volume_step,stops_level_points,
-                       freeze_level_points,contract_size,profit_currency,margin_currency,
-                       commission_per_lot,swap_long,swap_short
-                FROM symbol_specs WHERE broker_key=:bk AND server_key=:sk AND symbol=:sym LIMIT 1
-            """),{"bk":broker_key,"sk":server_key,"sym":symbol})).mappings().first()
-            if not spec or any(float(spec[k] or 0)<=0 for k in ("tick_size","tick_value","point","volume_min","volume_step")):
-                logger.error("Strategy blocked: missing broker contract %s %s/%s",symbol,broker_key,server_key); return
+            try:
+                spec=await load_contract_spec(db,symbol,account_id=account_id)
+            except ValueError as exc:
+                logger.error("Strategy blocked: broker contract unavailable %s %s/%s: %s",symbol,broker_key,server_key,exc)
+                return
             market_data={
                 "symbol":symbol,"timeframe":timeframe,"open_time":str(latest_candle.open_time),
                 "open":float(latest_candle.open),"high":float(latest_candle.high),
                 "low":float(latest_candle.low),"close":float(latest_candle.close),
                 "volume":float(latest_candle.volume),"balance":float(account["balance"] or 0),
-                "equity":float(account["equity"] or 0),"tick_size":float(spec["tick_size"]),
-                "tick_value":float(spec["tick_value"]),"point":float(spec["point"]),
-                "digits":int(spec["digits"]),"volume_min":float(spec["volume_min"]),
-                "volume_max":float(spec["volume_max"]),"volume_step":float(spec["volume_step"]),
-                "contract_size":float(spec["contract_size"] or 0),
-                "profit_currency":spec["profit_currency"],"margin_currency":spec["margin_currency"],
-                "commission_per_lot":float(spec["commission_per_lot"] or 0),
-                "swap_long":float(spec["swap_long"] or 0),"swap_short":float(spec["swap_short"] or 0),
+                "equity":float(account["equity"] or 0),"tick_size":float(spec.tick_size),
+                "tick_value":float(spec.tick_value_loss or spec.tick_value),"point":float(spec.point),
+                "digits":int(spec.digits),"volume_min":float(spec.volume_min),
+                "volume_max":float(spec.volume_max),"volume_step":float(spec.volume_step),
+                "contract_size":float(spec.contract_size),
+                "profit_currency":spec.profit_currency,"margin_currency":spec.margin_currency,
+                "commission_per_lot":float(spec.commission_per_lot or 0),
+                "tick_value_loss":spec.tick_value_loss,"tick_value_profit":spec.tick_value_profit,
+                "account_currency":spec.account_currency,"spread_points":spec.spread_points,
+                "swap_long":float(spec.swap_long or 0),"swap_short":float(spec.swap_short or 0),
                 "broker_key":broker_key,"server_key":server_key,"feed_key":feed_key,
                 "account_id":account_id,"ea_id":ea_id,"account_number":int(account["account_number"]),
                 "candle_key":str(latest_candle.open_time),
