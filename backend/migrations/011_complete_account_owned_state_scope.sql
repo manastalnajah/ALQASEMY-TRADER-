@@ -1,6 +1,18 @@
 -- 011_complete_account_owned_state_scope.sql
 BEGIN;
 
+-- Refuse to guess account ownership for old login-only management commands.
+DO $
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM position_management_commands pm
+    WHERE (SELECT COUNT(*) FROM trading_accounts ta
+           WHERE ta.account_number=pm.account_number) <> 1
+  ) THEN
+    RAISE EXCEPTION 'Position command account migration blocked: ambiguous or orphan account_number';
+  END IF;
+END $;
+
 UPDATE position_management_commands pm
 SET account_id = ta.id
 FROM trading_accounts ta
