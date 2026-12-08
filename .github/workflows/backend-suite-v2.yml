@@ -16,8 +16,27 @@ jobs:
   backend-tests:
     runs-on: ubuntu-latest
     env:
-      # Import-time SQLAlchemy engine construction only; tests must not connect to a real DB.
+      # Isolated CI credentials and disposable local PostgreSQL; never production secrets.
       SUPABASE_DB_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres
+      MT5_API_KEY: ci-test-key
+      REQUIRE_MT5_API_KEY: "true"
+      ENABLE_TRADING_WORKERS: "false"
+      ENABLE_NEW_TRADE_COMMANDS: "false"
+      ALLOW_NEW_TRADE_COMMANDS: "false"
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
