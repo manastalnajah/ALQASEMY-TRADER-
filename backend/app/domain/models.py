@@ -351,6 +351,27 @@ class SymbolSpec(Base):
     __table_args__ = (UniqueConstraint("broker_key", "server_key", "symbol", name="uq_symbol_specs_broker_server_symbol"),)
 
 
+class AccountSymbolValuation(Base):
+    """Account-currency tick valuation and carrying costs for an exact symbol."""
+    __tablename__ = "account_symbol_valuations"
+
+    account_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    symbol = Column(String(64), primary_key=True)
+    account_currency = Column(String(16), nullable=False)
+    tick_value = Column(Float, nullable=False)
+    tick_value_profit = Column(Float, nullable=True)
+    tick_value_loss = Column(Float, nullable=True)
+    commission_per_lot = Column(Float, nullable=False, default=0.0)
+    swap_long = Column(Float, nullable=False, default=0.0)
+    swap_short = Column(Float, nullable=False, default=0.0)
+    source = Column(String(32), nullable=False, default="MT5")
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+
 # ============================================================
 # RISK STATE
 # ============================================================

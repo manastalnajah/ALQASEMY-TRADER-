@@ -105,40 +105,36 @@ class ContractSpec:
         return money * self.tick_size / (volume * tick_value)
 
 
-async def load_contract_spec(
-    db,
-    symbol: str,
-    *,
-    account_id: str | None = None,
-    broker_key: str | None = None,
-    server_key: str | None = None,
-) -> ContractSpec:
-    """Load and validate one exact contract using the canonical account/feed scope."""
-    common = """
+async def load_contract_spec(db, symbol: str, *, account_id: str) -> ContractSpec:
+    """Load structural broker rules plus account-specific valuation for one symbol."""
+    if not account_id:
+        raise ValueError("canonical account_id is required for contract valuation")
+    query = text("""
         SELECT ta.broker_key, ta.server_key, ss.symbol,
                COALESCE(NULLIF(ss.base_symbol,''),ss.symbol) AS base_symbol,
                ss.digits, ss.point, ss.tick_size,
-               COALESCE(ss.tick_value_loss,ss.tick_value) AS tick_value,
+               COALESCE(av.tick_value_loss,av.tick_value) AS tick_value,
                ss.volume_min, ss.volume_max, ss.volume_step, ss.contract_size,
-               ss.profit_currency, ss.margin_currency, ta.currency AS account_currency,
-               ss.calculation_mode, ss.tick_value_profit, ss.tick_value_loss,
-               ss.spread_points, ss.commission_per_lot, ss.swap_long, ss.swap_short,
+               ss.profit_currency, ss.margin_currency, av.account_currency,
+               ss.calculation_mode, av.tick_value_profit, av.tick_value_loss,
+               ss.spread_points, av.commission_per_lot, av.swap_long, av.swap_short,
                ss.stops_level_points, ss.freeze_level_points
-        FROM symbol_specs ss
-        JOIN trading_accounts ta
-          ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key
-    """
-    if account_id:
-        query = text(common + " WHERE ta.id=CAST(:account_id AS UUID) AND ss.symbol=:symbol LIMIT 1")
-        params = {"account_id": str(account_id), "symbol": symbol}
-    else:
-        if not broker_key or not server_key:
-            raise ValueError("account_id or broker_key/server_key is required")
-        query = text(common + " WHERE ta.broker_key=:broker_key AND ta.server_key=:server_key AND ss.symbol=:symbol LIMIT 1")
-        params = {"broker_key": broker_key, "server_key": server_key, "symbol": symbol}
-    row = (await db.execute(query, params)).mappings().first()
+        FROM trading_accounts ta
+        JOIN symbol_specs ss
+          ON ss.broker_key=ta.broker_key AND ss.server_key=ta.server_key
+        JOIN account_symbol_valuations av
+          ON av.account_id=ta.id AND av.symbol=ss.symbol
+        WHERE ta.id=CAST(:account_id AS UUID) AND ss.symbol=:symbol
+        LIMIT 1
+    """)
+    row=(await db.execute(query,{"account_id":str(account_id),"symbol":symbol})).mappings().first()
     if not row:
-        raise ValueError(f"broker contract not found for {symbol}")
+        raise ValueError(f"account-specific broker contract valuation not found for {account_id}/{symbol}")
+    if str(row["account_currency"] or "").upper() != str((await db.execute(
+        text("SELECT currency FROM trading_accounts WHERE id=CAST(:account_id AS UUID)"),
+        {"account_id":str(account_id)},
+    )).scalar_one_or_none() or "").upper():
+        raise ValueError("contract valuation currency does not match account currency")
     return ContractSpec.from_mapping(row)
 
 
