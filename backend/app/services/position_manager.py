@@ -785,3 +785,101 @@ class SmartPositionManager:
             return None
         distance = money * tick_size / (volume * tick_value)
         return entry + distance if side == "BUY" else entry - distance
+
+    @staticmethod
+    def _calculate_atr_distance(
+        symbol: str,
+        settings: dict,
+    ) -> Optional[float]:
+        """
+        حساب مسافة ATR.
+
+        ملاحظة: للحصول على ATR حقيقي، يجب جلب آخر شمعة
+        من قاعدة البيانات. النسخة الحالية تستخدم تقديرًا.
+        """
+        # TODO: جلب ATR من قاعدة البيانات
+        # للنسخة الحالية، نستخدم قيمًا تقديرية:
+        if "XAU" in symbol.upper():
+            return 3.0  # 3$ للذهب
+        else:
+            return 0.0020  # 20 pip لليورو
+
+    @staticmethod
+    def _most_protective(
+        *,
+        side: str,
+        values: list[float],
+    ) -> Optional[float]:
+        """اختيار أكثر قيمة حماية."""
+        if not values:
+            return None
+        if side == "BUY":
+            return max(values)  # الأعلى للشراء
+        else:
+            return min(values)  # الأدنى للبيع
+
+    @staticmethod
+    def _more_protective_sl(
+        *,
+        side: str,
+        sl_a: float,
+        sl_b: float,
+    ) -> float:
+        """اختيار الأكثر حماية من SLين."""
+        if side == "BUY":
+            return max(sl_a, sl_b)
+        else:
+            return min(sl_a, sl_b)
+
+    @staticmethod
+    def _is_significant_change(
+        *,
+        side: str,
+        current_sl: float,
+        proposed_sl: float,
+        entry: float,
+    ) -> bool:
+        """هل التعديل ذو معنى؟"""
+        if proposed_sl is None or proposed_sl <= 0:
+            return False
+
+        if current_sl <= 0:
+            # لا يوجد SL حالي
+            return True
+
+        # يجب أن يكون التعديل في الاتجاه الصحيح
+        if side == "BUY":
+            if proposed_sl <= current_sl:
+                return False
+        else:
+            if proposed_sl >= current_sl:
+                return False
+
+        # فرق أدنى
+        ref = abs(entry) if entry > 0 else 1.0
+        min_change = ref * MIN_SL_CHANGE_PCT
+        return abs(proposed_sl - current_sl) >= min_change * 0.01
+
+    @staticmethod
+    def _classify_sl_action(
+        *,
+        side: str,
+        entry: float,
+        proposed_sl: float,
+        current_r: float,
+        settings: dict,
+    ) -> str:
+        """تصنيف نوع الإجراء لأنسب سبب."""
+        # هل هو Break-Even؟
+        if abs(proposed_sl - entry) < 1e-9:
+            return "BREAK_EVEN"
+
+        # هل هو Profit Lock؟
+        if current_r >= settings["profit_lock_r"]:
+            return "PROFIT_LOCK"
+
+        # هل هو Trailing؟
+        if current_r >= settings["trailing_start_r"]:
+            return "TRAILING_STOP"
+
+        return "SL_MODIFICATION"
