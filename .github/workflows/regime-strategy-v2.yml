@@ -1,0 +1,37 @@
+name: Regime strategy engine v2 validation
+
+on:
+  push:
+    branches:
+      - research/regime-based-strategy-v2
+    paths:
+      - "backend/app/services/regime_strategy_engine.py"
+      - "backend/app/services/signal_decision.py"
+      - "backend/app/services/strategy_evaluator.py"
+      - "backend/app/config.py"
+      - "backend/tests/test_regime_strategy_engine.py"
+      - "backend/tests/test_signal_decision.py"
+      - ".github/workflows/regime-strategy-v2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  strategy-engine-regressions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+      - name: Run regime strategy engine and shared-gate tests
+        run: PYTHONPATH=. pytest -q tests/test_regime_strategy_engine.py tests/test_signal_decision.py
