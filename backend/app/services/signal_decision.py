@@ -1,26 +1,35 @@
-"""Shared read-only signal gate used by live evaluation and historical replay.
+"""Shared regime-adaptive signal gate used by live evaluation and historical replay.
 
-This module stops before risk sizing, database writes, and order submission.
+The gate selects one compatible playbook for the current market regime. It does
+not require trend-following and mean-reversion strategies to agree with each
+other. This module stops before risk sizing, database writes, and order submit.
 """
 from __future__ import annotations
 
 from typing import Any
 
-from app.services.strategy_layers import evaluate_strategy_layers
-from app.services.consensus_engine import evaluate_consensus
-from app.services.named_strategy_consensus import evaluate_named_strategy_consensus
+from app.services.regime_strategy_engine import evaluate_regime_strategy
 
 
 def enabled_strategy_names(settings: Any) -> tuple[str, ...]:
-    """Apply the same feature flags to configured strategies in every runtime."""
-    configured = tuple(getattr(settings, "enabled_strategies", ()))
-    return tuple(
-        name for name in configured
-        if not (name in {"golden", "golden_setup"} and not settings.allow_golden_setup)
-        and not (name in {"smart_limit", "smart_limits", "smart_support_&_resistance_limits"}
-                 and not settings.allow_smart_limits)
-        and not (name in {"scalping", "scalping_trend"} and not settings.allow_scalping)
+    """Return configured strategy profiles after applying feature flags."""
+    configured = tuple(
+        str(name).strip().lower()
+        for name in getattr(settings, "enabled_strategies", ())
+        if str(name).strip()
     )
+    result = []
+    for name in configured:
+        if name in {"golden", "golden_setup"} and not getattr(settings, "allow_golden_setup", True):
+            continue
+        if name in {"smart_limit", "smart_limits", "smart_support_&_resistance_limits"}:
+            # Retired from automated entry selection: its old equilibrium-return
+            # assumption was not a statistically validated execution rule.
+            continue
+        if name in {"scalping", "scalping_trend"} and not getattr(settings, "allow_scalping", False):
+            continue
+        result.append(name)
+    return tuple(result)
 
 
 def evaluate_signal_decision(
@@ -30,49 +39,20 @@ def evaluate_signal_decision(
     snapshot_id: str,
     candle_time: str,
     *,
-    strategy_manager: Any,
+    strategy_manager: Any = None,
     settings: Any,
 ) -> dict:
-    """Run the exact analytical + named-strategy approval gate, without execution."""
-    votes = evaluate_strategy_layers(
+    """Evaluate the same deterministic, regime-selected playbook in every path.
+
+    strategy_manager remains an optional compatibility argument for callers;
+    strategy selection is now performed by the regime engine, not by unanimous
+    voting across unrelated legacy strategies.
+    """
+    return evaluate_regime_strategy(
         market=market_data,
         structure=structure_report,
         quant=quant_report,
         snapshot_id=snapshot_id,
         candle_time=candle_time,
+        settings=settings,
     )
-    consensus = evaluate_consensus(votes)
-    if not consensus.approved:
-        return {
-            "approved": False, "direction": "HOLD",
-            "reason": consensus.reason, "stage": "analytical_consensus",
-            "votes": votes, "consensus": consensus,
-            "strategy_votes": {}, "named_consensus": None,
-            "active_strategies": (),
-        }
-
-    active_names = enabled_strategy_names(settings)
-    named = evaluate_named_strategy_consensus(strategy_manager, market_data, active_names)
-    if not named.approved:
-        return {
-            "approved": False, "direction": "HOLD",
-            "reason": named.reason, "stage": "named_strategy_consensus",
-            "votes": votes, "consensus": consensus,
-            "strategy_votes": named.results, "named_consensus": named,
-            "active_strategies": active_names,
-        }
-    if named.direction != consensus.direction:
-        return {
-            "approved": False, "direction": "HOLD",
-            "reason": "named_strategy_consensus_mismatch",
-            "stage": "direction_alignment", "votes": votes,
-            "consensus": consensus, "strategy_votes": named.results,
-            "named_consensus": named, "active_strategies": active_names,
-        }
-    return {
-        "approved": True, "direction": consensus.direction,
-        "reason": "unanimous_analytical_and_named_consensus",
-        "stage": "approved", "votes": votes, "consensus": consensus,
-        "strategy_votes": named.results, "named_consensus": named,
-        "active_strategies": active_names,
-    }
