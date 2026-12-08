@@ -146,7 +146,7 @@ def build_consensus_signals(
     m5_rows, m15_rows, h1_rows, symbol: str,
     spread_price: float, point: float, max_spread_points: float | None = None,
     atr_sl_multiplier: float | None = None, reward_risk: float | None = None,
-    *, strategy_manager=None, settings=None,
+    *, strategy_manager=None, settings=None, feed_key: str = "legacy",
 ):
     """Generate signals through the exact fail-closed gate used by live evaluation.
 
@@ -205,7 +205,7 @@ def build_consensus_signals(
         quant_report = quant.analyze_single_asset(closes)
         structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
         candle_time = current["open_time"].isoformat()
-        snapshot = f"{symbol}|M5|{candle_time}"
+        snapshot = f"{feed_key}|{symbol}|M5|{candle_time}"
         spread_points = (
             (float(current["ask_open"]) - float(current["bid_open"])) / point
             if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
@@ -247,7 +247,7 @@ async def run_symbol_historical_report(
     costs: Mapping[str, float], initial_balance: float = 10000.0,
     risk_pct: float | None = None, train_size: int = 2000, test_size: int = 500,
     daily_loss_limit_pct: float | None = None, max_drawdown_pct: float | None = None,
-    broker_key: str = "legacy", server_key: str = "legacy",
+    broker_key: str, server_key: str, feed_key: str,
 ):
     """Run one isolated symbol/date report and chronological walk-forward folds.
 
@@ -293,7 +293,7 @@ async def run_symbol_historical_report(
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                     FROM candles
-                    WHERE symbol_name = :symbol AND timeframe = :timeframe
+                    WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe
                       AND is_closed = true AND open_time < :start
                     ORDER BY open_time DESC LIMIT 300
                 ), period AS (
@@ -301,7 +301,7 @@ async def run_symbol_historical_report(
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                     FROM candles
-                    WHERE symbol_name = :symbol AND timeframe = :timeframe
+                    WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe
                       AND is_closed = true AND open_time >= :start AND open_time < :end
                 )
                 SELECT * FROM warmup
@@ -310,7 +310,7 @@ async def run_symbol_historical_report(
                 ORDER BY open_time ASC
             """
         result = await db.execute(text(query), {
-            "symbol": symbol, "timeframe": tf, "start": start, "end": end
+            "feed_key":feed_key,"symbol":symbol,"timeframe":tf,"start":start,"end":end
         })
         rows[tf] = result.mappings().all()
     data_source = resolve_historical_data_source(rows)
@@ -332,7 +332,7 @@ async def run_symbol_historical_report(
         raise ValueError(f"not enough M5 bars for requested walk-forward: {len(m5)}")
     signals = build_consensus_signals(
         rows["M5"], rows["M15"], rows["H1"], symbol,
-        float(costs["spread_price"]), point=float(specs["point"]),
+        float(costs["spread_price"]), point=float(specs["point"]), feed_key=feed_key,
     )
     bars = _as_candles(m5)
     cfg = BacktestConfig(
@@ -359,7 +359,7 @@ async def run_symbol_historical_report(
             "metrics": result.metrics, "trade_count": len(result.trades),
         })
     return {
-        "symbol": symbol, "timeframe": "M5",
+        "symbol": symbol, "timeframe": "M5", "feed_key": feed_key,
         "period": {"start": m5.iloc[0]["open_time"].isoformat(),
                    "end": m5.iloc[-1]["open_time"].isoformat()},
         "data": {"m5_bars": len(m5), "m15_bars": len(rows["M15"]),

@@ -229,6 +229,8 @@ class Candle(Base):
         server_default=text("uuid_generate_v4()"),
     )
 
+    feed_key = Column(String(192), nullable=False, default="legacy", index=True)
+
     symbol_name = Column(
         String,
         nullable=False,
@@ -287,10 +289,8 @@ class Candle(Base):
         ),
 
         UniqueConstraint(
-            "symbol_name",
-            "timeframe",
-            "open_time",
-            name="candles_symbol_name_timeframe_open_time_key",
+            "feed_key", "symbol_name", "timeframe", "open_time",
+            name="uq_candles_feed_symbol_timeframe_open_time",
         ),
     )
 

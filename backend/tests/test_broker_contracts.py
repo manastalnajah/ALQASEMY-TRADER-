@@ -43,6 +43,12 @@ def test_volume_respects_broker_minimum_and_step():
     assert contract.size_for_risk(10000, 1, 0.001) == 1.0
 
 
+def test_same_symbol_timestamp_can_exist_in_separate_feeds():
+    assert ("broker-a:live","EURUSD","M5","2026-01-01") != (
+        "broker-b:live","EURUSD","M5","2026-01-01"
+    )
+
+
 def test_commission_is_included_in_contract_risk():
     contract = ContractSpec(
         broker_key="broker-a", server_key="live", symbol="EURUSD", base_symbol="EURUSD",

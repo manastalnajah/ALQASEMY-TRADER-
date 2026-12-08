@@ -89,8 +89,11 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
     timeframe = str(market_data.get("timeframe") or getattr(config, "timeframe", "M5")).upper()
     candle_key = str(market_data.get("candle_key") or market_data.get("open_time") or "")
 
-    if not symbol or not candle_key:
-        return {"status": "ignored", "decision": "HOLD", "message": "Missing identity"}
+    feed_key=str(market_data.get("feed_key") or "")
+    broker_key=str(market_data.get("broker_key") or "")
+    server_key=str(market_data.get("server_key") or "")
+    if not symbol or not candle_key or not feed_key or not broker_key or not server_key:
+        return {"status":"ignored","decision":"HOLD","message":"Missing account/feed/broker identity"}
 
     current_utc_hour = datetime.now(timezone.utc).hour
     if not (7 <= current_utc_hour <= 21):
@@ -104,26 +107,26 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         # إطار M5 (أساسي)
         rows_m5 = (await db.execute(text("""
             SELECT open_time, open, high, low, close, volume 
-            FROM candles WHERE symbol_name = :sym AND timeframe = :tf AND is_closed = true
+            FROM candles WHERE feed_key=:feed_key AND symbol_name=:sym AND timeframe=:tf AND is_closed = true
             ORDER BY open_time DESC LIMIT 250
-        """), {"sym": symbol, "tf": timeframe})).mappings().all()
+        """), {"feed_key":feed_key,"sym":symbol,"tf":timeframe})).mappings().all()
         candles_list = [dict(r) for r in rows_m5][::-1]
         market_data["candles"] = candles_list
 
         # إطار M15 لمحرك البنية (100 شمعة لإيجاد سوينجات حقيقية)
         rows_m15 = (await db.execute(text("""
             SELECT open_time, open, high, low, close 
-            FROM candles WHERE symbol_name = :sym AND timeframe = 'M15' AND is_closed = true
+            FROM candles WHERE feed_key=:feed_key AND symbol_name=:sym AND timeframe='M15' AND is_closed = true
             ORDER BY open_time DESC LIMIT 100
-        """), {"sym": symbol})).mappings().all()
+        """), {"feed_key":feed_key,"sym":symbol})).mappings().all()
         candles_m15 = [dict(r) for r in rows_m15][::-1]
 
         # إطار H1 لمحرك البنية (100 شمعة)
         rows_h1 = (await db.execute(text("""
             SELECT open_time, open, high, low, close 
-            FROM candles WHERE symbol_name = :sym AND timeframe = 'H1' AND is_closed = true
+            FROM candles WHERE feed_key=:feed_key AND symbol_name=:sym AND timeframe='H1' AND is_closed = true
             ORDER BY open_time DESC LIMIT 100
-        """), {"sym": symbol})).mappings().all()
+        """), {"feed_key":feed_key,"sym":symbol})).mappings().all()
         candles_h1 = [dict(r) for r in rows_h1][::-1]
 
         # All named-strategy features are derived from the same closed M5 window.
@@ -196,7 +199,7 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         market_data["candles_h1"] = candles_h1
         market_data["candles_m15"] = candles_m15
         market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 350.0))
-        snapshot_id = f"{symbol}|{timeframe}|{candle_time}"
+        snapshot_id = f"{broker_key}|{server_key}|{feed_key}|{symbol}|{timeframe}|{candle_time}"
 
         # Shared fail-closed gate is also used by historical diagnostic replay.
         decision = evaluate_signal_decision(

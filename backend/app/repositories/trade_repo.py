@@ -156,7 +156,7 @@ class TradeRepository(ITradeRepository):
 
     async def get_pending_commands(
         self,
-        account_number: int,
+        account_id,
         ea_id: str = "",
         limit: int = 10,
     ) -> list[TradeCommand]:
@@ -168,16 +168,14 @@ class TradeRepository(ITradeRepository):
         ملاحظة: إذا كان ea_id فارغًا، لا نُصفّي به.
         لكن account_number يبقى إلزاميًا.
         """
-        if account_number is None or account_number <= 0:
-            # حماية: لا نُرجع أي أوامر دون حساب صريح
-            return []
+        if account_id is None: return []
 
         safe_limit = min(max(limit, 1), 50)
 
         stmt = (
             select(TradeCommand)
             .filter(TradeCommand.status == "pending")
-            .filter(TradeCommand.account_number == account_number)
+            .filter(TradeCommand.account_id == account_id)
         )
 
         if ea_id:

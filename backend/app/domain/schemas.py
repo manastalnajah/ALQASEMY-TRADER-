@@ -266,8 +266,8 @@ class SymbolSpecSync(BaseModel):
     spread: int = Field(default=0, ge=0)
 
     contract_size: float = Field(default=100000.0, ge=0)
-    broker: Optional[str] = None
-    server: Optional[str] = None
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
     account_number: Optional[int] = Field(default=None, gt=0)
     base_symbol: Optional[str] = None
     profit_currency: Optional[str] = None
@@ -388,8 +388,8 @@ class PositionItem(BaseModel):
 
 class PositionsSyncRequest(BaseModel):
     account_number: int = Field(gt=0)
-    broker: Optional[str] = None
-    server: Optional[str] = None
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
 
     ea_id: str = ""
 
@@ -439,8 +439,8 @@ class PendingOrderItem(BaseModel):
 
 class PendingOrdersSyncRequest(BaseModel):
     account_number: int = Field(gt=0)
-    broker: Optional[str] = None
-    server: Optional[str] = None
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
 
     ea_id: str = ""
 
@@ -480,10 +480,10 @@ class HistoryDealItem(BaseModel):
 
 
 class HistorySyncRequest(BaseModel):
-    """
-    طلب مزامنة دفعة من الصفقات المغلقة لأرشيف الحساب.
-    """
+    """Closed-deal history is always bound to a broker/server account."""
     account_number: int = Field(gt=0)
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
     ea_id: str = ""
     magic: Optional[int] = None
     deals: list[HistoryDealItem] = Field(default_factory=list)
@@ -539,19 +539,14 @@ class CandleItem(BaseModel):
 
 
 class CandlesSyncRequest(BaseModel):
-    """
-    دفعة شموع من MT5 إلى backend.
-    """
-
-    symbol: str
-
-    timeframe: str
-
-    candles: list[CandleItem] = Field(
-        default_factory=list,
-    )
-
-    ea_id: Optional[str] = None
+    """Market bars are isolated by the exact broker feed identity."""
+    account_number: int = Field(gt=0)
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
+    symbol: str = Field(min_length=1, max_length=64)
+    timeframe: str = Field(min_length=1, max_length=16)
+    candles: list[CandleItem] = Field(default_factory=list)
+    ea_id: str = Field(min_length=1, max_length=128)
 
 
 # ============================================================
@@ -743,6 +738,8 @@ class MessageResponse(BaseModel):
 
 class MarketQuoteItem(BaseModel):
     account_number: int = Field(gt=0)
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
     ea_id: str = Field(default="", max_length=128)
     symbol: str = Field(min_length=1, max_length=32)
     bid: float = Field(gt=0)

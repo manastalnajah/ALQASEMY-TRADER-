@@ -211,7 +211,7 @@ class PositionCommandRepository:
 
     async def get_pending_commands(
         self,
-        account_number: int,
+        account_id,
         ea_id: str = "",
         limit: int = 10,
     ) -> list[PositionManagementCommand]:
@@ -220,8 +220,7 @@ class PositionCommandRepository:
 
         يُستخدم من EA عند polling.
         """
-        if account_number is None or account_number <= 0:
-            return []
+        if account_id is None: return []
 
         safe_limit = min(max(limit, 1), 50)
         now = self._utc_now()
@@ -230,7 +229,7 @@ class PositionCommandRepository:
             select(PositionManagementCommand)
             .filter(
                 PositionManagementCommand.status == "pending",
-                PositionManagementCommand.account_number == account_number,
+                PositionManagementCommand.account_id == account_id,
             )
         )
 

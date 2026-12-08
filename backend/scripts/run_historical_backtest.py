@@ -42,6 +42,9 @@ def _json_safe(value):
 def parse_args():
     parser = argparse.ArgumentParser(description="Generate per-symbol M5 historical backtest reports")
     parser.add_argument("--symbols", required=True, help="Comma-separated broker symbol names")
+    parser.add_argument("--broker-key", required=True)
+    parser.add_argument("--server-key", required=True)
+    parser.add_argument("--feed-key", required=True)
     parser.add_argument("--start", required=True, type=_utc_datetime, help="Inclusive ISO-8601 start timestamp")
     parser.add_argument("--end", required=True, type=_utc_datetime, help="Exclusive ISO-8601 end timestamp")
     parser.add_argument("--costs-json", required=True, type=Path,
@@ -96,6 +99,7 @@ async def main():
                 report = await run_symbol_historical_report(
                     db,
                     symbol=symbol,
+                    broker_key=args.broker_key, server_key=args.server_key, feed_key=args.feed_key,
                     start=args.start,
                     end=args.end,
                     costs=normalized_costs[symbol],
@@ -104,7 +108,7 @@ async def main():
                     train_size=args.train_size,
                     test_size=args.test_size,
                 )
-                destination = output_dir / f"{symbol}_M5_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
+                destination = output_dir / f"{args.broker_key}_{args.server_key}_{args.feed_key}_{symbol}_M5_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
                 destination.write_text(
                     json.dumps(_json_safe(report), ensure_ascii=False, indent=2, default=str),
                     encoding="utf-8",

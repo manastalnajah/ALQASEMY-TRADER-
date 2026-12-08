@@ -59,6 +59,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest
+      - name: Validate broker/account/feed migrations on disposable PostgreSQL databases
+        env:
+          POSTGRES_PASSWORD: postgres
+        run: bash scripts/validate_multi_broker_migrations.sh
       - name: Compile Python sources
         run: python -m compileall -q app
       - name: Run test suite

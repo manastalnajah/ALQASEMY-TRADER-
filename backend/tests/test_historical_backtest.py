@@ -81,6 +81,13 @@ def test_replay_requires_symbol_point_specification():
 
 
 
+def test_database_historical_replay_scopes_candles_by_feed_and_contract_by_broker():
+    import inspect
+    source=inspect.getsource(historical_backtest.run_symbol_historical_report)
+    assert source.count("feed_key=:feed_key") >= 2
+    assert "broker_key=:broker_key AND server_key=:server_key" in source
+
+
 def test_historical_replay_requires_one_matching_source_across_timeframes():
     rows = {
         "M5": [{"data_source": "DUKASCOPY"}],

@@ -60,7 +60,7 @@ def test_candle_upsert_promotes_forming_bar_and_never_reopens_closed_bar():
     from app.api.v1 import mt5_router
 
     source = inspect.getsource(mt5_router.process_candles_background_task)
-    assert "ON CONFLICT (symbol_name, timeframe, open_time)" in source
+    assert "ON CONFLICT(feed_key,symbol_name,timeframe,open_time)" in source
     assert "is_closed = candles.is_closed OR EXCLUDED.is_closed" in source
 
 

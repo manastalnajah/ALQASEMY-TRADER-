@@ -1158,6 +1158,37 @@ bool HasSamePositionDirection(string symbol, string side)
 //====================================================================
 // COMMAND REPORTING
 //====================================================================
+string NormalizeFeedPart(string value)
+{
+   StringToLower(value);
+   string out=""; bool dash=false;
+   for(int i=0;i<StringLen(value);i++)
+   {
+      ushort ch=StringGetCharacter(value,i);
+      if((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')) {out+=StringSubstr(value,i,1);dash=false;}
+      else if(out!=""&&!dash) {out+="-";dash=true;}
+   }
+   while(StringLen(out)>0&&StringSubstr(out,StringLen(out)-1,1)=="-")
+      out=StringSubstr(out,0,StringLen(out)-1);
+   return out;
+}
+string BrokerFeedKey()
+{
+   return NormalizeFeedPart(AccountInfoString(ACCOUNT_COMPANY))+":"+
+          NormalizeFeedPart(AccountInfoString(ACCOUNT_SERVER));
+}
+string UrlEncodeQuery(string value)
+{
+   string encoded="";
+   for(int i=0;i<StringLen(value);i++)
+   {
+      ushort ch=StringGetCharacter(value,i);
+      if((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||
+         ch=='-'||ch=='_'||ch=='.'||ch=='~') encoded+=StringSubstr(value,i,1);
+      else encoded+=StringFormat("%%%02X",(int)ch);
+   }
+   return encoded;
+}
 string CommandTag(string command_id)
 {
    string id = command_id;
@@ -1468,8 +1499,9 @@ void Poll()
 
    long account_number = (long)AccountInfoInteger(ACCOUNT_LOGIN);
    string endpoint = StringFormat(
-      "/api/v1/mt5/commands?limit=10&account_number=%I64d&ea_id=%s",
-      account_number, EAId
+      "/api/v1/mt5/commands?limit=10&account_number=%I64d&ea_id=%s&broker=%s&server=%s",
+      account_number,EAId,UrlEncodeQuery(AccountInfoString(ACCOUNT_COMPANY)),
+      UrlEncodeQuery(AccountInfoString(ACCOUNT_SERVER))
    );
 
    string response;
@@ -1555,8 +1587,9 @@ void PollPositionCommands()
 
    long account_number = (long)AccountInfoInteger(ACCOUNT_LOGIN);
    string endpoint = StringFormat(
-      "/api/v1/mt5/position-commands?limit=10&account_number=%I64d&ea_id=%s",
-      account_number, EAId
+      "/api/v1/mt5/position-commands?limit=10&account_number=%I64d&ea_id=%s&broker=%s&server=%s",
+      account_number,EAId,UrlEncodeQuery(AccountInfoString(ACCOUNT_COMPANY)),
+      UrlEncodeQuery(AccountInfoString(ACCOUNT_SERVER))
    );
 
    string response;
@@ -1815,8 +1848,7 @@ datetime BackendLastCandleTime(string symbol, ENUM_TIMEFRAMES timeframe)
    if(!Http("GET",
             "/api/v1/mt5/candles/status?symbol=" + Canonical(symbol) +
             "&timeframe=" + TimeframeName(timeframe) +
-            "&account_number=" + IntegerToString(account_number) +
-            "&ea_id=" + EAId,
+            "&feed_key=" + UrlEncodeQuery(BrokerFeedKey()),
             "", response))
       return 0;
 

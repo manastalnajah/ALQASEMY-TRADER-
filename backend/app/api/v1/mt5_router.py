@@ -49,6 +49,8 @@ router = APIRouter(prefix="/api/v1/mt5", tags=["MT5 Gateway"])
 class CommandAck(BaseModel):
     ea_id: str
     account_number: int
+    broker: str = Field(min_length=1,max_length=128)
+    server: str = Field(min_length=1,max_length=128)
 
 
 class CommandReport(BaseModel):
@@ -62,12 +64,16 @@ class CommandReport(BaseModel):
     error_message: Optional[str] = ""
     ea_id: Optional[str] = ""
     account_number: Optional[int] = 0
+    broker: str = Field(min_length=1,max_length=128)
+    server: str = Field(min_length=1,max_length=128)
     command_id: Optional[str] = ""
 
 
 class PositionCommandAck(BaseModel):
     ea_id: str
     account_number: int
+    broker: str = Field(min_length=1,max_length=128)
+    server: str = Field(min_length=1,max_length=128)
 
 
 class PositionCommandReport(BaseModel):
@@ -80,6 +86,8 @@ class PositionCommandReport(BaseModel):
     error_message: Optional[str] = None
     ea_id: Optional[str] = ""
     account_number: Optional[int] = None
+    broker: str = Field(min_length=1,max_length=128)
+    server: str = Field(min_length=1,max_length=128)
 
 
 # =====================================================================
@@ -123,113 +131,55 @@ class TPExtensionReport(BaseModel):
 # =====================================================================
 
 async def run_strategy_in_background(
-    symbol: str,
-    timeframe: str,
-    latest_candle: schemas.CandleItem,
-    ea_id: str,
+    symbol: str, timeframe: str, latest_candle: schemas.CandleItem,
+    account_id: str, broker_key: str, server_key: str, feed_key: str, ea_id: str,
 ):
-    """
-    تشغيل الاستراتيجية في الخلفية بعد مزامنة الشموع.
-
-    ⚠️ لا يوجد fallback "أحدث حساب نشط" لأنه قد يختار
-    حسابًا غير مرتبط بالـ EA. نعتمد على ea_id فقط.
-    """
+    """Evaluate only against the exact account, market feed and broker contract."""
     async with AsyncSessionLocal() as db:
         try:
-            # فحص حالة البوت
-            bot_state = (await db.execute(
-                text("SELECT is_running FROM bot_state WHERE id = 1 LIMIT 1")
-            )).mappings().first()
-
-            if bot_state and not bot_state["is_running"]:
-                return
-
-            # جلب الحساب المرتبط بالـ ea_id فقط (بدون fallback)
-            account = (await db.execute(
-                text("""
-                    SELECT id, account_number, balance, equity, currency
-                    FROM trading_accounts
-                    WHERE ea_id = :ea_id
-                      AND is_active = true
-                      AND is_trade_allowed = true
-                    ORDER BY updated_at DESC
-                    LIMIT 1
-                """),
-                {"ea_id": ea_id},
-            )).mappings().first()
-
-            if not account:
-                logger.warning(
-                    "⚠️ Strategy skipped: no active account for ea_id=%s",
-                    ea_id,
-                )
-                return
-
-            account_id = str(account["id"])
-            real_balance = float(account["balance"] or 0.0)
-            real_equity = float(account["equity"] or 0.0)
-
-            if real_balance <= 0:
-                logger.error(
-                    "🛑 Balance<=0 for account %s — blocking strategy",
-                    account["account_number"],
-                )
-                return
-
-            # جلب مواصفات الرمز
-            spec = (await db.execute(
-                text("""
-                    SELECT tick_size, tick_value, point, digits,
-                           volume_min, volume_max, volume_step,
-                           stops_level_points, freeze_level_points
-                    FROM symbol_specs
-                    WHERE symbol = :sym
-                    LIMIT 1
-                """),
-                {"sym": symbol},
-            )).mappings().first()
-
-            tick_size = float(spec["tick_size"]) if spec and spec.get("tick_size") else (
-                0.01 if "XAU" in symbol.upper() else 0.00001
-            )
-            tick_value = float(spec["tick_value"]) if spec and spec.get("tick_value") else 1.0
-
-            market_data = {
-                "symbol": symbol,
-                "timeframe": timeframe,
-                "open_time": str(latest_candle.open_time),
-                "open": float(latest_candle.open),
-                "high": float(latest_candle.high),
-                "low": float(latest_candle.low),
-                "close": float(latest_candle.close),
-                "volume": float(latest_candle.volume),
-                "balance": real_balance,
-                "equity": real_equity,
-                "tick_size": tick_size,
-                "tick_value": tick_value,
-                "ea_id": ea_id,
-                "account_number": int(account["account_number"]) or None,
-                "candle_key": str(latest_candle.open_time),
+            state=(await db.execute(text("SELECT is_running FROM bot_state WHERE id=1 LIMIT 1"))).mappings().first()
+            if state and not state["is_running"]: return
+            account=(await db.execute(text("""
+                SELECT id,account_number,balance,equity,currency FROM trading_accounts
+                WHERE id=CAST(:aid AS UUID) AND broker_key=:bk AND server_key=:sk
+                  AND is_active=true AND is_trade_allowed=true
+            """),{"aid":account_id,"bk":broker_key,"sk":server_key})).mappings().first()
+            if not account or float(account["balance"] or 0)<=0:
+                logger.warning("Strategy blocked: inactive account_id=%s",account_id); return
+            spec=(await db.execute(text("""
+                SELECT tick_size,COALESCE(tick_value_loss,tick_value) AS tick_value,
+                       point,digits,volume_min,volume_max,volume_step,stops_level_points,
+                       freeze_level_points,contract_size,profit_currency,margin_currency,
+                       commission_per_lot,swap_long,swap_short
+                FROM symbol_specs WHERE broker_key=:bk AND server_key=:sk AND symbol=:sym LIMIT 1
+            """),{"bk":broker_key,"sk":server_key,"sym":symbol})).mappings().first()
+            if not spec or any(float(spec[k] or 0)<=0 for k in ("tick_size","tick_value","point","volume_min","volume_step")):
+                logger.error("Strategy blocked: missing broker contract %s %s/%s",symbol,broker_key,server_key); return
+            market_data={
+                "symbol":symbol,"timeframe":timeframe,"open_time":str(latest_candle.open_time),
+                "open":float(latest_candle.open),"high":float(latest_candle.high),
+                "low":float(latest_candle.low),"close":float(latest_candle.close),
+                "volume":float(latest_candle.volume),"balance":float(account["balance"] or 0),
+                "equity":float(account["equity"] or 0),"tick_size":float(spec["tick_size"]),
+                "tick_value":float(spec["tick_value"]),"point":float(spec["point"]),
+                "digits":int(spec["digits"]),"volume_min":float(spec["volume_min"]),
+                "volume_max":float(spec["volume_max"]),"volume_step":float(spec["volume_step"]),
+                "contract_size":float(spec["contract_size"] or 0),
+                "profit_currency":spec["profit_currency"],"margin_currency":spec["margin_currency"],
+                "commission_per_lot":float(spec["commission_per_lot"] or 0),
+                "swap_long":float(spec["swap_long"] or 0),"swap_short":float(spec["swap_short"] or 0),
+                "broker_key":broker_key,"server_key":server_key,"feed_key":feed_key,
+                "account_id":account_id,"ea_id":ea_id,"account_number":int(account["account_number"]),
+                "candle_key":str(latest_candle.open_time),
             }
-
-            strategy_to_run = getattr(config, "default_strategy", "golden_setup")
-
-            result = await evaluate_and_execute_strategy(
-                db=db,
-                account_id=account_id,
-                strategy_name=strategy_to_run,
-                market_data=market_data,
-            )
-
-            decision = result.get("decision", "HOLD")
-            if decision != "HOLD":
-                logger.info(
-                    "🎯 Signal: %s on %s | Account: %s",
-                    decision, symbol, account["account_number"],
-                )
-
+            result=await evaluate_and_execute_strategy(
+                db=db,account_id=account_id,
+                strategy_name=getattr(config,"default_strategy","golden_setup"),
+                market_data=market_data)
+            if result.get("decision","HOLD")!="HOLD":
+                logger.info("Signal %s %s account_id=%s",result.get("decision"),symbol,account_id)
         except Exception as exc:
-            logger.exception("❌ Strategy execution error: %s", exc)
+            logger.exception("Strategy execution error: %s",exc)
 
 
 # =====================================================================
@@ -435,80 +385,39 @@ def _latest_new_closed_candle(candles, previous_latest_time):
 
 
 async def process_candles_background_task(
-    req: schemas.CandlesSyncRequest,
-    ea_id: str,
+    req: schemas.CandlesSyncRequest, account_id: str,
+    broker_key: str, server_key: str, feed_key: str, ea_id: str,
 ):
     async with AsyncSessionLocal() as db:
         try:
-            # Read the persisted watermark BEFORE inserting this batch.
-            # Reading it afterwards makes every newly received candle look old.
-            previous_latest_time = None
-            if req.timeframe.upper() == config.entry_timeframe.upper():
-                previous_latest = (await db.execute(text("""
-                    SELECT MAX(open_time) AS latest
-                    FROM candles
-                    WHERE symbol_name = :sym
-                      AND timeframe = :tf
-                      AND is_closed = true
-                """), {"sym": req.symbol, "tf": req.timeframe})).mappings().first()
-                previous_latest_time = (
-                    previous_latest["latest"] if previous_latest else None
-                )
-
-            parameters = [{
-                "sym": req.symbol,
-                "tf": req.timeframe,
-                "ot": candle.open_time,
-                "o": candle.open,
-                "h": candle.high,
-                "l": candle.low,
-                "c": candle.close,
-                "v": candle.volume,
-                "ic": getattr(candle, "is_closed", True),
-                "ds": "MT5",
-            } for candle in req.candles]
-
-            chunk_size = 100
-            for i in range(0, len(parameters), chunk_size):
-                chunk = parameters[i:i + chunk_size]
+            previous_latest_time=None
+            if req.timeframe.upper()==config.entry_timeframe.upper():
+                row=(await db.execute(text("""
+                    SELECT MAX(open_time) AS latest FROM candles
+                    WHERE feed_key=:feed_key AND symbol_name=:sym AND timeframe=:tf AND is_closed=true
+                """),{"feed_key":feed_key,"sym":req.symbol,"tf":req.timeframe})).mappings().first()
+                previous_latest_time=row["latest"] if row else None
+            params=[{"feed_key":feed_key,"sym":req.symbol,"tf":req.timeframe,
+                "ot":c.open_time,"o":c.open,"h":c.high,"l":c.low,"c":c.close,
+                "v":c.volume,"ic":getattr(c,"is_closed",True),"ds":"MT5"} for c in req.candles]
+            for i in range(0,len(params),100):
                 await db.execute(text("""
-                    INSERT INTO candles (
-                        symbol_name, timeframe, open_time,
-                        open, high, low, close, volume,
-                        is_closed, data_source, created_at
-                    )
-                    VALUES (:sym, :tf, :ot, :o, :h, :l, :c, :v, :ic, :ds, NOW())
-                    ON CONFLICT (symbol_name, timeframe, open_time)
-                    DO UPDATE SET
-                        open = EXCLUDED.open,
-                        high = EXCLUDED.high,
-                        low = EXCLUDED.low,
-                        close = EXCLUDED.close,
-                        volume = EXCLUDED.volume,
-                        -- Closure is monotonic: a delayed forming-candle
-                        -- payload must never reopen a candle already closed.
-                        is_closed = candles.is_closed OR EXCLUDED.is_closed,
-                        data_source = EXCLUDED.data_source
-                """), chunk)
+                    INSERT INTO candles(feed_key,symbol_name,timeframe,open_time,open,high,low,close,
+                                        volume,is_closed,data_source,created_at)
+                    VALUES(:feed_key,:sym,:tf,:ot,:o,:h,:l,:c,:v,:ic,:ds,NOW())
+                    ON CONFLICT(feed_key,symbol_name,timeframe,open_time) DO UPDATE SET
+                      open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,
+                      volume=EXCLUDED.volume,is_closed=candles.is_closed OR EXCLUDED.is_closed,
+                      data_source=EXCLUDED.data_source
+                """),params[i:i+100])
             await db.commit()
-
-            # Trigger once for the newest closed candle newer than the
-            # pre-insert watermark. Forming and recovery candles are ignored.
-            if req.timeframe.upper() == config.entry_timeframe.upper():
-                latest = _latest_new_closed_candle(
-                    req.candles, previous_latest_time
-                )
+            if req.timeframe.upper()==config.entry_timeframe.upper():
+                latest=_latest_new_closed_candle(req.candles,previous_latest_time)
                 if latest is not None:
                     await run_strategy_in_background(
-                        symbol=req.symbol,
-                        timeframe=req.timeframe,
-                        latest_candle=latest,
-                        ea_id=ea_id,
-                    )
-
+                        req.symbol,req.timeframe,latest,account_id,broker_key,server_key,feed_key,ea_id)
         except Exception as exc:
-            await db.rollback()
-            logger.exception("Background candles sync failed: %s", exc)
+            await db.rollback(); logger.exception("Background candles sync failed: %s",exc)
 
 
 @router.post("/candles/sync")
@@ -520,10 +429,17 @@ async def sync_candles(
     _authorize(x_mt5_key)
     if not req.candles:
         return {"status": "ignored", "count": 0}
-
-    ea_id = req.ea_id or "MT5-ALQASEMY-01"
-
-    background_tasks.add_task(process_candles_background_task, req, ea_id)
+    if any(c.symbol != req.symbol or c.timeframe != req.timeframe for c in req.candles):
+        raise HTTPException(422, "Every candle must match request symbol/timeframe")
+    _,bk,sk=_identity_keys(req.broker,req.server)
+    feed_key=f"{bk}:{sk}"
+    async with AsyncSessionLocal() as session:
+        account=(await session.execute(text("""
+            SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+              AND account_number=:n AND ea_id=:ea LIMIT 1
+        """),{"bk":bk,"sk":sk,"n":req.account_number,"ea":req.ea_id})).mappings().first()
+    if not account: raise HTTPException(409,"Sync exact broker/server/account before candles")
+    background_tasks.add_task(process_candles_background_task,req,str(account["id"]),bk,sk,feed_key,req.ea_id)
 
     return {
         "status": "success",
@@ -540,6 +456,7 @@ async def sync_candles(
 async def check_candles_status(
     symbol: str,
     timeframe: str,
+    feed_key: str = Query(min_length=1,max_length=192),
     x_mt5_key: Optional[str] = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -551,8 +468,8 @@ async def check_candles_status(
                 MAX(open_time) AS latest_observed,
                 MAX(open_time) FILTER (WHERE is_closed = true) AS latest_closed
             FROM candles
-            WHERE symbol_name = :sym AND timeframe = :tf
-        """), {"sym": symbol, "tf": timeframe})).mappings().first()
+            WHERE feed_key=:feed_key AND symbol_name=:sym AND timeframe=:tf
+        """), {"feed_key":feed_key,"sym":symbol,"tf":timeframe})).mappings().first()
 
         total = row["total"] if row else 0
         latest_observed = row["latest_observed"] if row else None
@@ -561,6 +478,7 @@ async def check_candles_status(
         return {
             "symbol": symbol,
             "timeframe": timeframe,
+            "feed_key": feed_key,
             "count": total,
             "latest_candle": str(latest_observed) if latest_observed else None,
             "latest_observed_open_time": (
@@ -583,6 +501,7 @@ async def check_candles_status(
         return {
             "symbol": symbol,
             "timeframe": timeframe,
+            "feed_key": feed_key,
             "count": 0,
             "latest_candle": None,
             "latest_observed_open_time": "",
@@ -772,7 +691,6 @@ async def report_tp_extension(
         """), {
             "broker_key": _identity_keys(report.broker, report.server)[1],
             "server_key": _identity_keys(report.broker, report.server)[2],
-            "account_id": account["id"],
             "account_number": report.account_number,
             "ea_id": report.ea_id,
         })).first()
@@ -792,6 +710,7 @@ async def report_tp_extension(
                 tp_extension_count, new_tp
             ) DO NOTHING
         """), {
+            "account_id": account["id"],
             "account_number": report.account_number,
             "ea_id": report.ea_id,
             "magic": report.magic,
@@ -937,21 +856,27 @@ async def sync_market_quotes(
         for quote in req.quotes:
             if quote.ask < quote.bid:
                 raise HTTPException(422, "Crossed quote rejected")
+            _,bk,sk=_identity_keys(quote.broker,quote.server)
+            account=(await db.execute(text("""
+                SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+                  AND account_number=:n AND ea_id=:ea LIMIT 1
+            """),{"bk":bk,"sk":sk,"n":quote.account_number,"ea":quote.ea_id})).mappings().first()
+            if not account: raise HTTPException(409,"Quote account identity is unknown")
             await db.execute(text("""
                 INSERT INTO market_quotes (
-                    account_number, ea_id, symbol, bid, ask, quote_time, received_at
+                    account_id,account_number,ea_id,symbol,bid,ask,quote_time,received_at
                 ) VALUES (
-                    :account, :ea_id, :symbol, :bid, :ask, :quote_time, NOW()
+                    :account_id,:account,:ea_id,:symbol,:bid,:ask,:quote_time,NOW()
                 )
-                ON CONFLICT (account_number, ea_id, symbol) DO UPDATE SET
+                ON CONFLICT (account_id,symbol) DO UPDATE SET
                     bid = EXCLUDED.bid,
                     ask = EXCLUDED.ask,
                     quote_time = EXCLUDED.quote_time,
                     received_at = NOW()
                 WHERE EXCLUDED.quote_time >= market_quotes.quote_time
             """), {
-                "account": quote.account_number, "ea_id": quote.ea_id,
-                "symbol": quote.symbol.upper(), "bid": quote.bid, "ask": quote.ask,
+                "account_id":account["id"],"account":quote.account_number,"ea_id":quote.ea_id,
+                "symbol":quote.symbol,"bid":quote.bid,"ask":quote.ask,
                 "quote_time": quote.quote_time,
             })
         await db.commit()
@@ -988,8 +913,10 @@ async def sync_symbol_specs(
 
         if not isinstance(raw_json, dict):
             raise HTTPException(422, "Broker/server/account identity required")
-        broker_name, broker_key, server_key = _identity_keys(raw_json.get("broker"), raw_json.get("server"))
-        account_number = int(raw_json.get("account_number") or 0)
+        if not str(raw_json.get("broker") or "").strip() or not str(raw_json.get("server") or "").strip():
+            raise HTTPException(422,"Non-empty broker and server are required")
+        broker_name,broker_key,server_key=_identity_keys(raw_json.get("broker"),raw_json.get("server"))
+        account_number=int(raw_json.get("account_number") or 0)
         if account_number <= 0:
             raise HTTPException(422, "account_number required")
         account = (await db.execute(text("SELECT id FROM trading_accounts WHERE broker_key=:b AND server_key=:s AND account_number=:n LIMIT 1"), {"b": broker_key, "s": server_key, "n": account_number})).first()
@@ -1093,6 +1020,8 @@ async def get_pending_commands(
     limit: int = 10,
     ea_id: Optional[str] = None,
     account_number: Optional[int] = Query(default=None),
+    broker: str = Query(min_length=1,max_length=128),
+    server: str = Query(min_length=1,max_length=128),
     x_mt5_key: Optional[str] = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1104,19 +1033,16 @@ async def get_pending_commands(
     if not account_number or account_number <= 0:
         raise HTTPException(400, "account_number مطلوب")
 
-    # Fail closed at the delivery boundary as well as command creation.
-    # This prevents legacy/pending commands from reaching EA while trading is disabled.
-    if not getattr(config, "enable_new_trade_commands", False):
-        return []
-
-    account_matches = (await db.execute(text("SELECT COUNT(*) FROM trading_accounts WHERE account_number=:n"), {"n": account_number})).scalar_one()
-    if account_matches != 1:
-        raise HTTPException(409, "Ambiguous account_number; broker/server identity is required before command delivery")
-
+    _,bk,sk=_identity_keys(broker,server)
+    account=(await db.execute(text("""
+        SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+          AND account_number=:n AND (:ea='' OR ea_id=:ea) LIMIT 1
+    """),{"bk":bk,"sk":sk,"n":account_number,"ea":ea_id or ""})).mappings().first()
+    if not account: raise HTTPException(404,"Exact broker/server/account not found")
+    if not getattr(config,"enable_new_trade_commands",False): return []
     try:
-        repo = TradeRepository(db)
-        commands = await repo.get_pending_commands(
-            account_number=account_number,
+        repo=TradeRepository(db)
+        commands=await repo.get_pending_commands(account_id=account["id"],
             ea_id=ea_id or "",
             limit=limit,
         )
@@ -1133,6 +1059,7 @@ async def get_pending_commands(
             result.append({
                 "id": str(c.id),
                 "command_id": str(c.id),
+                "account_id":str(c.account_id) if c.account_id else None,
                 "account_number": c.account_number or 0,
                 "ea_id": c.ea_id or "",
                 "symbol": c.symbol,
@@ -1181,19 +1108,18 @@ async def acknowledge_command(
         )
 
     try:
-        row = (await db.execute(text("""
-            UPDATE trade_commands
-            SET status = 'processing', updated_at = NOW()
-            WHERE id = CAST(:cmd_id AS UUID)
-              AND account_number = :account_number
-              AND ea_id = :ea_id
-              AND status = 'pending'
-            RETURNING id
-        """), {
-            "cmd_id": command_id,
-            "account_number": payload.account_number,
-            "ea_id": payload.ea_id,
-        })).first()
+        _,bk,sk=_identity_keys(payload.broker,payload.server)
+        account=(await db.execute(text("""
+            SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+              AND account_number=:n AND ea_id=:ea LIMIT 1
+        """),{"bk":bk,"sk":sk,"n":payload.account_number,"ea":payload.ea_id})).mappings().first()
+        if not account: raise HTTPException(404,"Exact broker/server/account not found")
+        row=(await db.execute(text("""
+            UPDATE trade_commands SET status='processing',updated_at=NOW()
+            WHERE id=CAST(:cmd_id AS UUID) AND account_id=CAST(:aid AS UUID)
+              AND account_number=:n AND ea_id=:ea AND status='pending' RETURNING id
+        """),{"cmd_id":command_id,"aid":str(account["id"]),
+              "n":payload.account_number,"ea":payload.ea_id})).first()
 
         await db.commit()
 
@@ -1230,16 +1156,17 @@ async def report_execution_single(
     _authorize(x_mt5_key)
 
     try:
-        identity = (await db.execute(text("""
-            SELECT account_number, ea_id
-            FROM trade_commands
-            WHERE id = CAST(:cmd_id AS UUID)
-        """), {"cmd_id": command_id})).mappings().first()
-        if (
-            identity is None
-            or identity["account_number"] != report.account_number
-            or (identity["ea_id"] or "") != (report.ea_id or "")
-        ):
+        _,bk,sk=_identity_keys(report.broker,report.server)
+        account=(await db.execute(text("""
+            SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+              AND account_number=:n AND ea_id=:ea LIMIT 1
+        """),{"bk":bk,"sk":sk,"n":report.account_number,"ea":report.ea_id or ""})).mappings().first()
+        identity=(await db.execute(text("""
+            SELECT account_id,account_number,ea_id FROM trade_commands WHERE id=CAST(:id AS UUID)
+        """),{"id":command_id})).mappings().first()
+        if (account is None or identity is None or str(identity["account_id"])!=str(account["id"])
+            or identity["account_number"]!=report.account_number
+            or (identity["ea_id"] or "")!=(report.ea_id or "")):
             raise HTTPException(404, "Command not found for this EA/account")
 
         repo = TradeRepository(db)
@@ -1311,6 +1238,8 @@ async def get_pending_position_commands(
     limit: int = 10,
     ea_id: Optional[str] = None,
     account_number: Optional[int] = Query(default=None),
+    broker: str = Query(min_length=1,max_length=128),
+    server: str = Query(min_length=1,max_length=128),
     x_mt5_key: Optional[str] = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1322,14 +1251,15 @@ async def get_pending_position_commands(
     if not account_number or account_number <= 0:
         raise HTTPException(400, "account_number مطلوب")
 
-    account_matches = (await db.execute(text("SELECT COUNT(*) FROM trading_accounts WHERE account_number=:n"), {"n": account_number})).scalar_one()
-    if account_matches != 1:
-        raise HTTPException(409, "Ambiguous account_number; broker/server identity is required before command delivery")
-
+    _,bk,sk=_identity_keys(broker,server)
+    account=(await db.execute(text("""
+        SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+          AND account_number=:n AND (:ea='' OR ea_id=:ea) LIMIT 1
+    """),{"bk":bk,"sk":sk,"n":account_number,"ea":ea_id or ""})).mappings().first()
+    if not account: raise HTTPException(404,"Exact broker/server/account not found")
     try:
-        repo = PositionCommandRepository(db)
-        commands = await repo.get_pending_commands(
-            account_number=account_number,
+        repo=PositionCommandRepository(db)
+        commands=await repo.get_pending_commands(account_id=account["id"],
             ea_id=ea_id or "",
             limit=limit,
         )
@@ -1394,6 +1324,12 @@ async def acknowledge_position_command(
         if (
             existing is None
             or existing.account_number != payload.account_number
+            or str(existing.account_id)!=str((await db.execute(text("""
+                SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+                  AND account_number=:n AND ea_id=:ea LIMIT 1
+            """),{"bk":_identity_keys(payload.broker,payload.server)[1],
+                  "sk":_identity_keys(payload.broker,payload.server)[2],
+                  "n":payload.account_number,"ea":payload.ea_id})).scalar_one_or_none())
             or (existing.ea_id or "") != payload.ea_id
         ):
             raise HTTPException(404, "Position command not found for this EA/account")
@@ -1433,6 +1369,12 @@ async def report_position_command(
         if (
             existing is None
             or existing.account_number != report.account_number
+            or str(existing.account_id)!=str((await db.execute(text("""
+                SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
+                  AND account_number=:n AND ea_id=:ea LIMIT 1
+            """),{"bk":_identity_keys(report.broker,report.server)[1],
+                  "sk":_identity_keys(report.broker,report.server)[2],
+                  "n":report.account_number,"ea":report.ea_id or ""})).scalar_one_or_none())
             or (existing.ea_id or "") != (report.ea_id or "")
         ):
             raise HTTPException(404, "Position command not found for this EA/account")

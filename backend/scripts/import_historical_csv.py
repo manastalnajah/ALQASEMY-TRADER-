@@ -18,17 +18,17 @@ from typing import Iterator
 
 UPSERT_SQL = """
 INSERT INTO candles (
-    id, symbol_name, timeframe, open_time,
+    id, feed_key, symbol_name, timeframe, open_time,
     open, high, low, close, volume,
     bid_open, bid_high, bid_low, bid_close,
     ask_open, ask_high, ask_low, ask_close, data_source, is_closed
 ) VALUES (
-    uuid_generate_v4(), $1, $2, $3,
+    uuid_generate_v4(), $17, $1, $2, $3,
     $4, $5, $6, $7, $8,
     $9, $10, $11, $12,
     $13, $14, $15, $16, 'DUKASCOPY', TRUE
 )
-ON CONFLICT (symbol_name, timeframe, open_time) DO UPDATE SET
+ON CONFLICT (feed_key, symbol_name, timeframe, open_time) DO UPDATE SET
     open = EXCLUDED.open,
     high = EXCLUDED.high,
     low = EXCLUDED.low,
@@ -142,7 +142,7 @@ def _iter_reader(reader, symbol: str, timeframe: str):
 
 
 def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
-                     timeframe: str, batch_size: int) -> Iterator[list[tuple]]:
+                     timeframe: str, batch_size: int, feed_key: str = "dukascopy") -> Iterator[list[tuple]]:
     """Merge BID/ASK streams by timestamp, with bounded memory and strict alignment."""
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
@@ -187,7 +187,7 @@ def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
                 ask_prices = ask[3:7] if ask else (None, None, None, None)
                 if ask and any(a < b for a, b in zip(ask_prices, bid[3:7])):
                     raise ValueError("ASK OHLC quotes cannot be below corresponding BID quotes")
-                batch.append((*bid, *bid[3:7], *ask_prices))
+                batch.append((*bid, *bid[3:7], *ask_prices, feed_key))
                 count += 1
                 if len(batch) >= batch_size:
                     yield batch
@@ -202,7 +202,7 @@ def iter_csv_batches(bid_path: Path, ask_path: Path | None, symbol: str,
 
 
 async def import_csv(database_url: str, bid_path: Path, ask_path: Path | None,
-                     symbol: str, timeframe: str, batch_size: int) -> int:
+                     symbol: str, timeframe: str, batch_size: int, feed_key: str = "dukascopy") -> int:
     try:
         import asyncpg
     except ImportError as exc:
@@ -212,7 +212,7 @@ async def import_csv(database_url: str, bid_path: Path, ask_path: Path | None,
     connection = await asyncpg.connect(url)
     try:
         total = 0
-        for batch in iter_csv_batches(bid_path, ask_path, symbol, timeframe, batch_size):
+        for batch in iter_csv_batches(bid_path, ask_path, symbol, timeframe, batch_size, feed_key):
             async with connection.transaction():
                 await connection.executemany(UPSERT_SQL, batch)
             total += len(batch)
@@ -230,6 +230,7 @@ def main():
     parser.add_argument("--timeframe", required=True,
                         choices=("M1", "M5", "M15", "M30", "H1", "H4", "D1"))
     parser.add_argument("--batch-size", type=int, default=1000)
+    parser.add_argument("--feed-key", default="dukascopy")
     args = parser.parse_args()
 
     if args.batch_size < 1 or not args.bid_csv.is_file():
@@ -242,7 +243,8 @@ def main():
 
     symbol = args.symbol.strip().upper()
     count = asyncio.run(import_csv(
-        database_url, args.bid_csv, args.ask_csv, symbol, args.timeframe, args.batch_size
+        database_url, args.bid_csv, args.ask_csv, symbol, args.timeframe,
+        args.batch_size, args.feed_key.strip().lower()
     ))
     print(f"Imported/upserted {count} {symbol} {args.timeframe} BID candles"
           + (" with aligned ASK quotes" if args.ask_csv else " (ASK not supplied)"))
