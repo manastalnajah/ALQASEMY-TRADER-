@@ -9,6 +9,7 @@
 # ============================================================
 
 import logging
+import re
 from datetime import date, timezone
 import datetime as dt
 
@@ -37,15 +38,20 @@ class PerformanceService:
                 # --------------------------------------------------------
                 # 1. جلب بيانات الحساب
                 # --------------------------------------------------------
+                broker_key = re.sub(r"[^a-z0-9]+", "-", request_data.broker.lower()).strip("-") or "unknown"
+                server_key = re.sub(r"[^a-z0-9]+", "-", request_data.server.lower()).strip("-") or "unknown"
                 query_account = text("""
                     SELECT id, balance, equity
                     FROM trading_accounts
-                    WHERE account_number = :account_number
-                      AND ea_id = :ea_id
+                    WHERE broker_key=:broker_key AND server_key=:server_key
+                      AND account_number=:account_number AND ea_id=:ea_id
+                    LIMIT 1
                 """)
                 result = await db.execute(
                     query_account,
                     {
+                        "broker_key": broker_key,
+                        "server_key": server_key,
                         "account_number": int(request_data.account_number),
                         "ea_id": request_data.ea_id,
                     },
@@ -88,6 +94,7 @@ class PerformanceService:
                         )
 
                     deals_to_insert.append({
+                        "account_id": account_id,
                         "deal_ticket": deal.deal_ticket,
                         "order_ticket": deal.order_ticket,
                         "position_ticket": deal.position_ticket,
@@ -115,14 +122,14 @@ class PerformanceService:
                 if deals_to_insert:
                     query_bulk_insert = text("""
                         INSERT INTO trade_history (
-                            deal_ticket, order_ticket, position_ticket,
+                            account_id, deal_ticket, order_ticket, position_ticket,
                             account_number, symbol, side,
                             volume, open_price, close_price, sl, tp,
                             profit, commission, swap, magic,
                             comment, command_id, strategy_name,
                             open_time, close_time, created_at
                         ) VALUES (
-                            :deal_ticket, :order_ticket, :position_ticket,
+                            CAST(:account_id AS UUID), :deal_ticket, :order_ticket, :position_ticket,
                             :account_number, :symbol, :side,
                             :volume, :open_price, :close_price, :sl, :tp,
                             :profit, :commission, :swap, :magic,
@@ -130,7 +137,7 @@ class PerformanceService:
                             COALESCE(:command_id, (
                                 SELECT c.id::text
                                 FROM trade_commands c
-                                WHERE c.account_number = :account_number
+                                WHERE c.account_id = CAST(:account_id AS UUID)
                                   AND (
                                       c.mt5_deal_ticket = :deal_ticket
                                       OR c.mt5_order_ticket = :order_ticket
@@ -148,7 +155,7 @@ class PerformanceService:
                             COALESCE(:strategy_name, (
                                 SELECT c.strategy_name
                                 FROM trade_commands c
-                                WHERE c.account_number = :account_number
+                                WHERE c.account_id = CAST(:account_id AS UUID)
                                   AND (
                                       c.mt5_deal_ticket = :deal_ticket
                                       OR c.mt5_order_ticket = :order_ticket
@@ -165,7 +172,7 @@ class PerformanceService:
                             )),
                             :open_time, :close_time, now()
                         )
-                        ON CONFLICT (deal_ticket) DO UPDATE SET
+                        ON CONFLICT (account_id, deal_ticket) DO UPDATE SET
                             side = EXCLUDED.side,
                             volume = EXCLUDED.volume,
                             close_price = EXCLUDED.close_price,
@@ -189,7 +196,7 @@ class PerformanceService:
                                 THEN EXCLUDED.open_time
                                 ELSE trade_history.open_time
                             END
-                        WHERE trade_history.account_number = EXCLUDED.account_number
+                        WHERE trade_history.account_id = EXCLUDED.account_id
                     """)
                     await db.execute(query_bulk_insert, deals_to_insert)
 
@@ -223,12 +230,12 @@ class PerformanceService:
                         COALESCE(SUM(commission), 0) AS commission_total,
                         COALESCE(SUM(swap), 0) AS swap_total
                     FROM trade_history
-                    WHERE account_number = :acc_num
+                    WHERE account_id = CAST(:account_id AS UUID)
                       AND DATE(close_time) = :today
                 """)
 
                 count_result = (await db.execute(count_query, {
-                    "acc_num": int(request_data.account_number),
+                    "account_id": account_id,
                     "today": today,
                 })).mappings().first()
 

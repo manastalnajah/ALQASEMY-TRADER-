@@ -5,7 +5,8 @@ CREATE TABLE trading_accounts(
 );
 INSERT INTO trading_accounts(id,account_number,server,ea_id) VALUES
  ('00000000-0000-0000-0000-000000000001',1001,'Server-A','ea-a'),
- ('00000000-0000-0000-0000-000000000002',1001,'Server-B','ea-b');
+ ('00000000-0000-0000-0000-000000000002',1001,'Server-B','ea-b'),
+ ('00000000-0000-0000-0000-000000000003',1002,'Server-C','ea-c');
 CREATE TABLE open_positions(account_number BIGINT NOT NULL,ticket BIGINT NOT NULL,symbol TEXT NOT NULL,PRIMARY KEY(ticket));
 CREATE TABLE pending_orders(account_number BIGINT NOT NULL,ticket BIGINT NOT NULL,symbol TEXT NOT NULL,PRIMARY KEY(ticket));
 CREATE TABLE position_snapshots(account_number BIGINT PRIMARY KEY);
@@ -18,3 +19,6 @@ CREATE INDEX idx_candles_lookup ON candles(symbol_name,timeframe,open_time);
 INSERT INTO candles(symbol_name,timeframe,open_time,open,high,low,close,volume,data_source) VALUES('EURUSD','M5','2024-01-01T00:00:00Z',1.1,1.2,1.0,1.15,1,'DUKASCOPY');
 CREATE TABLE market_quotes(account_number BIGINT NOT NULL,ea_id TEXT NOT NULL DEFAULT '',symbol TEXT NOT NULL,bid DOUBLE PRECISION NOT NULL,ask DOUBLE PRECISION NOT NULL,quote_time TIMESTAMPTZ NOT NULL,received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(account_number,ea_id,symbol));
 INSERT INTO market_quotes(account_number,ea_id,symbol,bid,ask,quote_time) VALUES(1001,'ea-a','EURUSD',1.1,1.1001,NOW()),(1001,'ea-b','EURUSD',1.2,1.2001,NOW());
+
+CREATE TABLE trade_history(deal_ticket BIGINT PRIMARY KEY,account_number BIGINT NOT NULL,close_time TIMESTAMPTZ);
+INSERT INTO trade_history(deal_ticket,account_number,close_time) VALUES(777,1002,'2024-01-02T00:00:00Z');

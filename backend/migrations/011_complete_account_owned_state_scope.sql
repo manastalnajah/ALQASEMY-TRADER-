@@ -2,16 +2,17 @@
 BEGIN;
 
 -- Refuse to guess account ownership for old login-only management commands.
-DO $
+DO $command_guard$
 BEGIN
   IF EXISTS (
     SELECT 1 FROM position_management_commands pm
-    WHERE (SELECT COUNT(*) FROM trading_accounts ta
+    WHERE pm.account_id IS NULL
+      AND (SELECT COUNT(*) FROM trading_accounts ta
            WHERE ta.account_number=pm.account_number) <> 1
   ) THEN
     RAISE EXCEPTION 'Position command account migration blocked: ambiguous or orphan account_number';
   END IF;
-END $;
+END $command_guard$;
 
 UPDATE position_management_commands pm
 SET account_id = ta.id

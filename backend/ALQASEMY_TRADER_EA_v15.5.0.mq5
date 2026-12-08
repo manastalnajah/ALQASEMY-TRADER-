@@ -1365,8 +1365,10 @@ bool SyncHistoryDeals()
                   missing_open_info);
 
    string body = StringFormat(
-      "{\"account_number\":%I64d,\"ea_id\":\"%s\",\"magic\":%I64d,\"deals\":[%s]}",
-      login, EscapeJson(EAId), Magic, deals_json
+      "{\\"account_number\\":%I64d,\\"broker\\":\\"%s\\",\\"server\\":\\"%s\\","
+      "\\"ea_id\\":\\"%s\\",\\"magic\\":%I64d,\\"deals\\":[%s]}",
+      login,EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
+      EscapeJson(EAId),Magic,deals_json
    );
 
    string out;

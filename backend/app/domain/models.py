@@ -282,9 +282,11 @@ class Candle(Base):
 
     __table_args__ = (
         Index(
-            "idx_candles_lookup",
+            "ix_candles_feed_lookup",
+            "feed_key",
             "symbol_name",
             "timeframe",
+            "is_closed",
             "open_time",
         ),
 

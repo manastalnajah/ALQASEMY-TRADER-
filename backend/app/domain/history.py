@@ -1,5 +1,5 @@
 from typing import List, Optional, Union
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 
 class HistoryDeal(BaseModel):
@@ -25,7 +25,9 @@ class HistoryDeal(BaseModel):
     close_time: Union[str, datetime, int, float]
 
 class HistorySyncRequest(BaseModel):
-    account_number: int
+    account_number: int = Field(gt=0)
+    broker: str = Field(min_length=1, max_length=128)
+    server: str = Field(min_length=1, max_length=128)
     ea_id: str
     magic: int
     deals: List[HistoryDeal]

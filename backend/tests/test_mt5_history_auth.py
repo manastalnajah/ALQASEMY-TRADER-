@@ -19,6 +19,8 @@ def _request(headers):
 def _payload():
     return HistorySyncRequest(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         ea_id="ci-ea",
         magic=987,
         deals=[

@@ -43,21 +43,21 @@ CREATE INDEX IF NOT EXISTS ix_trading_accounts_ea_broker_server
 
 -- Legacy rows only have account_number. Stop before UUID backfill if a login
 -- maps to multiple broker/server accounts; never guess ownership.
-DO $
+DO $migration_guard$
 BEGIN
   IF EXISTS (SELECT 1 FROM open_positions p JOIN trading_accounts a USING(account_number)
-             GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
   OR EXISTS (SELECT 1 FROM pending_orders p JOIN trading_accounts a USING(account_number)
-             GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.ticket HAVING COUNT(DISTINCT a.id)>1)
   OR EXISTS (SELECT 1 FROM position_snapshots p JOIN trading_accounts a USING(account_number)
-             GROUP BY p.account_number HAVING COUNT(DISTINCT a.id)>1)
+             WHERE p.account_id IS NULL GROUP BY p.account_number HAVING COUNT(DISTINCT a.id)>1)
   OR EXISTS (SELECT 1 FROM position_management_state p JOIN trading_accounts a USING(account_number)
-             GROUP BY p.account_number,p.position_ticket HAVING COUNT(DISTINCT a.id)>1)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.position_ticket HAVING COUNT(DISTINCT a.id)>1)
   OR EXISTS (SELECT 1 FROM position_tp_extensions p JOIN trading_accounts a USING(account_number)
-             GROUP BY p.account_number,p.position_identifier HAVING COUNT(DISTINCT a.id)>1)
+             WHERE p.account_id IS NULL GROUP BY p.account_number,p.position_identifier HAVING COUNT(DISTINCT a.id)>1)
   THEN RAISE EXCEPTION 'Account identity migration blocked: ambiguous account_number rows require manual reconciliation';
   END IF;
-END $;
+END $migration_guard$;
 
 -- Account UUID is canonical for all account-owned state. Legacy rows are
 -- backfilled before making the new FK columns mandatory.
