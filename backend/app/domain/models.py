@@ -561,7 +561,7 @@ class PositionManagementCommand(Base):
     account_id = Column(
         UUID(as_uuid=True),
         ForeignKey("trading_accounts.id", ondelete="CASCADE"),
-        nullable=True,
+        nullable=False,
         index=True,
     )
 
