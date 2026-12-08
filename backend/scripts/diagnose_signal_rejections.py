@@ -82,7 +82,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     skip_counts = Counter()
     layer_holds = Counter()
     layer_not_ready = Counter()
-    layer_directions = {name: Counter() for name in REQUIRED_LAYERS}
+    layer_directions = {}
     reason_counts = Counter()
     consensus_counts = Counter()
     named_strategy_rejections = Counter()
@@ -140,7 +140,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         if decision["stage"] == "named_strategy_consensus":
             named_strategy_rejections[decision["reason"]] += 1
         for item in vote_items:
-            layer_directions[item["layer"]][item["direction"]] += 1
+            layer_directions.setdefault(item["layer"], Counter())[item["direction"]] += 1
             if item["direction"] == "HOLD":
                 layer_holds[item["layer"]] += 1
                 reason_counts[f'{item["layer"]}:{item["reason"]}'] += 1
