@@ -3,10 +3,10 @@ CREATE TABLE trading_accounts(
  is_active BOOLEAN DEFAULT TRUE,is_trade_allowed BOOLEAN DEFAULT TRUE,balance NUMERIC DEFAULT 0,
  equity NUMERIC DEFAULT 0,currency TEXT DEFAULT 'USD',updated_at TIMESTAMPTZ DEFAULT NOW()
 );
-INSERT INTO trading_accounts(id,account_number,server,ea_id) VALUES
- ('00000000-0000-0000-0000-000000000001',1001,'Server-A','ea-a'),
- ('00000000-0000-0000-0000-000000000002',1001,'Server-B','ea-b'),
- ('00000000-0000-0000-0000-000000000003',1002,'Server-C','ea-c');
+INSERT INTO trading_accounts(id,account_number,server,ea_id,currency) VALUES
+ ('00000000-0000-0000-0000-000000000001',1001,'Server-A','ea-a','USD'),
+ ('00000000-0000-0000-0000-000000000002',1001,'Server-B','ea-b','EUR'),
+ ('00000000-0000-0000-0000-000000000003',1002,'Server-C','ea-c','USD');
 CREATE TABLE open_positions(account_number BIGINT NOT NULL,ticket BIGINT NOT NULL,symbol TEXT NOT NULL,PRIMARY KEY(ticket));
 CREATE TABLE pending_orders(account_number BIGINT NOT NULL,ticket BIGINT NOT NULL,symbol TEXT NOT NULL,PRIMARY KEY(ticket));
 CREATE TABLE position_snapshots(account_number BIGINT PRIMARY KEY);
