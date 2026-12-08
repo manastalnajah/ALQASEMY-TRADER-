@@ -26,7 +26,7 @@ from database import AsyncSessionLocal, get_db
 from app.config import config
 from app.domain import schemas
 from app.services.strategy_evaluator import evaluate_and_execute_strategy
-from app.services.broker_contracts import load_contract_spec
+from app.services.broker_contracts import load_contract_spec, build_feed_key
 from app.repositories.trade_repo import TradeRepository
 from app.repositories.position_command_repo import PositionCommandRepository
 from app.services import trade_service
@@ -152,12 +152,26 @@ async def run_strategy_in_background(
             except ValueError as exc:
                 logger.error("Strategy blocked: broker contract unavailable %s %s/%s: %s",symbol,broker_key,server_key,exc)
                 return
+            quote=(await db.execute(text("""
+                SELECT bid,ask,quote_time FROM market_quotes
+                WHERE account_id=CAST(:aid AS UUID) AND symbol=:symbol
+                  AND quote_time >= NOW() - INTERVAL '15 seconds'
+                ORDER BY quote_time DESC LIMIT 1
+            """),{"aid":account_id,"symbol":symbol})).mappings().first()
+            if not quote:
+                logger.warning("Strategy blocked: no fresh account-scoped quote account_id=%s symbol=%s",account_id,symbol)
+                return
+            bid,ask=float(quote["bid"]),float(quote["ask"])
+            if bid<=0 or ask<bid or float(spec.point)<=0:
+                logger.warning("Strategy blocked: invalid live quote account_id=%s symbol=%s",account_id,symbol)
+                return
             market_data={
                 "symbol":symbol,"timeframe":timeframe,"open_time":str(latest_candle.open_time),
                 "open":float(latest_candle.open),"high":float(latest_candle.high),
                 "low":float(latest_candle.low),"close":float(latest_candle.close),
                 "volume":float(latest_candle.volume),"balance":float(account["balance"] or 0),
-                "equity":float(account["equity"] or 0),"tick_size":float(spec.tick_size),
+                "equity":float(account["equity"] or 0),"bid":bid,"ask":ask,
+                "spread_points":(ask-bid)/float(spec.point),"tick_size":float(spec.tick_size),
                 "tick_value":float(spec.tick_value_loss or spec.tick_value),"point":float(spec.point),
                 "digits":int(spec.digits),"volume_min":float(spec.volume_min),
                 "volume_max":float(spec.volume_max),"volume_step":float(spec.volume_step),
@@ -432,7 +446,7 @@ async def sync_candles(
     if any(c.symbol != req.symbol or c.timeframe != req.timeframe for c in req.candles):
         raise HTTPException(422, "Every candle must match request symbol/timeframe")
     _,bk,sk=_identity_keys(req.broker,req.server)
-    feed_key=f"{bk}:{sk}"
+    feed_key=build_feed_key("mt5",bk,sk)
     async with AsyncSessionLocal() as session:
         account=(await session.execute(text("""
             SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk

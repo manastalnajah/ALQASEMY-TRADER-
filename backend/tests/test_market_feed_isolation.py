@@ -7,7 +7,7 @@ def test_candle_ingestion_resolves_exact_account_and_feed():
     source=inspect.getsource(mt5_router.sync_candles)
     assert "req.account_number" in source
     assert "_identity_keys(req.broker,req.server)" in source
-    assert 'feed_key=f"{bk}:{sk}"' in source
+    assert 'feed_key=build_feed_key("mt5",bk,sk)' in source
 
 
 def test_live_strategy_reads_one_feed_across_all_timeframes():
@@ -99,3 +99,18 @@ def test_new_risk_is_blocked_when_commission_profile_is_unknown():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app/services/risk_manager.py").read_text()
     assert 'return None, "COMMISSION_PROFILE_MISSING"' in source
+
+
+
+def test_candle_trigger_requires_fresh_account_scoped_bid_ask():
+    source=inspect.getsource(mt5_router.run_strategy_in_background)
+    assert "FROM market_quotes" in source
+    assert "account_id=CAST(:aid AS UUID)" in source
+    assert "quote_time >= NOW() - INTERVAL '15 seconds'" in source
+    assert '"bid":bid,"ask":ask' in source
+
+
+def test_live_feed_namespace_is_independent_from_broker_contract_identity():
+    from app.services.broker_contracts import build_feed_key
+    assert build_feed_key("mt5","broker-a","live-1") == "mt5:broker-a:live-1"
+    assert build_feed_key("dukascopy","research","global") == "dukascopy:research:global"

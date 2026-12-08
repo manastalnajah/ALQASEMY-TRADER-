@@ -1,6 +1,18 @@
 name: Backend validation
 
 on:
+  workflow_dispatch:
+    inputs:
+      run_historical:
+        description: Run historical replay matrices after backend validation
+        required: false
+        type: boolean
+        default: false
+      check_deployed_backend:
+        description: Probe deployed backend health (read-only)
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - fix/integration-contracts
@@ -69,6 +81,7 @@ jobs:
         run: PYTHONPATH=. pytest -q
 
   live-db-health:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.check_deployed_backend }}
     name: Check deployed backend database connectivity
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -121,6 +134,8 @@ jobs:
           PY
 
   historical-signal-replay:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical }}
+    needs: backend-tests
     name: Signal replay ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -163,6 +178,8 @@ jobs:
           retention-days: 90
 
   historical-rejection-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical }}
+    needs: backend-tests
     name: Rejection diagnostics ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -214,6 +231,8 @@ jobs:
           retention-days: 90
 
   historical-metaquotes-pnl-baseline:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical }}
+    needs: backend-tests
     name: MetaQuotes-Demo EURUSD PnL ${{ matrix.year }}
     runs-on: ubuntu-latest
     timeout-minutes: 180

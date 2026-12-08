@@ -1174,7 +1174,7 @@ string NormalizeFeedPart(string value)
 }
 string BrokerFeedKey()
 {
-   return NormalizeFeedPart(AccountInfoString(ACCOUNT_COMPANY))+":"+
+   return "mt5:"+NormalizeFeedPart(AccountInfoString(ACCOUNT_COMPANY))+":"+
           NormalizeFeedPart(AccountInfoString(ACCOUNT_SERVER));
 }
 string UrlEncodeQuery(string value)

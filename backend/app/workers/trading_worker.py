@@ -20,7 +20,7 @@ from app.indicators.moving_average import calculate_sma
 from app.indicators.rsi import calculate_rsi
 from app.indicators.atr import calculate_atr
 from app.services.strategy_evaluator import evaluate_and_execute_strategy
-from app.services.broker_contracts import load_contract_spec
+from app.services.broker_contracts import load_contract_spec, build_feed_key
 from app.logging.logger import system_logger
 from app.api.v1.bot_router import is_bot_running
 
@@ -341,7 +341,7 @@ async def analyze_symbol(
             system_logger.warning("Skipping account %s: broker/server identity missing",
                                   account.get("account_number"))
             continue
-        feed_key = f"{broker_key}:{server_key}"
+        feed_key = build_feed_key("mt5", broker_key, server_key)
         groups.setdefault((broker_key,server_key,feed_key),[]).append(account)
     for (broker_key,server_key,feed_key),accounts in groups.items():
         await _analyze_symbol_feed(db,symbol,accounts,broker_key,server_key,feed_key)

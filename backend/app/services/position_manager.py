@@ -30,7 +30,7 @@ from app.domain.models import OpenPosition, PositionManagementState
 from app.domain.schemas import PositionRiskAnalysis
 from app.repositories.position_command_repo import PositionCommandRepository
 from app.services.position_risk_analyzer import PositionRiskAnalyzer
-from app.services.broker_contracts import ContractSpec, load_contract_spec
+from app.services.broker_contracts import ContractSpec, load_contract_spec, build_feed_key
 from app.services import trade_service
 
 
@@ -405,7 +405,7 @@ class SmartPositionManager:
             )
 
         # 6.2 حساب المقترح لـ SL (Break-Even, Profit Lock, Trailing)
-        feed_key = f"{contract_spec.broker_key}:{contract_spec.server_key}"
+        feed_key = build_feed_key("mt5", contract_spec.broker_key, contract_spec.server_key)
         atr_timeframe = str(settings.get("atr_timeframe") or "M15")
         atr_period = max(2, int(settings.get("atr_period") or 14))
         atr_distance = await self._fetch_atr_distance(

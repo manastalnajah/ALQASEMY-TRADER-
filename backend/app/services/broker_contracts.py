@@ -146,3 +146,8 @@ def _key(value: str | None) -> str:
     if not normalized:
         raise ValueError("broker/server identity cannot be empty")
     return normalized
+
+
+def build_feed_key(source: str, broker_key: str, server_key: str) -> str:
+    """Build a market-feed identity independently from account identity."""
+    return f"{_key(source)}:{_key(broker_key)}:{_key(server_key)}"

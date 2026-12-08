@@ -44,8 +44,11 @@ def test_volume_respects_broker_minimum_and_step():
 
 
 def test_same_symbol_timestamp_can_exist_in_separate_feeds():
-    assert ("broker-a:live","EURUSD","M5","2026-01-01") != (
-        "broker-b:live","EURUSD","M5","2026-01-01"
+    assert ("mt5:broker-a:live","EURUSD","M5","2026-01-01") != (
+        "mt5:broker-b:live","EURUSD","M5","2026-01-01"
+    )
+    assert ("mt5:broker-a:live","EURUSD","M5","2026-01-01") != (
+        "dukascopy:research:global","EURUSD","M5","2026-01-01"
     )
 
 

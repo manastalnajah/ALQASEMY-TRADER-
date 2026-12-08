@@ -22,12 +22,28 @@ loss-side tick value plus commission. Missing or invalid contract data fails
 closed; it does not substitute generic forex/gold multipliers.
 
 ## EA/API identity
-EA v15.5 now includes broker company and server identity in account heartbeat,
-position snapshots, pending-order snapshots, symbol-spec sync, and TP extension
-events. The API normalizes the values before lookup/upsert. Command delivery
-currently fails closed if a login number matches more than one account; the
-polling/ack/report contract still needs a full broker/server UUID propagation
-before duplicate-login accounts can trade concurrently.
+EA v15.5 sends broker company and server identity with account heartbeat,
+position/pending-order snapshots, symbol-spec sync, command polling, command
+ACKs/reports, and TP-extension events. Polling resolves the exact broker/server/
+login identity to an internal account UUID; command ACK/report operations verify
+the same UUID before changing command state.
+
+## Market-feed identity
+Execution broker identity and price-source identity are separate dimensions.
+Live MT5 bars use `mt5:<broker_key>:<server_key>`; imported research bars use an
+independent source key such as `dukascopy:research:global`. The exact `feed_key`
+is used consistently by candle ingestion, candle watermarks, strategy windows,
+worker grouping, and position-manager ATR reads. Live quotes remain account-scoped
+by `account_id`; the candle-triggered evaluator also requires a fresh quote for
+the same account (maximum age 15 seconds) and never falls back to a candle close
+for live order entry.
+
+## CI and validation gates
+Push/PR validation runs the backend suite and disposable PostgreSQL migration
+fixtures. Historical replay matrices and deployed-backend health probes are
+manual workflow-dispatch jobs; historical replay is gated on successful backend
+validation. The disposable fixture is not a production database clone; no
+production database was read or modified.
 
 ## Historical replay
 Historical replay now requires a selected broker/server contract profile when
