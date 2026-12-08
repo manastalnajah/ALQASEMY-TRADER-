@@ -709,6 +709,7 @@ class SmartPositionManager:
                 initial_risk=initial_risk,
                 peak_profit=peak_profit,
                 current_profit=current_profit,
+                feed_key=feed_key,
                 rsi_period=settings["default_rsi_period"],
                 ema_period=settings["default_ema_period"],
             )
