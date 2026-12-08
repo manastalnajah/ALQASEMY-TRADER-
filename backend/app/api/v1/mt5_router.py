@@ -918,10 +918,17 @@ async def sync_symbol_specs(
         account_number=int(raw_json.get("account_number") or 0)
         if account_number <= 0:
             raise HTTPException(422, "account_number required")
-        account = (await db.execute(text("SELECT id FROM trading_accounts WHERE broker_key=:b AND server_key=:s AND account_number=:n LIMIT 1"), {"b": broker_key, "s": server_key, "n": account_number})).first()
+        account = (await db.execute(text("""
+            SELECT id,currency FROM trading_accounts
+            WHERE broker_key=:b AND server_key=:s AND account_number=:n LIMIT 1
+        """), {"b":broker_key,"s":server_key,"n":account_number})).mappings().first()
         if not account:
             raise HTTPException(409, "Sync account before symbol specifications")
-        specs_data = [raw_json]
+        account_id=str(account["id"])
+        account_currency=str(account["currency"] or "").upper()
+        if not account_currency:
+            raise HTTPException(409, "Account currency must be synchronized before contract valuation")
+        specs_data=[raw_json]
 
         count = 0
         for s in specs_data:
@@ -957,46 +964,61 @@ async def sync_symbol_specs(
 
             await db.execute(text("""
                 INSERT INTO symbol_specs (
-                    broker_key, server_key, base_symbol, symbol, digits, point, tick_size, tick_value,
-                    volume_min, volume_max, volume_step,
-                    stops_level_points, freeze_level_points,
-                    contract_size, updated_at
+                    broker_key,server_key,base_symbol,symbol,digits,point,tick_size,tick_value,
+                    volume_min,volume_max,volume_step,stops_level_points,freeze_level_points,
+                    contract_size,profit_currency,margin_currency,calculation_mode,spread_points,
+                    updated_at
+                ) VALUES (
+                    :broker_key,:server_key,:base_symbol,:sym,:digits,:point,:ts,:tv,
+                    :vmin,:vmax,:vstep,:stops,:freeze,:cs,:profit_currency,:margin_currency,
+                    :calculation_mode,:spread_points,NOW()
                 )
-                VALUES (
-                    :broker_key, :server_key, :base_symbol, :sym, :digits, :point, :ts, :tv,
-                    :vmin, :vmax, :vstep,
-                    :stops, :freeze,
-                    :cs, NOW()
-                )
-                ON CONFLICT (broker_key, server_key, symbol) DO UPDATE SET
-                    digits = EXCLUDED.digits,
-                    point = EXCLUDED.point,
-                    tick_size = EXCLUDED.tick_size,
-                    tick_value = EXCLUDED.tick_value,
-                    volume_min = EXCLUDED.volume_min,
-                    volume_max = EXCLUDED.volume_max,
-                    volume_step = EXCLUDED.volume_step,
-                    stops_level_points = EXCLUDED.stops_level_points,
-                    freeze_level_points = EXCLUDED.freeze_level_points,
-                    contract_size = EXCLUDED.contract_size,
-                    updated_at = NOW()
+                ON CONFLICT (broker_key,server_key,symbol) DO UPDATE SET
+                    base_symbol=EXCLUDED.base_symbol,digits=EXCLUDED.digits,point=EXCLUDED.point,
+                    tick_size=EXCLUDED.tick_size,tick_value=EXCLUDED.tick_value,
+                    volume_min=EXCLUDED.volume_min,volume_max=EXCLUDED.volume_max,
+                    volume_step=EXCLUDED.volume_step,stops_level_points=EXCLUDED.stops_level_points,
+                    freeze_level_points=EXCLUDED.freeze_level_points,contract_size=EXCLUDED.contract_size,
+                    profit_currency=EXCLUDED.profit_currency,margin_currency=EXCLUDED.margin_currency,
+                    calculation_mode=EXCLUDED.calculation_mode,spread_points=EXCLUDED.spread_points,
+                    updated_at=NOW()
             """), {
-                "broker_key": broker_key,
-                "server_key": server_key,
-                "base_symbol": s.get("base_symbol") or symbol,
-                "sym": symbol,
-                "digits": digits,
-                "point": point,
-                "ts": tick_size,
-                "tv": tick_value,
-                "vmin": volume_min,
-                "vmax": volume_max,
-                "vstep": volume_step,
-                "stops": stops_level_points,
-                "freeze": freeze_level_points,
-                "cs": contract_size,
+                "broker_key":broker_key,"server_key":server_key,
+                "base_symbol":s.get("base_symbol") or symbol,"sym":symbol,
+                "digits":digits,"point":point,"ts":tick_size,"tv":tick_value,
+                "vmin":volume_min,"vmax":volume_max,"vstep":volume_step,
+                "stops":stops_level_points,"freeze":freeze_level_points,"cs":contract_size,
+                "profit_currency":str(s.get("profit_currency") or ""),
+                "margin_currency":str(s.get("margin_currency") or ""),
+                "calculation_mode":str(s.get("calculation_mode") or ""),
+                "spread_points":int(s.get("spread_points") or 0),
             })
-            count += 1
+            tick_value_loss=float(s.get("tick_value_loss") or tick_value)
+            tick_value_profit=float(s.get("tick_value_profit") or tick_value)
+            commission_per_lot=max(0.0,float(s.get("commission_per_lot") or 0.0))
+            swap_long=float(s.get("swap_long") or 0.0)
+            swap_short=float(s.get("swap_short") or 0.0)
+            if tick_value_loss<=0 or tick_value_profit<=0:
+                raise HTTPException(422,f"Invalid account-currency tick values: {symbol}")
+            await db.execute(text("""
+                INSERT INTO account_symbol_valuations(
+                    account_id,symbol,account_currency,tick_value,tick_value_profit,tick_value_loss,
+                    commission_per_lot,swap_long,swap_short,source,updated_at
+                ) VALUES (
+                    CAST(:account_id AS UUID),:symbol,:currency,:tick_value,:tick_profit,:tick_loss,
+                    :commission,:swap_long,:swap_short,'MT5',NOW()
+                )
+                ON CONFLICT(account_id,symbol) DO UPDATE SET
+                    account_currency=EXCLUDED.account_currency,tick_value=EXCLUDED.tick_value,
+                    tick_value_profit=EXCLUDED.tick_value_profit,tick_value_loss=EXCLUDED.tick_value_loss,
+                    commission_per_lot=EXCLUDED.commission_per_lot,swap_long=EXCLUDED.swap_long,
+                    swap_short=EXCLUDED.swap_short,source=EXCLUDED.source,updated_at=NOW()
+            """),{
+                "account_id":account_id,"symbol":symbol,"currency":account_currency,
+                "tick_value":tick_value,"tick_profit":tick_value_profit,"tick_loss":tick_value_loss,
+                "commission":commission_per_lot,"swap_long":swap_long,"swap_short":swap_short,
+            })
+            count+=1
 
         await db.commit()
         return {"status": "success", "count": count}
