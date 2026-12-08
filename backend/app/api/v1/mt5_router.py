@@ -1031,13 +1031,13 @@ async def sync_symbol_specs(
 
             await db.execute(text("""
                 INSERT INTO symbol_specs (
-                    broker_key, server_key, symbol, digits, point, tick_size, tick_value,
+                    broker_key, server_key, base_symbol, symbol, digits, point, tick_size, tick_value,
                     volume_min, volume_max, volume_step,
                     stops_level_points, freeze_level_points,
                     contract_size, updated_at
                 )
                 VALUES (
-                    :broker_key, :server_key, :sym, :digits, :point, :ts, :tv,
+                    :broker_key, :server_key, :base_symbol, :sym, :digits, :point, :ts, :tv,
                     :vmin, :vmax, :vstep,
                     :stops, :freeze,
                     :cs, NOW()
@@ -1057,6 +1057,7 @@ async def sync_symbol_specs(
             """), {
                 "broker_key": broker_key,
                 "server_key": server_key,
+                "base_symbol": s.get("base_symbol") or symbol,
                 "sym": symbol,
                 "digits": digits,
                 "point": point,
