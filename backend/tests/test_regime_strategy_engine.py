@@ -45,7 +45,7 @@ def _trend_market():
     m5[-1] = {
         "open": ema - 0.10 * atr,
         "high": ema + 0.30 * atr,
-        "low": ema - 0.20 * atr,
+        "low": ema - 1.20 * atr,
         "close": ema + 0.20 * atr,
     }
     m5[-2] = {
