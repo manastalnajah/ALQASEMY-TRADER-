@@ -7,51 +7,76 @@ REVOKE ALL ON SCHEMA legacy_archive FROM PUBLIC, anon, authenticated;
 CREATE TABLE IF NOT EXISTS legacy_archive.trade_history_orphans AS
 SELECT th.*, now() AS archived_at, ''::text AS archive_reason
 FROM public.trade_history th WHERE false;
+CREATE TABLE IF NOT EXISTS legacy_archive.open_positions_orphans AS
+SELECT p.*, now() AS archived_at, ''::text AS archive_reason
+FROM public.open_positions p WHERE false;
+CREATE TABLE IF NOT EXISTS legacy_archive.pending_orders_orphans AS
+SELECT p.*, now() AS archived_at, ''::text AS archive_reason
+FROM public.pending_orders p WHERE false;
 CREATE TABLE IF NOT EXISTS legacy_archive.position_snapshots_orphans AS
 SELECT ps.*, now() AS archived_at, ''::text AS archive_reason
 FROM public.position_snapshots ps WHERE false;
 CREATE TABLE IF NOT EXISTS legacy_archive.position_management_state_orphans AS
 SELECT pms.*, now() AS archived_at, ''::text AS archive_reason
 FROM public.position_management_state pms WHERE false;
+CREATE TABLE IF NOT EXISTS legacy_archive.position_tp_extensions_orphans AS
+SELECT pte.*, now() AS archived_at, ''::text AS archive_reason
+FROM public.position_tp_extensions pte WHERE false;
 
+-- A login is safe to backfill only when it maps to exactly one broker/server account.
 INSERT INTO legacy_archive.trade_history_orphans
-SELECT th.*, now(), 'No unique matching trading account during multi-broker migration'
+SELECT th.*, now(), 'Legacy login maps to zero or multiple trading accounts'
 FROM public.trade_history th
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.trading_accounts ta
-  WHERE ta.account_number = th.account_number
-);
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=th.account_number) <> 1;
 DELETE FROM public.trade_history th
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.trading_accounts ta
-  WHERE ta.account_number = th.account_number
-);
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=th.account_number) <> 1;
+
+INSERT INTO legacy_archive.open_positions_orphans
+SELECT p.*, now(), 'Legacy login maps to zero or multiple trading accounts'
+FROM public.open_positions p
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=p.account_number) <> 1;
+DELETE FROM public.open_positions p
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=p.account_number) <> 1;
+
+INSERT INTO legacy_archive.pending_orders_orphans
+SELECT p.*, now(), 'Legacy login maps to zero or multiple trading accounts'
+FROM public.pending_orders p
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=p.account_number) <> 1;
+DELETE FROM public.pending_orders p
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=p.account_number) <> 1;
 
 INSERT INTO legacy_archive.position_snapshots_orphans
-SELECT ps.*, now(), 'No matching trading account during multi-broker migration'
+SELECT ps.*, now(), 'Legacy login maps to zero or multiple trading accounts'
 FROM public.position_snapshots ps
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.trading_accounts ta
-  WHERE ta.account_number = ps.account_number
-);
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=ps.account_number) <> 1;
 DELETE FROM public.position_snapshots ps
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.trading_accounts ta
-  WHERE ta.account_number = ps.account_number
-);
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=ps.account_number) <> 1;
 
 INSERT INTO legacy_archive.position_management_state_orphans
-SELECT pms.*, now(), 'No matching trading account during multi-broker migration'
+SELECT pms.*, now(), 'Legacy login maps to zero or multiple trading accounts'
 FROM public.position_management_state pms
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.trading_accounts ta
-  WHERE ta.account_number = pms.account_number
-);
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=pms.account_number) <> 1;
 DELETE FROM public.position_management_state pms
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.trading_accounts ta
-  WHERE ta.account_number = pms.account_number
-);
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=pms.account_number) <> 1;
+
+INSERT INTO legacy_archive.position_tp_extensions_orphans
+SELECT pte.*, now(), 'Legacy login maps to zero or multiple trading accounts'
+FROM public.position_tp_extensions pte
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=pte.account_number) <> 1;
+DELETE FROM public.position_tp_extensions pte
+WHERE (SELECT count(*) FROM public.trading_accounts ta
+       WHERE ta.account_number=pte.account_number) <> 1;
 
 -- Canonical broker/server identity.
 ALTER TABLE public.trading_accounts
