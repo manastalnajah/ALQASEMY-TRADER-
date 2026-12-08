@@ -17,9 +17,12 @@ This change is on `fix/integration-contracts`. It does not modify `main` or
 `app.services.broker_contracts.ContractSpec` is the normalized contract model.
 It carries price precision, tick size, profit/loss tick values, volume limits,
 contract size, profit/margin currencies, commission, swap, and spread metadata.
-Risk sizing selects specs by the account's broker/server pair and uses the
-loss-side tick value plus commission. Missing or invalid contract data fails
-closed; it does not substitute generic forex/gold multipliers.
+Structural rules are keyed by broker/server/exact symbol. Tick valuation,
+account currency, commission and swap are keyed separately by
+`(account_id, exact_symbol)`, because tick values can differ between accounts
+on the same server. Risk sizing uses the account's loss-side tick value plus a
+known commission profile. Missing values fail closed; no generic forex/gold
+multipliers or assumed zero commission are used.
 
 ## EA/API identity
 EA v15.5 sends broker company and server identity with account heartbeat,
@@ -46,8 +49,9 @@ validation. The disposable fixture is not a production database clone; no
 production database was read or modified.
 
 ## Historical replay
-Historical replay now requires a selected broker/server contract profile when
-loading symbol specs. The data source remains independent: Dukascopy candles
+Historical replay requires a canonical account UUID, loads that account's
+contract valuation through the shared `ContractSpec` loader, and separately
+selects the research `feed_key`. The data source remains independent: Dukascopy candles
 are research data and are not broker-specific execution history. Replay costs
 (spread/slippage/commission) remain explicit assumptions unless measured
 historically.
@@ -56,18 +60,26 @@ historically.
 Apply migrations in numeric order, including:
 - `010_multi_broker_account_contract_identity.sql`
 - `011_complete_account_owned_state_scope.sql`
+- `012_market_feed_and_quote_account_isolation.sql`
+- `013_trade_history_account_isolation.sql`
+- `014_account_symbol_valuations.sql`
 
-Migration 010 refuses to continue if account-owned rows cannot be mapped to an
-existing trading account. Review database backup and migration output before
-running in production. Do not enable trading merely because the schema migration
-succeeds.
+Migrations 010-013 refuse to continue when legacy rows cannot be mapped
+unambiguously to an account. Migration 014 intentionally does not invent
+account-currency valuations: after applying it, each EA must resync symbol
+specifications so `account_symbol_valuations` is populated. Until then,
+contract loading and new risk sizing remain blocked. Review a database backup
+and migration output before production. Do not enable trading merely because
+the schema migration succeeds.
 
 ## Validation gates still required
 - Backend CI for the latest commit must pass.
 - Run migration against a disposable copy of the production schema and verify
   rollback/recovery.
-- Complete broker/server scoping for command polling, acknowledgements and
-  reports before concurrently operating accounts that share a login number.
+- Confirm CI passes after the final commit.
+- Run all migrations against a disposable PostgreSQL copy and verify rollback/recovery.
+- Verify two accounts on the same server but different deposit currencies retain different tick values.
+- Configure a known commission profile for every account/symbol before enabling new risk.
 - Run two-broker collision tests against PostgreSQL, including duplicate login,
   duplicate ticket, and duplicate symbol cases.
 - Compile EA v15.5 in MetaEditor and verify the JSON contract on a demo terminal.
