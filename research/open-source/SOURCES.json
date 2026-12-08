@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-12-08",
+  "purpose": "Pinned upstream source references for isolated engineering audit; not runtime dependencies.",
+  "repositories": [
+    {
+      "name": "lean",
+      "url": "https://github.com/QuantConnect/Lean.git",
+      "branch": "master",
+      "commit": "0ab297a8e6fe1f5468a13e4d4a4d4c7a47cd01f9",
+      "license": "Apache-2.0",
+      "sparse_paths": [
+        "Algorithm.Python",
+        "Brokerages/Backtesting",
+        "Common",
+        "Engine",
+        "Tests"
+      ],
+      "focus": [
+        "event-driven architecture",
+        "order lifecycle",
+        "brokerage models",
+        "fills and fees",
+        "portfolio risk",
+        "backtest engine"
+      ],
+      "market_fit": "Forex supported"
+    },
+    {
+      "name": "freqtrade",
+      "url": "https://github.com/freqtrade/freqtrade.git",
+      "branch": "develop",
+      "commit": "11a3d48c9cbd99433ecf6206bb7b8e64eba84cbe",
+      "license": "GPL-3.0",
+      "sparse_paths": [
+        "freqtrade",
+        "tests",
+        "docs"
+      ],
+      "focus": [
+        "strategy contracts",
+        "entry and exit signals",
+        "lookahead analysis",
+        "backtesting",
+        "hyperopt"
+      ],
+      "market_fit": "Crypto-first; use patterns only and keep GPL source isolated"
+    },
+    {
+      "name": "jesse",
+      "url": "https://github.com/jesse-ai/jesse.git",
+      "branch": "master",
+      "commit": "58ff14ff58ba691b0733601f26a9b0e1f4f0e7d8",
+      "license": "MIT",
+      "sparse_paths": [
+        "jesse",
+        "tests",
+        "docs"
+      ],
+      "focus": [
+        "strategy lifecycle",
+        "multi-timeframe research",
+        "batch backtests",
+        "metrics",
+        "optimization"
+      ],
+      "market_fit": "Adapt only after FX validation"
+    },
+    {
+      "name": "hummingbot",
+      "url": "https://github.com/hummingbot/hummingbot.git",
+      "branch": "master",
+      "commit": "3351adad0a09f6a57a202219d3e52fe794672421",
+      "license": "Apache-2.0",
+      "sparse_paths": [
+        "hummingbot/connector",
+        "hummingbot/core",
+        "test"
+      ],
+      "focus": [
+        "connector design",
+        "order tracking",
+        "execution state machine",
+        "retry and recovery",
+        "observability"
+      ],
+      "market_fit": "Crypto/order-book focus; execution patterns only"
+    }
+  ],
+  "constraints": [
+    "Do not modify main or backup/pre-repair-2026-12-05",
+    "Keep backtesting in this repository's Backend",
+    "No martingale, grid, news filter, or daily profit target",
+    "Preserve daily loss cutoff and capital protection",
+    "No strategy activation before BID/ASK historical, out-of-sample, and demo validation"
+  ]
+}
