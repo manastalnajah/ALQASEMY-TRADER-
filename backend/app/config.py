@@ -27,10 +27,7 @@ class TradingConfig:
     direction_timeframe: str = os.getenv("DIRECTION_TIMEFRAME", "H1").upper()
     confirmation_timeframe: str = os.getenv("CONFIRMATION_TIMEFRAME", "M15").upper()
     entry_timeframe: str = os.getenv("ENTRY_TIMEFRAME", "M5").upper()
-
-    # Legacy alias kept for compatibility; execution is always on ENTRY_TIMEFRAME.
     timeframe: str = os.getenv("ENTRY_TIMEFRAME", "M5").upper()
-
     worker_interval_seconds: int = _int("WORKER_INTERVAL_SECONDS", 5)
 
     # Historical candle windows used by the MTF engine.
@@ -38,30 +35,29 @@ class TradingConfig:
     confirmation_candle_limit: int = _int("CONFIRMATION_CANDLE_LIMIT", 300)
     entry_candle_limit: int = _int("ENTRY_CANDLE_LIMIT", 500)
     min_candles_required: int = _int("MIN_CANDLES_REQUIRED", 60)
-
-    # Legacy setting retained for compatibility with older deployments.
     candle_limit: int = _int("CANDLE_LIMIT", 500)
-
     direction_candle_retention: int = _int("DIRECTION_CANDLE_RETENTION", 5000)
     confirmation_candle_retention: int = _int("CONFIRMATION_CANDLE_RETENTION", 10000)
     entry_candle_retention: int = _int("ENTRY_CANDLE_RETENTION", 20000)
     candle_sync_batch_size: int = _int("CANDLE_SYNC_BATCH_SIZE", 1000)
 
-    enabled_strategies: tuple[str, ...] = tuple(s.strip().lower() for s in os.getenv("ENABLED_STRATEGIES", "golden_setup").split(",") if s.strip())
+    # Default profile selects a trend or range playbook from measured regime.
+    enabled_strategies: tuple[str, ...] = tuple(
+        s.strip().lower()
+        for s in os.getenv("ENABLED_STRATEGIES", "regime_adaptive").split(",")
+        if s.strip()
+    )
 
-    # Conservative capital-protection defaults; deployments may override via environment.
+    # Conservative capital-protection defaults.
     risk_per_trade_pct: float = _float("RISK_PER_TRADE_PCT", 0.5)
     max_open_positions: int = _int("MAX_OPEN_POSITIONS", 1)
     max_pending_orders: int = _int("MAX_PENDING_ORDERS", 1)
     max_symbol_exposure_lots: float = _float("MAX_SYMBOL_EXPOSURE_LOTS", 1.0)
-
     max_daily_loss_pct: float = _float("MAX_DAILY_LOSS_PCT", 3.0)
     max_drawdown_pct: float = _float("MAX_DRAWDOWN_PCT", 10.0)
-
     min_margin_level_pct: float = _float("MIN_MARGIN_LEVEL_PCT", 300.0)
     max_margin_usage_pct: float = _float("MAX_MARGIN_USAGE_PCT", 50.0)
     account_stale_seconds: int = _int("ACCOUNT_STALE_SECONDS", 45)
-
     signal_cooldown_minutes: int = _int("SIGNAL_COOLDOWN_MINUTES", 5)
     pending_expiry_minutes: int = _int("PENDING_EXPIRY_MINUTES", 60)
 
@@ -69,17 +65,13 @@ class TradingConfig:
     atr_period: int = _int("ATR_PERIOD", 14)
     atr_sl_multiplier: float = _float("ATR_SL_MULTIPLIER", 1.5)
     reward_risk: float = _float("REWARD_RISK", 2.0)
-
-    # Keep the existing spread ceiling until XAUUSD broker-point semantics are verified.
     max_spread_points: float = _float("MAX_SPREAD_POINTS", 350.0)
 
-    # Golden Setup
+    # Legacy strategy settings retained for compatibility with old API clients.
     golden_ema_period: int = _int("GOLDEN_EMA_PERIOD", 200)
     golden_rsi_period: int = _int("GOLDEN_RSI_PERIOD", 14)
     golden_adx_threshold: float = _float("GOLDEN_ADX_THRESHOLD", 25.0)
     golden_max_ema_distance: float = _float("GOLDEN_MAX_EMA_DISTANCE", 0.015)
-
-    # RSI Reversion
     rsi_oversold_level: float = _float("RSI_OVERSOLD_LEVEL", 30.0)
     rsi_overbought_level: float = _float("RSI_OVERBOUGHT_LEVEL", 70.0)
 
@@ -88,8 +80,6 @@ class TradingConfig:
     allow_scalping: bool = os.getenv("ALLOW_SCALPING", "false").lower() == "true"
 
     # Fail-closed command gate: both independent flags must be explicitly true.
-    # This prevents an old ENABLE_NEW_TRADE_COMMANDS=true deployment value
-    # from reopening command delivery without a second deliberate approval.
     allow_new_trade_commands: bool = os.getenv("ALLOW_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
     enable_new_trade_commands: bool = (
         os.getenv("ENABLE_NEW_TRADE_COMMANDS", "false").strip().lower() == "true"
@@ -98,7 +88,6 @@ class TradingConfig:
 
     mt5_api_key: str = os.getenv("MT5_API_KEY", "")
     require_mt5_api_key: bool = os.getenv("REQUIRE_MT5_API_KEY", "true").lower() == "true"
-    # No built-in secret: set CONTROL_API_KEY explicitly in the deployment environment.
     control_api_key: str = os.getenv("CONTROL_API_KEY", "")
     require_control_api_key: bool = os.getenv("REQUIRE_CONTROL_API_KEY", "true").lower() == "true"
 
