@@ -139,3 +139,4 @@ def test_ea_v155_initialization_requires_live_quotes_and_fails_closed_on_core_sy
     assert "Position snapshot sync failed; pausing backend commands" in source
     assert "Pending-order snapshot sync failed; pausing backend commands" in source
     assert "live BID/ASK quote synchronization failed" in source
+    assert "Do not continue into either command poll after a critical sync failure." in source
