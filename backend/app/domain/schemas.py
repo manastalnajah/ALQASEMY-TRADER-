@@ -266,6 +266,18 @@ class SymbolSpecSync(BaseModel):
     spread: int = Field(default=0, ge=0)
 
     contract_size: float = Field(default=100000.0, ge=0)
+    broker: Optional[str] = None
+    server: Optional[str] = None
+    account_number: Optional[int] = Field(default=None, gt=0)
+    base_symbol: Optional[str] = None
+    profit_currency: Optional[str] = None
+    margin_currency: Optional[str] = None
+    calculation_mode: Optional[str] = None
+    tick_value_profit: Optional[float] = Field(default=None, ge=0)
+    tick_value_loss: Optional[float] = Field(default=None, ge=0)
+    commission_per_lot: float = Field(default=0, ge=0)
+    swap_long: float = 0
+    swap_short: float = 0
 
     # ✅ إضافة stops_level_points — مطلوب لتحقق EA من المسافات الدنيا
     stops_level_points: int = Field(default=0, ge=0)
@@ -305,6 +317,8 @@ class AccountHeartbeat(BaseModel):
     margin_level: Optional[float] = None
 
     server: Optional[str] = None
+
+    broker: Optional[str] = None
 
     currency: Optional[str] = None
 
