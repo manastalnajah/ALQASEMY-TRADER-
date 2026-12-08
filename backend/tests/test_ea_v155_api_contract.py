@@ -102,7 +102,8 @@ def test_history_persistence_correlates_command_and_strategy_metadata():
     assert "mt5_order_ticket = :order_ticket" in source
     assert "command_id = COALESCE(EXCLUDED.command_id" in source
     assert "strategy_name = COALESCE(EXCLUDED.strategy_name" in source
-    assert "ON CONFLICT (deal_ticket) DO UPDATE SET" in source
+    assert "ON CONFLICT (account_id, deal_ticket) DO UPDATE SET" in source
+    assert "WHERE trade_history.account_id = EXCLUDED.account_id" in source
 
 
 def test_ea_sends_account_currency_specific_contract_valuation():

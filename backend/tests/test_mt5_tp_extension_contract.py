@@ -98,6 +98,8 @@ def test_tp_extension_report_rejects_unlinked_account(monkeypatch):
 def test_symbol_spec_schema_uses_ea_v155_volume_field_names():
     spec = SymbolSpecSync(
         symbol="GBPUSD",
+        broker="Broker CI",
+        server="Demo-Server",
         digits=5,
         point=0.00001,
         tick_size=0.00001,

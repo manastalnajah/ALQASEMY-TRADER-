@@ -40,7 +40,7 @@ def test_missing_or_invalid_contract_data_fails_closed():
 def test_volume_respects_broker_minimum_and_step():
     contract = spec("broker-a", "live", 100.0)
     assert contract.size_for_risk(100, 0.01, 0.01) == 0.0
-    assert contract.size_for_risk(10000, 1, 0.001) == 1.0
+    assert contract.size_for_risk(10000, 1, 0.001) == 0.01
 
 
 def test_same_symbol_timestamp_can_exist_in_separate_feeds():

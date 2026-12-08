@@ -39,14 +39,14 @@ def test_position_command_deduplication_requires_account_uuid():
 
 
 def test_atr_is_computed_from_feed_bars_without_symbol_multipliers():
-    from app.services.position_manager import PositionManager
+    from app.services.position_manager import SmartPositionManager
     bars=[
         {"high":10.0,"low":8.0,"close":9.0},
         {"high":12.0,"low":10.0,"close":11.0},
         {"high":13.0,"low":11.0,"close":12.0},
     ]
-    assert PositionManager._calculate_atr_distance(bars,2)==2.5
-    assert PositionManager._calculate_atr_distance(bars[:2],2) is None
+    assert SmartPositionManager._calculate_atr_distance(bars,2)==2.5
+    assert SmartPositionManager._calculate_atr_distance(bars[:2],2) is None
 
 
 def test_position_manager_reads_atr_from_the_exact_market_feed():
@@ -61,7 +61,8 @@ def test_background_worker_groups_accounts_by_broker_feed_and_quotes_by_uuid():
     from pathlib import Path
     source=(Path(__file__).resolve().parents[1]/"app/workers/trading_worker.py").read_text()
     assert "WHERE feed_key = :feed_key" in source
-    assert "WHERE broker_key=:broker_key AND server_key=:server_key" in source
+    assert 'build_feed_key("mt5", broker_key, server_key)' in source
+    assert "FROM market_quotes" in source
     assert "WHERE account_id = CAST(:account_id AS UUID)" in source
 
 
