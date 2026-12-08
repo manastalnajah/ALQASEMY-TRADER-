@@ -741,7 +741,7 @@ class SmartPositionManager:
         tick_size: float, tick_value: float,
     ) -> float:
         """Initial stop risk in the account currency using broker tick economics."""
-        if min(entry, sl, volume, tick_size, tick_value) <= 0:
+        if not all(isfinite(value) and value > 0 for value in (entry, sl, volume, tick_size, tick_value)):
             return 0.0
         distance = abs(entry - sl)
         return distance / tick_size * tick_value * volume if distance > 0 else 0.0
@@ -761,7 +761,7 @@ class SmartPositionManager:
         tick_size: float, tick_value: float,
     ) -> Optional[float]:
         """Convert account-currency profit lock into a price distance."""
-        if min(money, volume, tick_size, tick_value) <= 0:
+        if not all(isfinite(value) and value > 0 for value in (entry, money, volume, tick_size, tick_value)):
             return None
         distance = money * tick_size / (volume * tick_value)
         if not isfinite(distance) or distance <= 0:
