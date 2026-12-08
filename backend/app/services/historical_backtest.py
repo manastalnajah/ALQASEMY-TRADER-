@@ -327,9 +327,11 @@ async def run_symbol_historical_report(
     specs = specs_result.mappings().first()
     if not specs:
         raise ValueError(f"missing broker symbol_specs for {symbol}")
-    if any(float(specs[k] or 0) <= 0 for k in
-           ("point", "tick_size", "volume_min", "volume_max", "volume_step")) or
-           float(specs.get("tick_value_loss") or specs["tick_value"] or 0) <= 0:
+    if (
+        any(float(specs[k] or 0) <= 0 for k in
+            ("point", "tick_size", "volume_min", "volume_max", "volume_step"))
+        or float(specs.get("tick_value_loss") or specs["tick_value"] or 0) <= 0
+    ):
         raise ValueError(f"incomplete broker contract specifications for {symbol}")
     m5 = validate_closed_bars(rows["M5"], "M5")
     if len(m5) < train_size + test_size + 2:
