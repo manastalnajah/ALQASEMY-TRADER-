@@ -17,7 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.indicators.atr import calculate_atr
-from app.services.backtesting import BacktestConfig, run_backtest, walk_forward
+from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
 from app.services.broker_contracts import load_contract_spec_splits
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
