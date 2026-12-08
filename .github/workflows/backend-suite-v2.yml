@@ -15,6 +15,9 @@ permissions:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
+    env:
+      # Import-time SQLAlchemy engine construction only; tests must not connect to a real DB.
+      SUPABASE_DB_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres
     defaults:
       run:
         working-directory: backend
