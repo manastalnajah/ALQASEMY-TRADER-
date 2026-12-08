@@ -730,6 +730,7 @@ async def sync_positions(
             if not partial_scope:
                 await command_repo.cleanup_states_for_closed_positions(
                     account_number=account,
+                    account_id=account_id,
                     open_tickets=open_tickets,
                 )
         except Exception as cleanup_exc:
