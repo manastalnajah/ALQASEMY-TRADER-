@@ -247,6 +247,7 @@ async def run_symbol_historical_report(
     costs: Mapping[str, float], initial_balance: float = 10000.0,
     risk_pct: float | None = None, train_size: int = 2000, test_size: int = 500,
     daily_loss_limit_pct: float | None = None, max_drawdown_pct: float | None = None,
+    broker_key: str = "legacy", server_key: str = "legacy",
 ):
     """Run one isolated symbol/date report and chronological walk-forward folds.
 
@@ -316,8 +317,10 @@ async def run_symbol_historical_report(
     specs_result = await db.execute(text("""
         SELECT digits, point, tick_size, tick_value, volume_min, volume_max,
                volume_step, stops_level_points, contract_size
-        FROM symbol_specs WHERE symbol = :symbol LIMIT 1
-    """), {"symbol": symbol})
+        FROM symbol_specs
+        WHERE symbol = :symbol AND broker_key = :broker_key AND server_key = :server_key
+        LIMIT 1
+    """), {"symbol": symbol, "broker_key": broker_key, "server_key": server_key})
     specs = specs_result.mappings().first()
     if not specs:
         raise ValueError(f"missing broker symbol_specs for {symbol}")
@@ -361,6 +364,7 @@ async def run_symbol_historical_report(
                    "end": m5.iloc[-1]["open_time"].isoformat()},
         "data": {"m5_bars": len(m5), "m15_bars": len(rows["M15"]),
                  "h1_bars": len(rows["H1"]), "source": data_source},
+        "broker_identity": {"broker_key": broker_key, "server_key": server_key},
         "contract_specs": dict(specs),
         "cost_assumptions": dict(costs),
         "risk": {
