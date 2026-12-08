@@ -62,3 +62,7 @@ succeeds.
 - Research imports use an independent provider key such as `dukascopy`, so the same research feed can be replayed against several broker execution profiles without pretending the candles came from those brokers.
 - Live quotes and closed trades are scoped by canonical `account_id`; a deal ticket reused by another account cannot overwrite the first account's history.
 - Position-management ATR is calculated from closed candles for the exact account feed. If sufficient bars or broker contract values are missing, protection logic fails closed rather than substituting fixed gold/forex distances.
+
+
+## Account-currency valuation and commission gate
+Tick values, profit/loss tick values, account currency, and carrying costs are stored in `account_symbol_valuations`, keyed by `(account_id, exact_symbol)`. This is deliberately separate from broker/server structural rules because MT5 tick values are reported in the account deposit currency and can differ between two accounts on the same broker server. The EA sync refreshes those values per account. Commission is not assumed to be zero: new-risk sizing fails closed with `COMMISSION_PROFILE_MISSING` until a commission value is explicitly configured/known for that account and symbol. Existing-position protection remains available while the commission profile is unresolved.

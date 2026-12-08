@@ -267,6 +267,7 @@ async def _analyze_symbol_feed(
             "freeze_level_points":int(spec.freeze_level_points),
             "profit_currency":spec.profit_currency,"margin_currency":spec.margin_currency,
             "commission_per_lot":float(spec.commission_per_lot or 0),
+            "commission_known":bool(spec.commission_known),
             "swap_long":float(spec.swap_long or 0),"swap_short":float(spec.swap_short or 0),
         })
         market_for_account["ea_id"] = str(account["ea_id"] or "")

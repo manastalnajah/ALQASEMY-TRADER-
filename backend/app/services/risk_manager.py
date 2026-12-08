@@ -263,6 +263,8 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     spec = await _symbol_spec(db, symbol, account_id)
     if not spec:
         return None, "SYMBOL_SPEC_MISSING"
+    if isinstance(spec, ContractSpec) and not spec.commission_known:
+        return None, "COMMISSION_PROFILE_MISSING"
 
     lot = calculate_position_size(equity, config.risk_per_trade_pct, entry, stop, spec)
     if lot <= 0:

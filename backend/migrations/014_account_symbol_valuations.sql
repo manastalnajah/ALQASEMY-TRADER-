@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS account_symbol_valuations (
     tick_value_profit DOUBLE PRECISION,
     tick_value_loss DOUBLE PRECISION,
     commission_per_lot DOUBLE PRECISION NOT NULL DEFAULT 0,
+    commission_known BOOLEAN NOT NULL DEFAULT FALSE,
     swap_long DOUBLE PRECISION NOT NULL DEFAULT 0,
     swap_short DOUBLE PRECISION NOT NULL DEFAULT 0,
     source VARCHAR(32) NOT NULL DEFAULT 'MT5',

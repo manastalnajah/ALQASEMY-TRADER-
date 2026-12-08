@@ -1000,12 +1000,14 @@ async def sync_symbol_specs(
             tick_value_profit=float(s.get("tick_value_profit") or tick_value)
             if "commission_per_lot" in s:
                 commission_per_lot=max(0.0,float(s.get("commission_per_lot") or 0.0))
+                commission_known=True
             else:
                 existing_commission=(await db.execute(text("""
-                    SELECT commission_per_lot FROM account_symbol_valuations
+                    SELECT commission_per_lot,commission_known FROM account_symbol_valuations
                     WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
-                """),{"account_id":account_id,"symbol":symbol})).scalar_one_or_none()
-                commission_per_lot=max(0.0,float(existing_commission or 0.0))
+                """),{"account_id":account_id,"symbol":symbol})).first()
+                commission_per_lot=max(0.0,float(existing_commission[0] or 0.0)) if existing_commission else 0.0
+                commission_known=bool(existing_commission[1]) if existing_commission else False
             swap_long=float(s.get("swap_long") or 0.0)
             swap_short=float(s.get("swap_short") or 0.0)
             if tick_value_loss<=0 or tick_value_profit<=0:
@@ -1013,20 +1015,22 @@ async def sync_symbol_specs(
             await db.execute(text("""
                 INSERT INTO account_symbol_valuations(
                     account_id,symbol,account_currency,tick_value,tick_value_profit,tick_value_loss,
-                    commission_per_lot,swap_long,swap_short,source,updated_at
+                    commission_per_lot,commission_known,swap_long,swap_short,source,updated_at
                 ) VALUES (
                     CAST(:account_id AS UUID),:symbol,:currency,:tick_value,:tick_profit,:tick_loss,
-                    :commission,:swap_long,:swap_short,'MT5',NOW()
+                    :commission,:commission_known,:swap_long,:swap_short,'MT5',NOW()
                 )
                 ON CONFLICT(account_id,symbol) DO UPDATE SET
                     account_currency=EXCLUDED.account_currency,tick_value=EXCLUDED.tick_value,
                     tick_value_profit=EXCLUDED.tick_value_profit,tick_value_loss=EXCLUDED.tick_value_loss,
-                    commission_per_lot=EXCLUDED.commission_per_lot,swap_long=EXCLUDED.swap_long,
+                    commission_per_lot=EXCLUDED.commission_per_lot,
+                    commission_known=EXCLUDED.commission_known,swap_long=EXCLUDED.swap_long,
                     swap_short=EXCLUDED.swap_short,source=EXCLUDED.source,updated_at=NOW()
             """),{
                 "account_id":account_id,"symbol":symbol,"currency":account_currency,
                 "tick_value":tick_value,"tick_profit":tick_value_profit,"tick_loss":tick_value_loss,
-                "commission":commission_per_lot,"swap_long":swap_long,"swap_short":swap_short,
+                "commission":commission_per_lot,"commission_known":commission_known,
+                "swap_long":swap_long,"swap_short":swap_short,
             })
             count+=1
 

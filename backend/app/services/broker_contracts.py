@@ -50,6 +50,7 @@ class ContractSpec:
     tick_value_loss: float | None = None
     spread_points: int = 0
     commission_per_lot: float = 0.0
+    commission_known: bool = False
     swap_long: float = 0.0
     swap_short: float = 0.0
     stops_level_points: int = 0
@@ -117,7 +118,8 @@ async def load_contract_spec(db, symbol: str, *, account_id: str) -> ContractSpe
                ss.volume_min, ss.volume_max, ss.volume_step, ss.contract_size,
                ss.profit_currency, ss.margin_currency, av.account_currency,
                ss.calculation_mode, av.tick_value_profit, av.tick_value_loss,
-               ss.spread_points, av.commission_per_lot, av.swap_long, av.swap_short,
+               ss.spread_points, av.commission_per_lot, av.commission_known,
+               av.swap_long, av.swap_short,
                ss.stops_level_points, ss.freeze_level_points
         FROM trading_accounts ta
         JOIN symbol_specs ss

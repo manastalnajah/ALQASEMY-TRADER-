@@ -26,6 +26,7 @@ class BacktestConfig:
     feed_key: str = ""
     account_id: str = ""
     account_currency: str = ""
+    commission_profile_known: bool = False
     contract_size: float = 0.0
     profit_currency: str = ""
     margin_currency: str = ""
@@ -200,6 +201,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
       "feed_key": c.feed_key,
       "account_id": c.account_id,
       "account_currency": c.account_currency,
+      "commission_profile_known": c.commission_profile_known,
       "contract_size": c.contract_size,
       "profit_currency": c.profit_currency,
       "margin_currency": c.margin_currency,

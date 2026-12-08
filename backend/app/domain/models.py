@@ -366,6 +366,7 @@ class AccountSymbolValuation(Base):
     tick_value_profit = Column(Float, nullable=True)
     tick_value_loss = Column(Float, nullable=True)
     commission_per_lot = Column(Float, nullable=False, default=0.0)
+    commission_known = Column(Boolean, nullable=False, default=False)
     swap_long = Column(Float, nullable=False, default=0.0)
     swap_short = Column(Float, nullable=False, default=0.0)
     source = Column(String(32), nullable=False, default="MT5")

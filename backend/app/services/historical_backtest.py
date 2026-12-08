@@ -341,6 +341,7 @@ async def run_symbol_historical_report(
         max_drawdown_pct=max_drawdown_pct,
         symbol=symbol, broker_key=broker_key, server_key=server_key, feed_key=feed_key,
         account_id=account_id, account_currency=str(specs.get("account_currency") or ""),
+        commission_profile_known=bool(specs.get("commission_known")),
         contract_size=float(specs["contract_size"] or 0),
         profit_currency=str(specs.get("profit_currency") or ""),
         margin_currency=str(specs.get("margin_currency") or ""),
