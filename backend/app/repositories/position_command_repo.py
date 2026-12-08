@@ -418,6 +418,7 @@ class PositionCommandRepository:
 
         if state is None:
             state = PositionManagementState(
+                account_id=self._to_uuid(account_id),
                 account_number=account_number,
                 position_ticket=position_ticket,
                 symbol=symbol,
