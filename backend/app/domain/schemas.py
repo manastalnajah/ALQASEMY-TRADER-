@@ -320,7 +320,7 @@ class AccountHeartbeat(BaseModel):
 
     broker: str = Field(min_length=1, max_length=128)
 
-    currency: Optional[str] = None
+    currency: str = Field(min_length=3, max_length=16)
 
     leverage: Optional[int] = Field(
         default=None,

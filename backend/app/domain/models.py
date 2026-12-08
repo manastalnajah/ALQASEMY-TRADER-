@@ -50,6 +50,7 @@ class TradingAccount(Base):
         default="",
         index=True,
     )
+    currency = Column(String(16), nullable=False, default="")
 
     balance = Column(Float, nullable=False, default=0.0)
     equity = Column(Float, nullable=False, default=0.0)

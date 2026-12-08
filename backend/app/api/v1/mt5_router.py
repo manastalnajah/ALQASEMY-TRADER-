@@ -234,7 +234,7 @@ async def sync_account(
                 broker_name = :broker_name,
                 broker_key = :broker_key,
                 server_key = :server_key,
-                currency = COALESCE(:currency, currency),
+                currency = :currency,
                 leverage = COALESCE(:leverage, leverage),
                 ea_id = COALESCE(NULLIF(:ea_id, ''), ea_id),
                 ea_version = COALESCE(NULLIF(:ea_version, ''), ea_version),
@@ -278,7 +278,7 @@ async def sync_account(
                     CAST(:margin AS NUMERIC), CAST(:free_margin AS NUMERIC),
                     CAST(:profit AS NUMERIC), CAST(:margin_level AS NUMERIC),
                     :connected, true, :is_trade_allowed,
-                    COALESCE(:currency, 'USD'), COALESCE(:leverage, 500),
+                    :currency, COALESCE(:leverage, 500),
                     :ea_id, :ea_version,
                     NOW(), NOW(), NOW(), NOW()
                 )
