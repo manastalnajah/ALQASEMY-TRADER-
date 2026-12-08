@@ -156,6 +156,7 @@ class PositionCommandRepository:
             # سباق تزامن — نتحقق مرة أخرى
             await self.db.rollback()
             active = await self.get_active_command_for_position(
+                account_id=account_id,
                 account_number=account_number,
                 position_ticket=position_ticket,
             )
@@ -184,6 +185,7 @@ class PositionCommandRepository:
         self,
         account_number: int,
         position_ticket: int,
+        account_id=None,
     ) -> Optional[PositionManagementCommand]:
         """
         جلب أمر نشط (pending أو processing) لصفقة معينة.
@@ -197,6 +199,7 @@ class PositionCommandRepository:
             select(PositionManagementCommand)
             .filter(
                 PositionManagementCommand.account_number == account_number,
+                PositionManagementCommand.account_id == account_id if account_id is not None else True,
                 PositionManagementCommand.position_ticket == position_ticket,
                 PositionManagementCommand.status.in_(ACTIVE_STATUSES),
             )
@@ -386,6 +389,7 @@ class PositionCommandRepository:
         self,
         *,
         account_number: int,
+        account_id,
         position_ticket: int,
         symbol: str,
         position_identifier: Optional[int] = None,
@@ -406,7 +410,7 @@ class PositionCommandRepository:
         ملاحظة: هذا يُنشئ السجل عند أول مشاهدة للصفقة من محرك الإدارة.
         """
         stmt = select(PositionManagementState).filter(
-            PositionManagementState.account_number == account_number,
+            PositionManagementState.account_id == account_id,
             PositionManagementState.position_ticket == position_ticket,
         )
         result = await self.db.execute(stmt)
@@ -451,10 +455,11 @@ class PositionCommandRepository:
         self,
         account_number: int,
         position_ticket: int,
+        account_id,
     ) -> Optional[PositionManagementState]:
         """جلب حالة الإدارة لصفقة."""
         stmt = select(PositionManagementState).filter(
-            PositionManagementState.account_number == account_number,
+            PositionManagementState.account_id == account_id,
             PositionManagementState.position_ticket == position_ticket,
         )
         result = await self.db.execute(stmt)
@@ -463,11 +468,12 @@ class PositionCommandRepository:
     async def get_states_for_account(
         self,
         account_number: int,
+        account_id,
     ) -> list[PositionManagementState]:
         """جلب جميع حالات الإدارة لحساب."""
         stmt = (
             select(PositionManagementState)
-            .filter(PositionManagementState.account_number == account_number)
+            .filter(PositionManagementState.account_id == account_id)
         )
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
@@ -480,6 +486,7 @@ class PositionCommandRepository:
         self,
         account_number: int,
         position_ticket: int,
+        account_id,
         current_profit: float,
         current_price: Optional[float] = None,
         position_type: str = "BUY",
@@ -495,7 +502,7 @@ class PositionCommandRepository:
         ملاحظة: هذه الدالة لا تُخفّض القمم أبدًا.
         ⚠️ تحديث updated_at دائمًا — للمراقبة.
         """
-        state = await self.get_state(account_number, position_ticket)
+        state = await self.get_state(account_number, position_ticket, account_id)
         if state is None:
             return None
 
@@ -644,6 +651,7 @@ class PositionCommandRepository:
         self,
         account_number: int,
         open_tickets: set[int],
+        account_id,
     ) -> int:
         """
         حذف حالات إدارة الصفقات التي لم تعد مفتوحة.
@@ -656,7 +664,7 @@ class PositionCommandRepository:
             # لا نحذف شيئًا إذا كانت القائمة فارغة (لتفادي خطأ الإفراغ الكامل)
             return 0
 
-        states = await self.get_states_for_account(account_number)
+        states = await self.get_states_for_account(account_number, account_id)
         deleted = 0
 
         for state in states:
