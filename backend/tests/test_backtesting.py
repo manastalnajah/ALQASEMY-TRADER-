@@ -151,10 +151,12 @@ def test_long_stop_loss_gap_fills_at_executable_open_not_stale_stop():
         cfg(slippage=0.1),
     )
     trade = result.trades[0]
-    assert trade["entry"] == pytest.approx(100)
-    assert trade["sl"] == pytest.approx(98)
+    assert trade["entry"] == pytest.approx(100.1)  # entry slippage is charged
+    assert trade["sl"] == pytest.approx(98.1)
     assert trade["exit_reason"] == "stop_loss"
     assert trade["exit_price"] == pytest.approx(94.9)
+
+
 def test_short_stop_loss_gap_fills_at_executable_open_not_stale_stop():
     bars = make_bars([
         (100,101,99,100),
@@ -168,10 +170,12 @@ def test_short_stop_loss_gap_fills_at_executable_open_not_stale_stop():
         cfg(slippage=0.1),
     )
     trade = result.trades[0]
-    assert trade["entry"] == pytest.approx(100)
-    assert trade["sl"] == pytest.approx(102)
+    assert trade["entry"] == pytest.approx(99.9)  # entry slippage is charged
+    assert trade["sl"] == pytest.approx(101.9)
     assert trade["exit_reason"] == "stop_loss"
     assert trade["exit_price"] == pytest.approx(104.1)
+
+
 def test_bid_ask_long_stop_gap_uses_bid_open_and_does_not_double_charge_spread():
     bars = [
         {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100,
@@ -193,8 +197,8 @@ def test_bid_ask_long_stop_gap_uses_bid_open_and_does_not_double_charge_spread()
         cfg(slippage=0.1),
     )
     trade = result.trades[0]
-    assert trade["entry"] == pytest.approx(100.2)
-    assert trade["sl"] == pytest.approx(98.2)
+    assert trade["entry"] == pytest.approx(100.3)  # ASK entry plus slippage
+    assert trade["sl"] == pytest.approx(98.3)
     assert trade["exit_reason"] == "stop_loss"
     assert trade["exit_price"] == pytest.approx(96.9)  # BID open - slippage, no extra spread
 
