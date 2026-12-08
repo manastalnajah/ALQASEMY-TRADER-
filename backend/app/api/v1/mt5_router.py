@@ -345,6 +345,7 @@ async def account_heartbeat(
                 broker_name = :broker_name,
                 broker_key = :broker_key,
                 server_key = :server_key,
+                currency = :currency,
                 ea_id = COALESCE(NULLIF(:ea_id, ''), ea_id),
                 ea_version = COALESCE(NULLIF(:ea_version, ''), ea_version),
                 last_heartbeat = NOW(),
@@ -365,6 +366,7 @@ async def account_heartbeat(
             "broker_name": broker_name,
             "broker_key": broker_key,
             "server_key": server_key,
+            "currency": account_data.currency,
         })
         if result.rowcount == 0:
             raise HTTPException(404, "Trading account not found; sync account before heartbeat")
