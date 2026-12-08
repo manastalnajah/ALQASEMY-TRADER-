@@ -103,3 +103,13 @@ def test_history_persistence_correlates_command_and_strategy_metadata():
     assert "command_id = COALESCE(EXCLUDED.command_id" in source
     assert "strategy_name = COALESCE(EXCLUDED.strategy_name" in source
     assert "ON CONFLICT (deal_ticket) DO UPDATE SET" in source
+
+
+def test_ea_sends_account_currency_specific_contract_valuation():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"ALQASEMY_TRADER_EA_v15.5.0.mq5").read_text()
+    assert "SYMBOL_TRADE_TICK_VALUE_LOSS" in source
+    assert "SYMBOL_TRADE_TICK_VALUE_PROFIT" in source
+    assert "ACCOUNT_CURRENCY" in source
+    assert '"tick_value_loss"' in source
+    assert '"tick_value_profit"' in source

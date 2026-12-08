@@ -164,6 +164,7 @@ async def run_strategy_in_background(
                 "contract_size":float(spec.contract_size),
                 "profit_currency":spec.profit_currency,"margin_currency":spec.margin_currency,
                 "commission_per_lot":float(spec.commission_per_lot or 0),
+                "commission_known":bool(spec.commission_known),
                 "tick_value_loss":spec.tick_value_loss,"tick_value_profit":spec.tick_value_profit,
                 "account_currency":spec.account_currency,"spread_points":spec.spread_points,
                 "swap_long":float(spec.swap_long or 0),"swap_short":float(spec.swap_short or 0),

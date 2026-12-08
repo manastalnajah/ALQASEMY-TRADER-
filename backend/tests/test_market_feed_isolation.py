@@ -84,3 +84,18 @@ def test_position_command_service_never_infers_account_from_login_number():
     source=(Path(__file__).resolve().parents[1]/"app/services/trade_service.py").read_text()
     assert "account_id is required for position commands" in source
     assert "WHERE account_number = CAST(:acc_num AS BIGINT)" not in source
+
+
+def test_contract_loader_uses_account_specific_tick_values_and_currency():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/services/broker_contracts.py").read_text()
+    assert "JOIN account_symbol_valuations av" in source
+    assert "av.account_id=ta.id AND av.symbol=ss.symbol" in source
+    assert "av.account_currency" in source
+    assert "commission_known" in source
+
+
+def test_new_risk_is_blocked_when_commission_profile_is_unknown():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/services/risk_manager.py").read_text()
+    assert 'return None, "COMMISSION_PROFILE_MISSING"' in source
