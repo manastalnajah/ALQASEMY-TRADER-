@@ -755,7 +755,6 @@ class SmartPositionManager:
             return default
 
     @staticmethod
-    @staticmethod
     def _calculate_initial_risk(*, side: str, entry: float, sl: float, volume: float, symbol: str, contract_spec) -> float:
         """Calculate original risk using this account broker tick value."""
         if entry <= 0 or sl <= 0 or volume <= 0 or not contract_spec:
@@ -767,7 +766,6 @@ class SmartPositionManager:
         return abs(entry - sl) / tick_size * tick_value * volume
 
     @staticmethod
-    @staticmethod
     def _calculate_favorable_price(
         *,
         side: str,
@@ -776,7 +774,6 @@ class SmartPositionManager:
         """السعر المواتي الحالي."""
         return current
 
-    @staticmethod
     @staticmethod
     def _money_to_sl(*, side: str, entry: float, money: float, volume: float, symbol: str, contract_spec) -> Optional[float]:
         """Convert account-currency lock amount to a price level using broker tick values."""
