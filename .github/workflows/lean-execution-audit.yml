@@ -1,0 +1,33 @@
+name: LEAN execution-model regression
+
+on:
+  push:
+    branches:
+      - research/open-source-trading-audit
+    paths:
+      - "backend/app/services/backtesting.py"
+      - "backend/tests/test_backtesting.py"
+      - ".github/workflows/lean-execution-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  execution-regressions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+      - name: Run execution-model regression tests
+        run: PYTHONPATH=. pytest -q tests/test_backtesting.py
