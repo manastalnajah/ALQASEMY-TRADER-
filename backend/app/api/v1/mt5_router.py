@@ -993,9 +993,19 @@ async def sync_symbol_specs(
                 "calculation_mode":str(s.get("calculation_mode") or ""),
                 "spread_points":int(s.get("spread_points") or 0),
             })
+            reported_currency=str(s.get("account_currency") or "").upper()
+            if reported_currency and reported_currency != account_currency:
+                raise HTTPException(409,f"EA account currency mismatch for {symbol}")
             tick_value_loss=float(s.get("tick_value_loss") or tick_value)
             tick_value_profit=float(s.get("tick_value_profit") or tick_value)
-            commission_per_lot=max(0.0,float(s.get("commission_per_lot") or 0.0))
+            if "commission_per_lot" in s:
+                commission_per_lot=max(0.0,float(s.get("commission_per_lot") or 0.0))
+            else:
+                existing_commission=(await db.execute(text("""
+                    SELECT commission_per_lot FROM account_symbol_valuations
+                    WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
+                """),{"account_id":account_id,"symbol":symbol})).scalar_one_or_none()
+                commission_per_lot=max(0.0,float(existing_commission or 0.0))
             swap_long=float(s.get("swap_long") or 0.0)
             swap_short=float(s.get("swap_short") or 0.0)
             if tick_value_loss<=0 or tick_value_profit<=0:
