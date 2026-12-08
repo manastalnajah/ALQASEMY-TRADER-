@@ -227,10 +227,22 @@ CREATE INDEX IF NOT EXISTS ix_symbol_specs_base_symbol
 ALTER TABLE public.position_management_commands
  ADD COLUMN IF NOT EXISTS broker_key varchar(160),
  ADD COLUMN IF NOT EXISTS server_key varchar(160);
+DO $
+BEGIN
+ IF EXISTS(
+   SELECT 1 FROM public.position_management_commands pm
+   WHERE pm.account_id IS NULL
+     AND (SELECT count(*) FROM public.trading_accounts ta
+          WHERE ta.account_number=pm.account_number) <> 1
+ ) THEN
+   RAISE EXCEPTION 'Position command login maps to zero or multiple accounts; refusing ownership guess';
+ END IF;
+END $;
 UPDATE public.position_management_commands pm
 SET account_id=ta.id, broker_key=ta.broker_key, server_key=ta.server_key
 FROM public.trading_accounts ta
-WHERE pm.account_number=ta.account_number AND (pm.account_id IS NULL OR pm.broker_key IS NULL OR pm.server_key IS NULL);
+WHERE pm.account_number=ta.account_number
+  AND (pm.account_id IS NULL OR pm.broker_key IS NULL OR pm.server_key IS NULL);
 DO $$
 BEGIN
  IF EXISTS(SELECT 1 FROM public.position_management_commands WHERE account_id IS NULL OR broker_key IS NULL OR server_key IS NULL)
