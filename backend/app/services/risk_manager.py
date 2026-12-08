@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # 🛠️ التحديث لدع
 
 from app.config import config
 from app.logging.logger import system_logger
+from app.services.broker_contracts import ContractSpec, load_contract_spec
 
 ACTIVE_STATUS_VALUES = ("pending", "processing")
 
@@ -122,20 +123,17 @@ async def _active_counts(db: AsyncSession, account_id: str, account_number: int,
 
 # 🛠️ تحويل إلى async
 async def _symbol_spec(db: AsyncSession, symbol: str, account_id: str):
-    return (await db.execute(text("""
-        SELECT ss.symbol, ss.digits, ss.point, ss.tick_size, ss.tick_value,
-               ss.tick_value_profit, ss.tick_value_loss, ss.volume_min, ss.volume_max,
-               ss.volume_step, ss.stops_level_points, ss.contract_size, ss.profit_currency,
-               ss.margin_currency, ss.commission_per_lot, ss.swap_long, ss.swap_short
-        FROM symbol_specs ss
-        JOIN trading_accounts ta ON ta.id=:account_id
-        WHERE ss.symbol=:symbol AND ss.broker_key=ta.broker_key AND ss.server_key=ta.server_key
-    """), {"symbol": symbol, "account_id": account_id})).mappings().first()
+    try:
+        return await load_contract_spec(db, symbol, account_id=account_id)
+    except ValueError:
+        return None
 
 
 def calculate_position_size(equity: float, risk_pct: float, entry: float, stop: float, spec) -> float:
     if equity <= 0 or risk_pct <= 0 or entry <= 0 or stop <= 0 or not spec:
         return 0.0
+    if isinstance(spec, ContractSpec):
+        return spec.size_for_risk(equity, risk_pct, abs(entry-stop))
     def v(key):
         try:
             return spec[key]
@@ -272,12 +270,12 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
         
     max_additional = max(0.0, config.max_symbol_exposure_lots - symbol_exposure)
     if lot > max_additional:
-        lot = _round_step(max_additional, float(spec["volume_step"]))
-    if lot < float(spec["volume_min"]):
+        lot = _round_step(max_additional, float(spec.volume_step))
+    if lot < float(spec.volume_min):
         return None, "EXPOSURE_LIMIT_BELOW_MIN_LOT"
 
-    distance_points = abs(entry - stop) / float(spec["point"])
-    min_stops = int(spec["stops_level_points"] or 0)
+    distance_points = abs(entry - stop) / float(spec.point)
+    min_stops = int(spec.stops_level_points or 0)
     if distance_points < min_stops:
         return None, "STOP_TOO_CLOSE"
 
