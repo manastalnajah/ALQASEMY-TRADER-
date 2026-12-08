@@ -407,7 +407,7 @@ async def process_candles_background_task(
                     VALUES(:feed_key,:sym,:tf,:ot,:o,:h,:l,:c,:v,:ic,:ds,NOW())
                     ON CONFLICT(feed_key,symbol_name,timeframe,open_time) DO UPDATE SET
                       open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,
-                      volume=EXCLUDED.volume,is_closed=candles.is_closed OR EXCLUDED.is_closed,
+                      volume=EXCLUDED.volume,is_closed = candles.is_closed OR EXCLUDED.is_closed,
                       data_source=EXCLUDED.data_source
                 """),params[i:i+100])
             await db.commit()
