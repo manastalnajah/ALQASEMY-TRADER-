@@ -11,7 +11,7 @@ Configure these in the repository's **Settings → Secrets and variables → Act
   `xpwtplmbhmpiqslbxuzq`. Use the Supabase **Session pooler** connection string
   (not the transaction pooler). The password must be URL-encoded when required.
 - `BACKUP_ENCRYPTION_PASSPHRASE`: a long, unique passphrase used to encrypt the
-  archive with age. Store it in a password manager. Do not commit it or send it
+  archive with GnuPG AES-256. Store it in a password manager. Do not commit it or send it
   in chat. Losing it makes the backup unrecoverable.
 
 Do not use the ERP project `llrgiomzyryyswzxtfan`.
@@ -25,7 +25,7 @@ Do not use the ERP project `llrgiomzyryyswzxtfan`.
 5. Download the artifact named `alqasemy-trader-supabase-backup-<run-id>`.
 6. Keep a second copy outside GitHub (for example, encrypted local storage).
 
-The artifact contains an GnuPG-encrypted PostgreSQL custom-format dump, SHA-256 checksum,
+The artifact contains a GnuPG-encrypted PostgreSQL custom-format dump, SHA-256 checksum,
 and manifest. GitHub artifact retention is 90 days; it is not permanent archival
 storage. Download it and store it independently.
 
