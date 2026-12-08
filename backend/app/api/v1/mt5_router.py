@@ -1108,6 +1108,10 @@ async def get_pending_commands(
     if not getattr(config, "enable_new_trade_commands", False):
         return []
 
+    account_matches = (await db.execute(text("SELECT COUNT(*) FROM trading_accounts WHERE account_number=:n"), {"n": account_number})).scalar_one()
+    if account_matches != 1:
+        raise HTTPException(409, "Ambiguous account_number; broker/server identity is required before command delivery")
+
     try:
         repo = TradeRepository(db)
         commands = await repo.get_pending_commands(
@@ -1316,6 +1320,10 @@ async def get_pending_position_commands(
 
     if not account_number or account_number <= 0:
         raise HTTPException(400, "account_number مطلوب")
+
+    account_matches = (await db.execute(text("SELECT COUNT(*) FROM trading_accounts WHERE account_number=:n"), {"n": account_number})).scalar_one()
+    if account_matches != 1:
+        raise HTTPException(409, "Ambiguous account_number; broker/server identity is required before command delivery")
 
     try:
         repo = PositionCommandRepository(db)
