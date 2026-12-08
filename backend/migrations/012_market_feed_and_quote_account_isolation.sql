@@ -17,8 +17,8 @@ CREATE INDEX IF NOT EXISTS ix_candles_feed_lookup
 ALTER TABLE market_quotes ADD COLUMN IF NOT EXISTS account_id UUID;
 DO $$
 BEGIN
- IF EXISTS (SELECT 1 FROM market_quotes q WHERE
-   (SELECT COUNT(*) FROM trading_accounts a WHERE a.account_number=q.account_number
+ IF EXISTS (SELECT 1 FROM market_quotes q WHERE q.account_id IS NULL
+   AND (SELECT COUNT(*) FROM trading_accounts a WHERE a.account_number=q.account_number
      AND (q.ea_id='' OR a.ea_id=q.ea_id)) <> 1) THEN
    RAISE EXCEPTION 'Market quote migration blocked: quote rows cannot be mapped uniquely';
  END IF;
