@@ -1033,13 +1033,14 @@ async def get_pending_commands(
     if not account_number or account_number <= 0:
         raise HTTPException(400, "account_number مطلوب")
 
+    if not getattr(config,"enable_new_trade_commands",False):
+        return []
     _,bk,sk=_identity_keys(broker,server)
     account=(await db.execute(text("""
         SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
           AND account_number=:n AND (:ea='' OR ea_id=:ea) LIMIT 1
     """),{"bk":bk,"sk":sk,"n":account_number,"ea":ea_id or ""})).mappings().first()
     if not account: raise HTTPException(404,"Exact broker/server/account not found")
-    if not getattr(config,"enable_new_trade_commands",False): return []
     try:
         repo=TradeRepository(db)
         commands=await repo.get_pending_commands(account_id=account["id"],
@@ -1311,6 +1312,8 @@ async def get_pending_position_commands(
             })
         return result
 
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Get position commands failed: %s", exc)
         raise HTTPException(500, "Failed to get position commands")

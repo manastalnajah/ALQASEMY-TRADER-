@@ -72,6 +72,8 @@ def test_mt5_poll_does_not_deliver_legacy_pending_commands_when_gate_is_off(monk
             limit=10,
             ea_id="ci-ea",
             account_number=123456,
+            broker="Broker CI",
+            server="Demo-Server",
             x_mt5_key="test",
             db=None,
         )
@@ -98,7 +100,8 @@ def test_mt5_ack_rejects_previously_queued_command_when_gate_is_off(monkeypatch)
         asyncio.run(
             mt5_router.acknowledge_command(
                 command_id="00000000-0000-0000-0000-000000000001",
-                payload=mt5_router.CommandAck(ea_id="ci-ea", account_number=123456),
+                payload=mt5_router.CommandAck(ea_id="ci-ea", account_number=123456,
+                                            broker="Broker CI", server="Demo-Server"),
                 x_mt5_key="test",
                 db=MustNotTouchDatabase(),
             )
@@ -136,13 +139,20 @@ def test_position_management_poll_remains_available_when_new_trade_gate_is_off(m
         expires_at=None,
     )
 
+    class LookupResult:
+        def mappings(self): return self
+        def first(self): return {"id": UUID("00000000-0000-0000-0000-000000000001")}
+
+    class FakeDB:
+        async def execute(self, *_args, **_kwargs): return LookupResult()
+
     class PositionRepo:
         def __init__(self, _db):
             pass
 
         async def get_pending_commands(self, **kwargs):
             assert kwargs == {
-                "account_number": 123456,
+                "account_id": UUID("00000000-0000-0000-0000-000000000001"),
                 "ea_id": "ci-ea",
                 "limit": 10,
             }
@@ -155,8 +165,10 @@ def test_position_management_poll_remains_available_when_new_trade_gate_is_off(m
             limit=10,
             ea_id="ci-ea",
             account_number=123456,
+            broker="Broker CI",
+            server="Demo-Server",
             x_mt5_key="test",
-            db=None,
+            db=FakeDB(),
         )
     )
 

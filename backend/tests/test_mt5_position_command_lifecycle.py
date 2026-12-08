@@ -10,11 +10,27 @@ from app.api.v1 import mt5_router
 
 
 COMMAND_ID = "00000000-0000-0000-0000-000000000123"
+ACCOUNT_ID = UUID("00000000-0000-0000-0000-000000000001")
+
+
+class _Result:
+    def mappings(self):
+        return self
+    def first(self):
+        return {"id": ACCOUNT_ID}
+    def scalar_one_or_none(self):
+        return ACCOUNT_ID
+
+
+class _DB:
+    async def execute(self, *_args, **_kwargs):
+        return _Result()
 
 
 def _existing_command(account_number=123456, ea_id="ci-ea"):
     return SimpleNamespace(
         id=UUID(COMMAND_ID),
+        account_id=ACCOUNT_ID,
         account_number=account_number,
         ea_id=ea_id,
         position_ticket=7654321,
@@ -55,9 +71,11 @@ def test_position_command_ack_requires_matching_account_and_ea(monkeypatch):
                 mt5_router.PositionCommandAck(
                     ea_id="different-ea",
                     account_number=123456,
+                    broker="Broker CI",
+                    server="Demo-Server",
                 ),
                 x_mt5_key="test",
-                db=None,
+                db=_DB(),
             )
         )
 
@@ -88,9 +106,13 @@ def test_position_command_ack_claims_only_matching_ea_account(monkeypatch):
             mt5_router.PositionCommandAck(
                 ea_id="ci-ea",
                 account_number=123456,
+                broker="Broker CI",
+                server="Demo-Server",
+                broker="Broker CI",
+                server="Demo-Server",
             ),
             x_mt5_key="test",
-            db=None,
+            db=_DB(),
         )
     )
 
@@ -128,7 +150,7 @@ def test_position_command_report_persists_actual_executed_volume(monkeypatch):
                 account_number=123456,
             ),
             x_mt5_key="test",
-            db=None,
+            db=_DB(),
         )
     )
 
