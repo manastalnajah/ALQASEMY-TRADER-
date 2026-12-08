@@ -41,3 +41,14 @@ def test_volume_respects_broker_minimum_and_step():
     contract = spec("broker-a", "live", 100.0)
     assert contract.size_for_risk(100, 0.01, 0.01) == 0.0
     assert contract.size_for_risk(10000, 1, 0.001) == 1.0
+
+
+def test_commission_is_included_in_contract_risk():
+    contract = ContractSpec(
+        broker_key="broker-a", server_key="live", symbol="EURUSD", base_symbol="EURUSD",
+        digits=5, point=0.00001, tick_size=0.00001, tick_value=1.0,
+        volume_min=0.01, volume_max=100, volume_step=0.01, contract_size=100000,
+        commission_per_lot=5.0,
+    )
+    # 100 ticks * $1 + $5 commission = $105 per lot; $105 risk budget = 1 lot.
+    assert contract.size_for_risk(10500, 1, 0.001) == 1.0
