@@ -878,22 +878,29 @@ async def sync_market_quotes(
                   AND account_number=:n AND ea_id=:ea LIMIT 1
             """),{"bk":bk,"sk":sk,"n":quote.account_number,"ea":quote.ea_id})).mappings().first()
             if not account: raise HTTPException(409,"Quote account identity is unknown")
+            feed_key=build_feed_key("mt5",bk,sk)
             await db.execute(text("""
                 INSERT INTO market_quotes (
-                    account_id,account_number,ea_id,symbol,bid,ask,quote_time,received_at
+                    account_id,account_number,ea_id,broker_key,server_key,feed_key,
+                    symbol,bid,ask,quote_time,received_at
                 ) VALUES (
-                    :account_id,:account,:ea_id,:symbol,:bid,:ask,:quote_time,NOW()
+                    :account_id,:account,:ea_id,:broker_key,:server_key,:feed_key,
+                    :symbol,:bid,:ask,:quote_time,NOW()
                 )
                 ON CONFLICT (account_id,symbol) DO UPDATE SET
-                    bid = EXCLUDED.bid,
-                    ask = EXCLUDED.ask,
-                    quote_time = EXCLUDED.quote_time,
-                    received_at = NOW()
+                    broker_key=EXCLUDED.broker_key,
+                    server_key=EXCLUDED.server_key,
+                    feed_key=EXCLUDED.feed_key,
+                    bid=EXCLUDED.bid,
+                    ask=EXCLUDED.ask,
+                    quote_time=EXCLUDED.quote_time,
+                    received_at=NOW()
                 WHERE EXCLUDED.quote_time >= market_quotes.quote_time
             """), {
                 "account_id":account["id"],"account":quote.account_number,"ea_id":quote.ea_id,
+                "broker_key":bk,"server_key":sk,"feed_key":feed_key,
                 "symbol":quote.symbol,"bid":quote.bid,"ask":quote.ask,
-                "quote_time": quote.quote_time,
+                "quote_time":quote.quote_time,
             })
         await db.commit()
         return {"status": "success", "count": len(req.quotes)}
