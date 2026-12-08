@@ -33,6 +33,13 @@ from app.services import trade_service
 
 logger = logging.getLogger("mt5_router")
 
+def _identity_keys(broker, server):
+    import re
+    server_name = (server or "unknown").strip() or "unknown"
+    broker_name = (broker or server_name or "legacy").strip() or "legacy"
+    norm = lambda value: re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "unknown"
+    return broker_name, norm(broker_name), norm(server_name)
+
 router = APIRouter(prefix="/api/v1/mt5", tags=["MT5 Gateway"])
 
 
@@ -243,6 +250,7 @@ async def sync_account(
                 if account_data.margin > 0 else 0
             )
         )
+        broker_name, broker_key, server_key = _identity_keys(account_data.broker, account_data.server)
         server_name = account_data.server or "unknown"
 
         result = (await db.execute(text("""
@@ -256,9 +264,10 @@ async def sync_account(
                 is_connected = :connected,
                 is_active = true,
                 is_trade_allowed = :is_trade_allowed,
-                server = CASE
-                    WHEN server IS NULL OR server = '' OR server = 'unknown'
-                    THEN :server ELSE server END,
+                server = :server,
+                broker_name = :broker_name,
+                broker_key = :broker_key,
+                server_key = :server_key,
                 currency = COALESCE(:currency, currency),
                 leverage = COALESCE(:leverage, leverage),
                 ea_id = COALESCE(NULLIF(:ea_id, ''), ea_id),
@@ -266,7 +275,8 @@ async def sync_account(
                 last_sync = NOW(),
                 last_heartbeat = NOW(),
                 updated_at = NOW()
-            WHERE account_number = CAST(:account AS BIGINT)
+            WHERE broker_key = :broker_key AND server_key = :server_key
+              AND account_number = CAST(:account AS BIGINT)
             RETURNING id
         """), {
             "balance": account_data.balance,
@@ -278,6 +288,9 @@ async def sync_account(
             "connected": account_data.is_connected,
             "is_trade_allowed": getattr(account_data, "is_trade_allowed", True),
             "server": server_name,
+            "broker_name": broker_name,
+            "broker_key": broker_key,
+            "server_key": server_key,
             "currency": account_data.currency,
             "leverage": account_data.leverage,
             "ea_id": account_data.ea_id or "",
@@ -288,13 +301,13 @@ async def sync_account(
         if not result:
             await db.execute(text("""
                 INSERT INTO trading_accounts(
-                    account_number, server, balance, equity, margin, free_margin,
+                    account_number, broker_name, broker_key, server_key, server, balance, equity, margin, free_margin,
                     profit, margin_level, is_connected, is_active, is_trade_allowed,
                     currency, leverage, ea_id, ea_version,
                     last_sync, last_heartbeat, created_at, updated_at
                 )
                 VALUES(
-                    CAST(:account AS BIGINT), :server,
+                    CAST(:account AS BIGINT), :broker_name, :broker_key, :server_key, :server,
                     CAST(:balance AS NUMERIC), CAST(:equity AS NUMERIC),
                     CAST(:margin AS NUMERIC), CAST(:free_margin AS NUMERIC),
                     CAST(:profit AS NUMERIC), CAST(:margin_level AS NUMERIC),
@@ -306,6 +319,9 @@ async def sync_account(
             """), {
                 "account": account_data.account_number,
                 "server": server_name,
+                "broker_name": broker_name,
+                "broker_key": broker_key,
+                "server_key": server_key,
                 "balance": account_data.balance,
                 "equity": account_data.equity,
                 "margin": account_data.margin,
