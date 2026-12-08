@@ -165,6 +165,7 @@ class PositionRiskAnalyzer:
         initial_risk: float,
         peak_profit: float,
         current_profit: float,
+        feed_key: str,
         timeframe: str = "M15",
         rsi_period: int = DEFAULT_RSI_PERIOD,
         ema_period: int = DEFAULT_EMA_PERIOD,
@@ -202,7 +203,7 @@ class PositionRiskAnalyzer:
         # --------------------------------------------------------
         # 2. جلب الشموع
         # --------------------------------------------------------
-        candles = await self._fetch_candles(symbol, timeframe)
+        candles = await self._fetch_candles(symbol, timeframe, feed_key)
         close_prices = [c["close"] for c in candles] if candles else []
 
         # --------------------------------------------------------
@@ -322,6 +323,7 @@ class PositionRiskAnalyzer:
         self,
         symbol: str,
         timeframe: str,
+        feed_key: str,
     ) -> list[dict]:
         """
         جلب آخر N شمعة من قاعدة البيانات.
@@ -334,7 +336,8 @@ class PositionRiskAnalyzer:
             query = text("""
                 SELECT open_time, open, high, low, close, volume
                 FROM candles
-                WHERE symbol_name = :sym
+                WHERE feed_key=:feed_key
+                  AND symbol_name = :sym
                   AND timeframe = :tf
                   AND is_closed = true
                 ORDER BY open_time DESC
@@ -342,7 +345,7 @@ class PositionRiskAnalyzer:
             """)
             result = await self.db.execute(
                 query,
-                {"sym": symbol.upper(), "tf": timeframe.upper()},
+                {"feed_key":feed_key,"sym":symbol.upper(),"tf":timeframe.upper()},
             )
             rows = result.mappings().all()
 

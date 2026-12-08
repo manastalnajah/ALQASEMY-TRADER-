@@ -55,3 +55,18 @@ def test_position_manager_reads_atr_from_the_exact_market_feed():
     assert "WHERE feed_key=:feed_key AND symbol_name=:symbol" in source
     assert 'return 3.0  # 3$ للذهب' not in source
     assert "return 0.0020  # 20 pip لليورو" not in source
+
+
+def test_background_worker_groups_accounts_by_broker_feed_and_quotes_by_uuid():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/workers/trading_worker.py").read_text()
+    assert "WHERE feed_key = :feed_key" in source
+    assert "WHERE broker_key=:broker_key AND server_key=:server_key" in source
+    assert "WHERE account_id = CAST(:account_id AS UUID)" in source
+
+
+def test_position_risk_analyzer_requires_exact_feed_key():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/"app/services/position_risk_analyzer.py").read_text()
+    assert "feed_key: str" in source
+    assert "WHERE feed_key=:feed_key" in source

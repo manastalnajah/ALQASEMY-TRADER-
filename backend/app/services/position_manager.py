@@ -465,6 +465,7 @@ class SmartPositionManager:
                 initial_risk=stored_risk,
                 peak_profit=peak_profit,
                 current_profit=profit,
+                feed_key=feed_key,
                 settings=settings,
             )
 
@@ -692,6 +693,7 @@ class SmartPositionManager:
         initial_risk: float,
         peak_profit: float,
         current_profit: float,
+        feed_key: str,
         settings: dict,
     ) -> Optional[PositionRiskAnalysis]:
         """استدعاء محلل المخاطر بشكل آمن."""

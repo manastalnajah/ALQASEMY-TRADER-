@@ -55,17 +55,20 @@ async def _load_candles(
     symbol: str,
     timeframe: str,
     limit: int,
+    feed_key: str,
 ):
     """تحميل آخر N شمعة من قاعدة البيانات."""
     rows = (await db.execute(text("""
         SELECT open_time, open, high, low, close, volume
         FROM candles
-        WHERE symbol_name = :symbol
+        WHERE feed_key = :feed_key
+          AND symbol_name = :symbol
           AND timeframe = :timeframe
           AND is_closed = true
         ORDER BY open_time DESC
         LIMIT :limit
     """), {
+        "feed_key": feed_key,
         "symbol": symbol,
         "timeframe": timeframe,
         "limit": limit,
@@ -102,10 +105,13 @@ def _ma_context(
     }
 
 
-async def analyze_symbol(
+async def _analyze_symbol_feed(
     db: AsyncSession,
     symbol: str,
     active_accounts: list,
+    broker_key: str,
+    server_key: str,
+    feed_key: str,
 ):
     """
     تحليل رمز واحد وإرسال الإشارة لكل حساب نشط.
@@ -120,16 +126,19 @@ async def analyze_symbol(
         db, symbol,
         config.direction_timeframe,
         config.direction_candle_limit,
+        feed_key,
     )
     confirmation_candles = await _load_candles(
         db, symbol,
         config.confirmation_timeframe,
         config.confirmation_candle_limit,
+        feed_key,
     )
     entry_candles = await _load_candles(
         db, symbol,
         config.entry_timeframe,
         config.entry_candle_limit,
+        feed_key,
     )
 
     if (
@@ -199,12 +208,15 @@ async def analyze_symbol(
     # 4. مواصفات الرمز
     # --------------------------------------------------------
     spec = (await db.execute(text("""
-        SELECT point, digits, tick_size, tick_value, contract_size,
-               volume_min, volume_max, volume_step, stops_level_points,
-               freeze_level_points
+        SELECT point, digits, tick_size,
+               COALESCE(tick_value_loss,tick_value) AS tick_value,
+               tick_value_profit,tick_value_loss,contract_size,
+               volume_min,volume_max,volume_step,stops_level_points,
+               freeze_level_points,profit_currency,margin_currency,
+               commission_per_lot,swap_long,swap_short
         FROM symbol_specs
-        WHERE symbol = :symbol
-    """), {"symbol": symbol})).mappings().first()
+        WHERE broker_key=:broker_key AND server_key=:server_key AND symbol=:symbol
+    """), {"broker_key":broker_key,"server_key":server_key,"symbol":symbol})).mappings().first()
 
     if not spec:
         system_logger.warning(
@@ -222,6 +234,9 @@ async def analyze_symbol(
     # --------------------------------------------------------
     market = {
         "symbol": symbol,
+        "broker_key": broker_key,
+        "server_key": server_key,
+        "feed_key": feed_key,
         "timeframe": config.entry_timeframe,
         "direction_timeframe": config.direction_timeframe,
         "confirmation_timeframe": config.confirmation_timeframe,
@@ -261,6 +276,11 @@ async def analyze_symbol(
         "volume_step": float(spec["volume_step"]),
         "stops_level_points": int(spec["stops_level_points"]),
         "freeze_level_points": int(spec["freeze_level_points"]),
+        "profit_currency": spec["profit_currency"],
+        "margin_currency": spec["margin_currency"],
+        "commission_per_lot": float(spec["commission_per_lot"] or 0),
+        "swap_long": float(spec["swap_long"] or 0),
+        "swap_short": float(spec["swap_short"] or 0),
     }
 
     # --------------------------------------------------------
@@ -269,6 +289,7 @@ async def analyze_symbol(
     for account in active_accounts:
         market_for_account = market.copy()
         market_for_account["ea_id"] = str(account["ea_id"] or "")
+        market_for_account["account_id"] = str(account["id"])
         market_for_account["account_number"] = int(account["account_number"])
 
         # ✅ جديد: رأس المال لكل حساب
@@ -279,15 +300,13 @@ async def analyze_symbol(
         quote = (await db.execute(text("""
             SELECT bid, ask, quote_time
             FROM market_quotes
-            WHERE account_number = :account
-              AND ea_id = :ea_id
+            WHERE account_id = CAST(:account_id AS UUID)
               AND symbol = :symbol
               AND quote_time >= NOW() - INTERVAL '15 seconds'
             ORDER BY quote_time DESC
             LIMIT 1
         """), {
-            "account": int(account["account_number"]),
-            "ea_id": str(account["ea_id"] or ""),
+            "account_id": str(account["id"]),
             "symbol": symbol,
         })).mappings().first()
         if not quote or float(spec["point"]) <= 0:
@@ -326,6 +345,26 @@ async def analyze_symbol(
             )
 
 
+async def analyze_symbol(
+    db: AsyncSession,
+    symbol: str,
+    active_accounts: list,
+):
+    """Run independent market analysis per broker/server feed."""
+    groups = {}
+    for account in active_accounts:
+        broker_key = str(account.get("broker_key") or "")
+        server_key = str(account.get("server_key") or "")
+        if not broker_key or not server_key:
+            system_logger.warning("Skipping account %s: broker/server identity missing",
+                                  account.get("account_number"))
+            continue
+        feed_key = f"{broker_key}:{server_key}"
+        groups.setdefault((broker_key,server_key,feed_key),[]).append(account)
+    for (broker_key,server_key,feed_key),accounts in groups.items():
+        await _analyze_symbol_feed(db,symbol,accounts,broker_key,server_key,feed_key)
+
+
 async def run_cycle():
     """
     دورة واحدة من التداول:
@@ -362,7 +401,8 @@ async def run_cycle():
             # ✅ جلب balance و equity و currency
             # --------------------------------------------------
             active_accounts = (await db.execute(text("""
-                SELECT id, account_number, ea_id, balance, equity, currency
+                SELECT id, account_number, ea_id, broker_key, server_key,
+                       balance, equity, currency
                 FROM trading_accounts
                 WHERE is_connected = true
                   AND is_active = true
