@@ -2250,7 +2250,7 @@ bool SyncHeartbeatAndAccount()
    string body = StringFormat(
       "{\"account_number\":%I64d,\"balance\":%.4f,\"equity\":%.4f,"
       "\"margin\":%.4f,\"free_margin\":%.4f,\"profit\":%.4f,"
-      "\"is_connected\":true,\"margin_level\":%.4f,\"server\":\"%s\","
+      "\"is_connected\":true,\"margin_level\":%.4f,\"server\":\"%s\",\"broker\":\"%s\","
       "\"currency\":\"%s\",\"leverage\":%d,\"is_trade_allowed\":%s,"
       "\"ea_id\":\"%s\",\"ea_version\":\"15.5\"}",
       login, balance, equity, margin,
