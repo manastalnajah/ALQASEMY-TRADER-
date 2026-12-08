@@ -167,6 +167,8 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
             day_start_equity = equity + marked_pnl(pos, b, at_open=True)
             daily_halted = False
 
+        position_during_bar = pos
+        balance_before_bar_exit = equity
         if pos is not None:
             if has_bid_ask:
                 if pos["direction"] == "BUY":
@@ -225,11 +227,19 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         # floating losses/profits in the curve and both protection thresholds.
         unrealized = marked_pnl(pos, b, at_open=False)
         marked_equity = equity + unrealized
-        # OHLC cannot reveal the intrabar path. Use the worst executable
-        # excursion for risk-limit checks and the best excursion for the
-        # high-water mark, while retaining close equity in the visible curve.
-        adverse_equity = equity + marked_pnl(pos, b, excursion="adverse")
-        favorable_equity = equity + marked_pnl(pos, b, excursion="favorable")
+        # OHLC cannot reveal the intrabar path. Preserve the original position
+        # and pre-exit balance so an intrabar adverse excursion is not erased
+        # merely because TP/SL also filled somewhere inside this same candle.
+        if position_during_bar is not None and pos is None:
+            adverse_equity = balance_before_bar_exit + marked_pnl(
+                position_during_bar, b, excursion="adverse"
+            )
+            favorable_equity = balance_before_bar_exit + marked_pnl(
+                position_during_bar, b, excursion="favorable"
+            )
+        else:
+            adverse_equity = equity + marked_pnl(pos, b, excursion="adverse")
+            favorable_equity = equity + marked_pnl(pos, b, excursion="favorable")
         risk_equity = min(marked_equity, adverse_equity)
         high_water_equity = max(high_water_equity, marked_equity, favorable_equity)
         daily_loss_pct = (
