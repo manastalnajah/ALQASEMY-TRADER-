@@ -145,8 +145,24 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                     else:
                         fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
                 else:
-                    # Quote-side OHLC already includes spread; never charge it twice.
-                    fill=level-c.slippage if side=="BUY" else level+c.slippage
+                    # Stop-market orders can gap through their trigger. Use the
+                    # executable side's bar open when it is already beyond SL;
+                    # otherwise fill at the stop. Quote-side OHLC already
+                    # includes spread, so do not charge it a second time.
+                    if reason == "stop_loss":
+                        if has_bid_ask:
+                            executable_open = float(b["bid_open"]) if side == "BUY" else float(b["ask_open"])
+                        else:
+                            executable_open = float(b["open"]) - half if side == "BUY" else float(b["open"]) + half
+                        if side == "BUY":
+                            base_fill = min(level, executable_open)
+                            fill = base_fill - c.slippage
+                        else:
+                            base_fill = max(level, executable_open)
+                            fill = base_fill + c.slippage
+                    else:
+                        # Take-profit is modeled as a resting limit at its price.
+                        fill=level-c.slippage if side=="BUY" else level+c.slippage
                 move=fill-pos["entry"] if side=="BUY" else pos["entry"]-fill
                 gross=move/c.tick_size*c.tick_value*pos["volume"]
                 commission=c.commission_per_lot_round_turn*pos["volume"]
