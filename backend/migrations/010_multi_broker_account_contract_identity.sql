@@ -1,3 +1,11 @@
+-- Account UUID is canonical for all account-owned state. Legacy rows are
+-- backfilled before making the new FK columns mandatory.
+ALTER TABLE open_positions ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE pending_orders ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE position_snapshots ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE position_management_state ADD COLUMN IF NOT EXISTS account_id UUID;
+ALTER TABLE position_tp_extensions ADD COLUMN IF NOT EXISTS account_id UUID;
+
 -- Legacy rows only have account_number. Stop before UUID backfill if a login
 -- maps to multiple broker/server accounts; never guess ownership.
 DO $migration_guard$
@@ -59,13 +67,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_trading_accounts_broker_server_login
 CREATE INDEX IF NOT EXISTS ix_trading_accounts_ea_broker_server
     ON trading_accounts (ea_id, broker_key, server_key);
 
--- Account UUID is canonical for all account-owned state. Legacy rows are
--- backfilled before making the new FK columns mandatory.
-ALTER TABLE open_positions ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE pending_orders ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE position_snapshots ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE position_management_state ADD COLUMN IF NOT EXISTS account_id UUID;
-ALTER TABLE position_tp_extensions ADD COLUMN IF NOT EXISTS account_id UUID;
+
 
 UPDATE open_positions p SET account_id = a.id
 FROM trading_accounts a
