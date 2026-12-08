@@ -1,7 +1,7 @@
-"""Diagnostic-only replay: attribute every rejected M5 candle to its actual votes.
+"""Diagnostic-only replay of the regime-adaptive v2 shared decision gate.
 
 This script deliberately does not create trading commands or change strategy thresholds.
-It mirrors the core-layer quorum signal replay and emits per-bar JSON/CSV evidence.
+It records regime, selected playbook, score, spread gate, and per-bar JSON/CSV evidence.
 """
 from __future__ import annotations
 
@@ -185,7 +185,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "period_start_utc": start.isoformat(),
         "period_end_exclusive_utc": end.isoformat(),
         "tested_m5_bars": total,
-        "analytical_consensus_approved": analytical_approved,
+        "strategy_gate_approved": analytical_approved,
         "approved_full_gate": primary["approved_full_gate"],
         "rejected_total": total - primary["approved_full_gate"],
         "primary_rejection_reasons": dict(primary),
@@ -200,8 +200,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "invalid_atr_after_consensus": atr_invalid,
         "warmup_skips": dict(skip_counts),
         "spread_filter_note": f"Entry layer receives observed ASK-BID spread in Dukascopy quote points; configured MAX_SPREAD_POINTS={config.max_spread_points}. Dukascopy quote precision is not asserted to equal broker MT5 SYMBOL_POINT.",
-        "scope_note": "Uses the same shared analytical + named-strategy approval gate as production. Execution, broker sizing, fills, and PnL are not simulated.",
-        "policy": "Regime, structure and entry are mandatory and must agree; momentum/quant may abstain but any ready opposing vote vetoes; enabled named strategies remain unanimous.",
+        "scope_note": "Uses the same regime-adaptive shared decision gate as live evaluation and historical PnL signal generation. Execution, broker sizing, fills, and PnL are not simulated.",
+        "policy": "Classify H1/M15 regime, select one compatible trend-pullback or range-reversal playbook, score its closed-candle trigger, and enforce spread/history safety gates. Unrelated playbooks do not vote against one another.",
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"
