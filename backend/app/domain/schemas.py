@@ -387,9 +387,9 @@ class PositionItem(BaseModel):
 
 
 class PositionsSyncRequest(BaseModel):
-    account_number: int = Field(
-        gt=0,
-    )
+    account_number: int = Field(gt=0)
+    broker: Optional[str] = None
+    server: Optional[str] = None
 
     ea_id: str = ""
 
@@ -438,9 +438,9 @@ class PendingOrderItem(BaseModel):
 
 
 class PendingOrdersSyncRequest(BaseModel):
-    account_number: int = Field(
-        gt=0,
-    )
+    account_number: int = Field(gt=0)
+    broker: Optional[str] = None
+    server: Optional[str] = None
 
     ea_id: str = ""
 
