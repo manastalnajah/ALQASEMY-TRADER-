@@ -1943,12 +1943,12 @@ bool SyncSymbol(string symbol)
    if(point <= 0 || tick_size <= 0 || vmin <= 0 || vmax <= 0 || vstep <= 0) return false;
 
    string body = StringFormat(
-      "{\"symbol\":\"%s\",\"digits\":%d,\"point\":%.12f,\"tick_size\":%.12f,"
+      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\",\"symbol\":\"%s\",\"digits\":%d,\"point\":%.12f,\"tick_size\":%.12f,"
       "\"tick_value\":%.12f,\"volume_min\":%.8f,\"volume_max\":%.8f,"
       "\"volume_step\":%.8f,\"stops_level_points\":%d,"
       "\"freeze_level_points\":%d,"
       "\"contract_size\":%.8f}",
-      EscapeJson(Canonical(symbol)), digits, point, tick_size, tick_value,
+      (long)AccountInfoInteger(ACCOUNT_LOGIN), EscapeJson(AccountInfoString(ACCOUNT_COMPANY)), EscapeJson(AccountInfoString(ACCOUNT_SERVER)), EscapeJson(Canonical(symbol)), digits, point, tick_size, tick_value,
       vmin, vmax, vstep, stops, freeze, contract
    );
 
@@ -2017,8 +2017,8 @@ bool SyncPositions()
    string out;
    string sync_scope = (SyncScope == EA_POSITIONS_ONLY) ? "EA_POSITIONS_ONLY" : "ALL_ACCOUNT_POSITIONS";
    string body = StringFormat(
-      "{\"account_number\":%I64d,\"ea_id\":\"%s\",\"magic\":%I64d,\"sync_scope\":\"%s\",\"positions\":[%s]}",
-      login, EscapeJson(EAId), Magic, sync_scope, positions
+      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\",\"ea_id\":\"%s\",\"magic\":%I64d,\"sync_scope\":\"%s\",\"positions\":[%s]}",
+      login, EscapeJson(AccountInfoString(ACCOUNT_COMPANY)), EscapeJson(AccountInfoString(ACCOUNT_SERVER)), EscapeJson(EAId), Magic, sync_scope, positions
    );
 
    g_diag_synced = 0;
@@ -2065,8 +2065,8 @@ bool SyncPendingOrders()
    string out;
    string sync_scope = (SyncScope == EA_POSITIONS_ONLY) ? "EA_POSITIONS_ONLY" : "ALL_ACCOUNT_POSITIONS";
    string body = StringFormat(
-      "{\"account_number\":%I64d,\"ea_id\":\"%s\",\"magic\":%I64d,\"sync_scope\":\"%s\",\"orders\":[%s]}",
-      login, EscapeJson(EAId), Magic, sync_scope, orders
+      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\",\"ea_id\":\"%s\",\"magic\":%I64d,\"sync_scope\":\"%s\",\"orders\":[%s]}",
+      login, EscapeJson(AccountInfoString(ACCOUNT_COMPANY)), EscapeJson(AccountInfoString(ACCOUNT_SERVER)), EscapeJson(EAId), Magic, sync_scope, orders
    );
 
    return Http("POST", "/api/v1/mt5/pending-orders/sync", body, out);
@@ -2257,6 +2257,7 @@ bool SyncHeartbeatAndAccount()
       AccountInfoDouble(ACCOUNT_MARGIN_FREE), equity - balance,
       margin > 0 ? equity / margin * 100.0 : 0.0,
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
+      EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
       EscapeJson(AccountInfoString(ACCOUNT_CURRENCY)),
       (int)AccountInfoInteger(ACCOUNT_LEVERAGE), trade_str, EscapeJson(EAId)
    );
