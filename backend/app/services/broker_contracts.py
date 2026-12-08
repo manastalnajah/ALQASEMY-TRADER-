@@ -1,13 +1,16 @@
-"""Broker-neutral contract specifications and risk calculations.
+"""Broker-neutral contract specifications and account-scoped contract loading.
 
-All monetary sizing is based on broker-reported tick values. The service refuses
-to guess a contract when tick value or currency conversion is unavailable.
+All consumers should use this normalized interface rather than querying
+symbol_specs independently. Tick values are normalized to the account
+currency by the broker adapter/source before being persisted.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from math import floor, isfinite
 from typing import Mapping, Any
+
+from sqlalchemy import text
 
 
 @dataclass(frozen=True)
@@ -20,8 +23,8 @@ class BrokerIdentity:
     def build(cls, broker: str | None, server: str | None, account_number: int):
         if int(account_number) <= 0:
             raise ValueError("account_number must be positive")
-        server_key = _key(server or "unknown")
-        broker_key = _key(broker or server or "legacy")
+        server_key = _key(server)
+        broker_key = _key(broker or server)
         return cls(broker_key, server_key, int(account_number))
 
 
@@ -41,6 +44,7 @@ class ContractSpec:
     contract_size: float
     profit_currency: str = ""
     margin_currency: str = ""
+    account_currency: str = ""
     calculation_mode: str = ""
     tick_value_profit: float | None = None
     tick_value_loss: float | None = None
@@ -48,6 +52,8 @@ class ContractSpec:
     commission_per_lot: float = 0.0
     swap_long: float = 0.0
     swap_short: float = 0.0
+    stops_level_points: int = 0
+    freeze_level_points: int = 0
 
     @classmethod
     def from_mapping(cls, row: Mapping[str, Any]) -> "ContractSpec":
@@ -62,23 +68,21 @@ class ContractSpec:
             value = float(getattr(self, name))
             if not isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be positive and finite")
-        if self.volume_max < self.volume_min or self.digits < 0 or self.spread_points < 0:
+        if self.volume_max < self.volume_min or self.digits < 0:
             raise ValueError("invalid contract limits")
+        if self.spread_points < 0 or self.stops_level_points < 0 or self.freeze_level_points < 0:
+            raise ValueError("invalid broker price limits")
         if self.commission_per_lot < 0:
             raise ValueError("commission_per_lot cannot be negative")
 
     def loss_per_lot(self, stop_distance: float, *, account_currency_rate: float = 1.0) -> float:
-        """Convert stop movement to account-currency loss for one lot.
-
-        tick_value must already be expressed in account currency, or caller must
-        provide a validated profit-currency -> account-currency conversion rate.
-        """
+        """Return stop loss in account currency, including round-turn commission."""
         if stop_distance <= 0 or account_currency_rate <= 0:
             raise ValueError("positive stop distance and conversion rate required")
         tick_value = self.tick_value_loss or self.tick_value
         if tick_value <= 0:
             raise ValueError("broker tick value is unavailable")
-        return (float(stop_distance) / self.tick_size) * float(tick_value) * account_currency_rate
+        return (float(stop_distance) / self.tick_size) * float(tick_value) * account_currency_rate + self.commission_per_lot
 
     def size_for_risk(
         self, equity: float, risk_pct: float, stop_distance: float,
@@ -93,10 +97,54 @@ class ContractSpec:
         volume = round(steps * self.volume_step, 8)
         return volume if volume + 1e-12 >= self.volume_min else 0.0
 
+    def price_distance_for_money(self, money: float, volume: float) -> float:
+        """Convert account-currency risk/profit lock into price distance."""
+        tick_value = self.tick_value_loss or self.tick_value
+        if money <= 0 or volume <= 0 or tick_value <= 0:
+            raise ValueError("positive money, volume and tick value required")
+        return money * self.tick_size / (volume * tick_value)
 
-def _key(value: str) -> str:
+
+async def load_contract_spec(
+    db,
+    symbol: str,
+    *,
+    account_id: str | None = None,
+    broker_key: str | None = None,
+    server_key: str | None = None,
+) -> ContractSpec:
+    """Load and validate one exact contract using the canonical account/feed scope."""
+    common = """
+        SELECT ta.broker_key, ta.server_key, ss.symbol,
+               COALESCE(NULLIF(ss.base_symbol,''),ss.symbol) AS base_symbol,
+               ss.digits, ss.point, ss.tick_size,
+               COALESCE(ss.tick_value_loss,ss.tick_value) AS tick_value,
+               ss.volume_min, ss.volume_max, ss.volume_step, ss.contract_size,
+               ss.profit_currency, ss.margin_currency, ta.currency AS account_currency,
+               ss.calculation_mode, ss.tick_value_profit, ss.tick_value_loss,
+               ss.spread_points, ss.commission_per_lot, ss.swap_long, ss.swap_short,
+               ss.stops_level_points, ss.freeze_level_points
+        FROM symbol_specs ss
+        JOIN trading_accounts ta
+          ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key
+    """
+    if account_id:
+        query = text(common + " WHERE ta.id=CAST(:account_id AS UUID) AND ss.symbol=:symbol LIMIT 1")
+        params = {"account_id": str(account_id), "symbol": symbol}
+    else:
+        if not broker_key or not server_key:
+            raise ValueError("account_id or broker_key/server_key is required")
+        query = text(common + " WHERE ta.broker_key=:broker_key AND ta.server_key=:server_key AND ss.symbol=:symbol LIMIT 1")
+        params = {"broker_key": broker_key, "server_key": server_key, "symbol": symbol}
+    row = (await db.execute(query, params)).mappings().first()
+    if not row:
+        raise ValueError(f"broker contract not found for {symbol}")
+    return ContractSpec.from_mapping(row)
+
+
+def _key(value: str | None) -> str:
     import re
-    normalized = re.sub(r"[^a-z0-9]+", "-", str(value).strip().lower()).strip("-")
+    normalized = re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
     if not normalized:
         raise ValueError("broker/server identity cannot be empty")
     return normalized
