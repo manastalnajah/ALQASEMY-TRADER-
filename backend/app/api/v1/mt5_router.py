@@ -107,6 +107,8 @@ class TPExtensionReport(BaseModel):
     """EA report for a completed trailing take-profit extension."""
 
     account_number: int = Field(gt=0)
+    broker: Optional[str] = None
+    server: Optional[str] = None
     ea_id: str = Field(min_length=1, max_length=128)
     magic: int
     position_identifier: int = Field(gt=0)
@@ -762,12 +764,15 @@ async def report_tp_extension(
     _authorize(x_mt5_key)
     try:
         account = (await db.execute(text("""
-            SELECT 1
+            SELECT id
             FROM trading_accounts
-            WHERE account_number = :account_number
-              AND ea_id = :ea_id
+            WHERE broker_key = :broker_key AND server_key = :server_key
+              AND account_number = :account_number AND ea_id = :ea_id
             LIMIT 1
         """), {
+            "broker_key": _identity_keys(report.broker, report.server)[1],
+            "server_key": _identity_keys(report.broker, report.server)[2],
+            "account_id": account["id"],
             "account_number": report.account_number,
             "ea_id": report.ea_id,
         })).first()
@@ -776,14 +781,14 @@ async def report_tp_extension(
 
         await db.execute(text("""
             INSERT INTO position_tp_extensions (
-                account_number, ea_id, magic, position_identifier,
+                account_id, account_number, ea_id, magic, position_identifier,
                 symbol, tp_extension_count, old_tp, new_tp, reported_at
             ) VALUES (
-                :account_number, :ea_id, :magic, :position_identifier,
+                :account_id, :account_number, :ea_id, :magic, :position_identifier,
                 :symbol, :tp_extension_count, :old_tp, :new_tp, NOW()
             )
             ON CONFLICT (
-                account_number, ea_id, position_identifier,
+                account_id, ea_id, position_identifier,
                 tp_extension_count, new_tp
             ) DO NOTHING
         """), {
