@@ -31,6 +31,8 @@ clone_sparse() {
 
   printf '%s\n' "$commit" > "$dest/UPSTREAM_PINNED_COMMIT"
   printf '%s\n' "$branch" > "$dest/UPSTREAM_BRANCH"
+  # Keep a source snapshot in the parent repository, not a nested Git repository.
+  rm -rf "$dest/.git"
   echo "Ready: $dest"
 }
 
