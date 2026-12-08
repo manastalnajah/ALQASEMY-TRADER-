@@ -224,8 +224,8 @@ def run_local_symbol_report(
         "strategy_gate": {
             "implementation": "shared_live_evaluate_signal_decision",
             "enabled_strategies": list(enabled_strategy_names(live_settings)),
-            "approval_policy": "three_core_layers_agree_optional_momentum_quant_non_conflicting_and_all_enabled_named_strategies_agree",
-            "live_strategy_manager": "backend.app.strategies.strategy_manager.manager",
+            "approval_policy": "select_one_regime_compatible_playbook; score_setup; enforce_live_spread_and_risk_gates",
+            "strategy_engine": "backend.app.services.regime_strategy_engine",
         },
         "period": {
             "start": m5.iloc[0]["open_time"].isoformat(),
@@ -271,7 +271,7 @@ def run_local_symbol_report(
             "Current broker contract specifications are applied to the entire historical period.",
             "Swap/financing is not modeled.",
             "Walk-forward folds are chronological out-of-sample slices; this runner does not optimize parameters.",
-            "This local runner uses the same shared decision gate, strategy manager, and runtime strategy flags as live evaluation, plus the shared OHLC simulator; it does not execute trade commands or connect to MT5.",
+            "This local runner uses the same regime-adaptive decision engine, closed-candle windows, runtime strategy profile, and shared OHLC simulator as live evaluation; it does not execute trade commands or connect to MT5.",
         ],
     }
 
