@@ -137,6 +137,7 @@ class SmartPositionManager:
         self,
         account_number: int,
         ea_id: str = "",
+        account_id: str | None = None,
     ) -> dict:
         """
         تشغيل دورة إدارة كاملة لحساب واحد.
@@ -162,12 +163,19 @@ class SmartPositionManager:
         # --------------------------------------------------------
         # 1. جلب الصفقات المفتوحة
         # --------------------------------------------------------
-        positions = await self._fetch_open_positions(account_number)
+        if not account_id:
+            matches = (await self.db.execute(text("SELECT id FROM trading_accounts WHERE account_number=:n AND ea_id=:e ORDER BY updated_at DESC LIMIT 2"), {"n": account_number, "e": ea_id})).mappings().all()
+            if len(matches) != 1:
+                summary["errors"].append("AMBIGUOUS_ACCOUNT_IDENTITY")
+                return summary
+            account_id = str(matches[0]["id"])
+        positions = await self._fetch_open_positions(account_id)
 
         if not positions:
             # تنظيف أي حالات متبقية
             await self.command_repo.cleanup_states_for_closed_positions(
                 account_number=account_number,
+                account_id=account_id,
                 open_tickets=set(),
             )
             return summary
@@ -204,6 +212,7 @@ class SmartPositionManager:
         try:
             await self.command_repo.cleanup_states_for_closed_positions(
                 account_number=account_number,
+                account_id=account_id,
                 open_tickets=open_tickets,
             )
         except Exception as exc:
@@ -217,7 +226,7 @@ class SmartPositionManager:
 
     async def _fetch_open_positions(
         self,
-        account_number: int,
+        account_id: str,
     ) -> list[OpenPosition]:
         """
         جلب الصفقات المفتوحة للحساب من قاعدة البيانات.
@@ -227,20 +236,21 @@ class SmartPositionManager:
             TypeError: unsupported operand type(s) for +: 'Decimal' and 'float'
         """
         stmt = text("""
-            SELECT ticket, account_number, symbol, position_type,
+            SELECT account_id, ticket, account_number, symbol, position_type,
                    volume, open_price, current_price, sl, tp, profit,
                    identifier, magic, open_time
             FROM open_positions
-            WHERE account_number = :acc
+            WHERE account_id = :account_id
               AND symbol IN ('XAUUSD', 'EURUSD', 'GBPUSD')
         """)
-        result = await self.db.execute(stmt, {"acc": account_number})
+        result = await self.db.execute(stmt, {"account_id": account_id})
         rows = result.mappings().all()
 
         # تحويل إلى كائنات بسيطة (لا نستخدم ORM هنا لأن الاستعلام مخصص)
         positions = []
         for row in rows:
             pos = OpenPosition()
+            pos.account_id = row["account_id"]
             pos.ticket = int(row["ticket"])
             pos.account_number = int(row["account_number"])
             pos.symbol = str(row["symbol"])
