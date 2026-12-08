@@ -3423,6 +3423,12 @@ void OnTimer()
    {
       RunSyncStep();
       last_sync_step_time = now;
+      // Do not continue into either command poll after a critical sync failure.
+      if(!backend_ready)
+      {
+         UpdateDiagnosticsPanel();
+         return;
+      }
    }
 
    if(now - last_poll >= PollSeconds)
