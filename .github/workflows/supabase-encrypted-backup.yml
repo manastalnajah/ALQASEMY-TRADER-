@@ -1,0 +1,96 @@
+name: Supabase encrypted logical backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-logical-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Create and verify encrypted PostgreSQL backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install PostgreSQL client and age
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client age
+
+      - name: Create, encrypt, and verify database archive
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          : "${SUPABASE_DB_URL:?Missing GitHub Actions secret SUPABASE_DB_URL}"
+          : "${BACKUP_ENCRYPTION_PASSPHRASE:?Missing GitHub Actions secret BACKUP_ENCRYPTION_PASSPHRASE}"
+
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "$WORKDIR"' EXIT
+          ARCHIVE="$WORKDIR/alqasemy-trader.dump"
+          ENCRYPTED="$WORKDIR/alqasemy-trader.dump.age"
+          PASSPHRASE_FILE="$WORKDIR/backup-passphrase"
+
+          printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$PASSPHRASE_FILE"
+          chmod 600 "$PASSPHRASE_FILE"
+
+          echo "Checking database connectivity and server version..."
+          psql "$SUPABASE_DB_URL" -X --no-psqlrc --set=ON_ERROR_STOP=1 \
+            --tuples-only --no-align \
+            -c "select current_setting('server_version');"
+
+          echo "Creating a full logical database archive..."
+          pg_dump "$SUPABASE_DB_URL" \
+            --format=custom \
+            --compress=9 \
+            --no-owner \
+            --no-acl \
+            --verbose \
+            --file="$ARCHIVE"
+
+          test -s "$ARCHIVE"
+          echo "Checking archive structure..."
+          pg_restore --list "$ARCHIVE" > "$WORKDIR/archive-toc.txt"
+          test -s "$WORKDIR/archive-toc.txt"
+
+          echo "Encrypting backup before it leaves the runner..."
+          age --passphrase --encrypt \
+            --passphrase-file "$PASSPHRASE_FILE" \
+            --output "$ENCRYPTED" "$ARCHIVE"
+
+          test -s "$ENCRYPTED"
+          sha256sum "$ENCRYPTED" > "$WORKDIR/SHA256SUMS"
+          cat > "$WORKDIR/backup-manifest.txt" <<EOF
+          project=ALQASEMY-TRADER
+          created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          format=PostgreSQL custom archive, encrypted with age passphrase mode
+          contents=database schemas and table data included by pg_dump
+          validation=pg_restore --list succeeded before encryption
+          storage_objects=not included; Supabase Storage object files require a separate export
+          restore_note=restore only into an isolated PostgreSQL/Supabase target after reviewing extensions and roles
+          EOF
+
+          cp "$ENCRYPTED" "$GITHUB_WORKSPACE/alqasemy-trader-db-backup.dump.age"
+          cp "$WORKDIR/SHA256SUMS" "$GITHUB_WORKSPACE/SHA256SUMS"
+          cp "$WORKDIR/backup-manifest.txt" "$GITHUB_WORKSPACE/backup-manifest.txt"
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alqasemy-trader-supabase-backup-${{ github.run_id }}
+          path: |
+            alqasemy-trader-db-backup.dump.age
+            SHA256SUMS
+            backup-manifest.txt
+          if-no-files-found: error
+          retention-days: 90
