@@ -18,7 +18,6 @@ from app.indicators.atr import calculate_atr
 from app.services.consensus_engine import REQUIRED_LAYERS
 from app.services.historical_backtest import _as_candles, validate_closed_bars
 from app.services.market_structure_engine import MarketStructureEngine
-from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 from app.services.signal_decision import evaluate_signal_decision
 from app.services.strategy_context import apply_closed_candle_strategy_context
@@ -76,8 +75,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
     h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
 
-    quant = QuantAnalyzer()
-    structure_engine = MarketStructureEngine(quant)
+    structure_engine = MarketStructureEngine()
     rows: list[dict] = []
     skip_counts = Counter()
     layer_holds = Counter()
@@ -112,7 +110,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         candles_m5 = _as_candles(window_m5)
         candles_m15 = _as_candles(closed_m15)
         candles_h1 = _as_candles(closed_h1)
-        quant_report = quant.analyze_single_asset([float(x) for x in window_m5["close"]])
+        # Quant regime is advisory only in v2 and is deliberately not recomputed
+        # for every historical bar; it cannot veto a selected playbook.
+        quant_report = {"status": "advisory_not_computed", "market_regime": "NOT_COMPUTED", "suggested_signal": "HOLD"}
         structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
         spread_raw = (
             (float(current["ask_open"]) - float(current["bid_open"])) / quote_point
