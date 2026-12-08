@@ -202,8 +202,8 @@ BEGIN
  THEN RAISE EXCEPTION 'Position management command rows cannot be mapped to a broker/server account'; END IF;
 END $$;
 ALTER TABLE public.position_management_commands ALTER COLUMN account_id SET NOT NULL;
-ALTER TABLE public.position_management_commands ALTER COLUMN broker_key SET NOT NULL;
-ALTER TABLE public.position_management_commands ALTER COLUMN server_key SET NOT NULL;
+-- account_id is authoritative; broker/server are denormalized hints and remain nullable
+-- for compatibility with command writers that resolve the broker through account_id.
 ALTER TABLE public.position_tp_extensions DROP CONSTRAINT IF EXISTS uq_position_tp_extension_event;
 ALTER TABLE public.position_tp_extensions ADD CONSTRAINT uq_position_tp_extension_event
  UNIQUE(account_id,ea_id,position_identifier,tp_extension_count,new_tp);
