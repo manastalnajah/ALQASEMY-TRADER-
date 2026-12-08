@@ -306,8 +306,17 @@ class SmartPositionManager:
         sl = self._safe_float(position.sl)
         tp = self._safe_float(position.tp)
         profit = self._safe_float(position.profit)
-        contract_spec = (await self.db.execute(text("SELECT ss.tick_size, COALESCE(ss.tick_value_loss, ss.tick_value) AS tick_value_loss, ss.commission_per_lot FROM symbol_specs ss JOIN trading_accounts ta ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key WHERE ta.id=:aid AND ss.symbol=:sym LIMIT 1"), {"aid": str(position.account_id), "sym": symbol})).mappings().first()
-        if not contract_spec or float(contract_spec["tick_size"] or 0) <= 0 or float(contract_spec["tick_value_loss"] or 0) <= 0:
+        contract_spec = (await self.db.execute(text("""
+            SELECT ss.tick_size, COALESCE(ss.tick_value_loss, ss.tick_value) AS tick_value_loss,
+                   ss.commission_per_lot, ss.point, ss.digits, ta.broker_key, ta.server_key
+            FROM symbol_specs ss
+            JOIN trading_accounts ta ON ta.broker_key=ss.broker_key AND ta.server_key=ss.server_key
+            WHERE ta.id=:aid AND ss.symbol=:sym LIMIT 1
+        """), {"aid": str(position.account_id), "sym": symbol})).mappings().first()
+        if (not contract_spec
+            or float(contract_spec["tick_size"] or 0) <= 0
+            or float(contract_spec["tick_value_loss"] or 0) <= 0
+            or float(contract_spec["point"] or 0) <= 0):
             logger.warning("Missing broker contract specification; position protection skipped for %s", symbol)
             return "skipped"
 
@@ -402,6 +411,13 @@ class SmartPositionManager:
             )
 
         # 6.2 حساب المقترح لـ SL (Break-Even, Profit Lock, Trailing)
+        feed_key = f"{contract_spec['broker_key']}:{contract_spec['server_key']}"
+        atr_timeframe = str(settings.get("atr_timeframe") or "M15")
+        atr_period = max(2, int(settings.get("atr_period") or 14))
+        atr_distance = await self._fetch_atr_distance(
+            feed_key=feed_key, symbol=symbol, timeframe=atr_timeframe, period=atr_period,
+        )
+
         proposed_sl = self._calculate_proposed_sl(
             side=side,
             entry=entry,
@@ -413,6 +429,7 @@ class SmartPositionManager:
             settings=settings,
             current_sl=sl,
             contract_spec=contract_spec,
+            atr_distance=atr_distance,
         )
 
         # 6.3 TP Progress Protection
@@ -500,6 +517,20 @@ class SmartPositionManager:
     # قواعد الحماية
     # ============================================================
 
+    async def _fetch_atr_distance(
+        self, *, feed_key: str, symbol: str, timeframe: str, period: int,
+    ) -> Optional[float]:
+        """Calculate ATR from closed bars belonging to this exact broker feed."""
+        result = await self.db.execute(text("""
+            SELECT high, low, close FROM candles
+            WHERE feed_key=:feed_key AND symbol_name=:symbol
+              AND timeframe=:timeframe AND is_closed=true
+            ORDER BY open_time DESC LIMIT :limit
+        """), {"feed_key":feed_key,"symbol":symbol,"timeframe":timeframe,"limit":period+1})
+        bars = list(result.mappings().all())
+        bars.reverse()
+        return self._calculate_atr_distance(bars, period)
+
     def _check_giveback(
         self,
         *,
@@ -545,6 +576,7 @@ class SmartPositionManager:
         volume: float,
         symbol: str,
         contract_spec,
+        atr_distance: Optional[float],
         settings: dict,
         current_sl: float,
     ) -> Optional[float]:
@@ -586,7 +618,6 @@ class SmartPositionManager:
         # 3. ATR Trailing
         # --------------------------------------------------------
         if current_r >= settings["trailing_start_r"]:
-            atr_distance = self._calculate_atr_distance(symbol, settings)
             if atr_distance is not None and atr_distance > 0:
                 if side == "BUY":
                     trailing_sl = current_price - atr_distance
@@ -787,22 +818,20 @@ class SmartPositionManager:
         return entry + distance if side == "BUY" else entry - distance
 
     @staticmethod
-    def _calculate_atr_distance(
-        symbol: str,
-        settings: dict,
-    ) -> Optional[float]:
-        """
-        حساب مسافة ATR.
-
-        ملاحظة: للحصول على ATR حقيقي، يجب جلب آخر شمعة
-        من قاعدة البيانات. النسخة الحالية تستخدم تقديرًا.
-        """
-        # TODO: جلب ATR من قاعدة البيانات
-        # للنسخة الحالية، نستخدم قيمًا تقديرية:
-        if "XAU" in symbol.upper():
-            return 3.0  # 3$ للذهب
-        else:
-            return 0.0020  # 20 pip لليورو
+    def _calculate_atr_distance(bars: list, period: int) -> Optional[float]:
+        """Simple ATR in price units from chronologically ordered closed bars."""
+        if period <= 0 or len(bars) < period + 1:
+            return None
+        true_ranges = []
+        previous_close = float(bars[0]["close"])
+        for bar in bars[1:]:
+            high, low, close = float(bar["high"]), float(bar["low"]), float(bar["close"])
+            true_ranges.append(max(high-low, abs(high-previous_close), abs(low-previous_close)))
+            previous_close = close
+        if len(true_ranges) < period:
+            return None
+        value = sum(true_ranges[-period:]) / period
+        return value if value > 0 else None
 
     @staticmethod
     def _most_protective(
