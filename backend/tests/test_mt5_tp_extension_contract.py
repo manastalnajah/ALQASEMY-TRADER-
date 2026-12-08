@@ -11,8 +11,11 @@ class _Result:
     def __init__(self, row):
         self._row = row
 
+    def mappings(self):
+        return self
+
     def first(self):
-        return self._row
+        return {"id": "00000000-0000-0000-0000-000000000001"} if self._row else None
 
 
 class _FakeDB:
@@ -39,6 +42,8 @@ class _FakeDB:
 def _payload():
     return mt5_router.TPExtensionReport(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         ea_id="ci-ea",
         magic=987,
         position_identifier=7654321,

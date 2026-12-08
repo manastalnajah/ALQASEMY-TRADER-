@@ -5,13 +5,15 @@ from app.domain.schemas import (
 
 
 def test_positions_sync_defaults_to_full_account_snapshot():
-    request = PositionsSyncRequest(account_number=123456, positions=[])
+    request = PositionsSyncRequest(account_number=123456, broker="Broker CI", server="Demo-Server", positions=[])
     assert request.sync_scope == "ALL_ACCOUNT_POSITIONS"
 
 
 def test_positions_sync_accepts_magic_scoped_snapshot():
     request = PositionsSyncRequest(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         magic=987,
         sync_scope="EA_POSITIONS_ONLY",
         positions=[],
@@ -21,7 +23,7 @@ def test_positions_sync_accepts_magic_scoped_snapshot():
 
 
 def test_pending_orders_sync_defaults_to_full_account_snapshot():
-    request = PendingOrdersSyncRequest(account_number=123456, orders=[])
+    request = PendingOrdersSyncRequest(account_number=123456, broker="Broker CI", server="Demo-Server", orders=[])
     assert request.sync_scope == "ALL_ACCOUNT_POSITIONS"
 
 
@@ -82,6 +84,8 @@ def test_position_snapshot_cleanup_is_limited_to_account_and_magic(monkeypatch):
 
     class Result:
         rowcount = 1
+        def mappings(self): return self
+        def first(self): return {"id": "00000000-0000-0000-0000-000000000001"}
 
     class FakeDB:
         def __init__(self):
@@ -101,6 +105,8 @@ def test_position_snapshot_cleanup_is_limited_to_account_and_magic(monkeypatch):
     db = FakeDB()
     request = PositionsSyncRequest(
         account_number=123456,
+        broker="Broker CI",
+        server="Demo-Server",
         ea_id="ci-ea",
         magic=987,
         sync_scope="EA_POSITIONS_ONLY",
@@ -126,17 +132,17 @@ def test_position_snapshot_cleanup_is_limited_to_account_and_magic(monkeypatch):
 
     assert result == {"status": "success", "count": 1}
     assert db.committed is True
-    upsert_params = db.calls[0][1]
+    upsert_params = db.calls[1][1]
     assert upsert_params["account_number"] == 123456
     assert upsert_params["identifier"] == 8001
     assert upsert_params["magic"] == 987
     assert upsert_params["curr_p"] == 1.2750
 
-    delete_sql, delete_params = db.calls[1]
+    delete_sql, delete_params = db.calls[2]
     assert "DELETE FROM open_positions" in delete_sql
-    assert "account_number = :acc" in delete_sql
+    assert "account_id = :account_id" in delete_sql
     assert "AND magic = :magic" in delete_sql
-    assert delete_params["acc"] == 123456
+    assert delete_params["account_id"] == "00000000-0000-0000-0000-000000000001"
     assert delete_params["magic"] == 987
     assert delete_params["tickets"] == [7001]
 
@@ -157,7 +163,11 @@ def test_pending_order_snapshot_rejects_magic_outside_ea_scope(monkeypatch):
 
         async def execute(self, statement, params=None):
             self.calls.append((str(statement), params or {}))
-            return type("Result", (), {"rowcount": 1})()
+            return type("Result", (), {
+                "rowcount": 1,
+                "mappings": lambda self: self,
+                "first": lambda self: {"id": "00000000-0000-0000-0000-000000000001"},
+            })()
 
         async def commit(self):
             raise AssertionError("mismatched magic must not commit")
@@ -192,4 +202,5 @@ def test_pending_order_snapshot_rejects_magic_outside_ea_scope(monkeypatch):
 
     assert exc.value.status_code == 400
     assert db.rolled_back is True
-    assert db.calls == []
+    assert len(db.calls) == 1
+    assert "SELECT id FROM trading_accounts" in db.calls[0][0]
