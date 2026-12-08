@@ -64,10 +64,10 @@ jobs:
           test -s "$WORKDIR/archive-toc.txt"
 
           echo "Encrypting backup before it leaves the runner..."
-          age --passphrase --encrypt \
+          gpg --batch --yes --pinentry-mode loopback \
             --passphrase-file "$PASSPHRASE_FILE" \
+            --symmetric --cipher-algo AES256 \
             --output "$ENCRYPTED" "$ARCHIVE"
-
           test -s "$ENCRYPTED"
           sha256sum "$ENCRYPTED" > "$WORKDIR/SHA256SUMS"
           cat > "$WORKDIR/backup-manifest.txt" <<EOF
@@ -89,7 +89,7 @@ jobs:
         with:
           name: alqasemy-trader-supabase-backup-${{ github.run_id }}
           path: |
-            alqasemy-trader-db-backup.dump.age
+            alqasemy-trader-db-backup.dump.gpg
             SHA256SUMS
             backup-manifest.txt
           if-no-files-found: error
