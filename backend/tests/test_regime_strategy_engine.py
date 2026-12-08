@@ -177,3 +177,11 @@ def test_disabling_golden_does_not_allow_a_trend_entry():
     result = _evaluate(_trend_market(), settings=settings)
     assert not result["approved"]
     assert result["reason"] == "market_regime_not_suitable_for_enabled_playbooks"
+
+
+def test_range_playbook_rejects_a_strong_m15_directional_trend():
+    market = _range_market()
+    market["candles_m15"] = _trend_bars(100, 1.10, 0.00015)
+    result = _evaluate(market, settings=_settings("rsi_reversion"))
+    assert not result["approved"]
+    assert result["reason"] == "market_regime_not_suitable_for_enabled_playbooks"
