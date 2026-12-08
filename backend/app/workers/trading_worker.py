@@ -206,21 +206,7 @@ async def _analyze_symbol_feed(
     latest = entry_candles[-1]
 
     # --------------------------------------------------------
-    # 4. مواصفات الرمز
-    # --------------------------------------------------------
-    try:
-        spec = await load_contract_spec(
-            db, symbol, broker_key=broker_key, server_key=server_key,
-        )
-    except ValueError as exc:
-        system_logger.warning("🛑 %s: broker contract unavailable; trading blocked: %s",symbol,exc)
-        return
-
-    tick_size_val = float(spec.tick_size)
-    tick_value_val = float(spec.tick_value_loss or spec.tick_value)
-
-    # --------------------------------------------------------
-    # 5. بناء market_data
+    # 4. Build feed-level signals; contract valuation is account-specific.
     # --------------------------------------------------------
     market = {
         "symbol": symbol,
@@ -256,33 +242,35 @@ async def _analyze_symbol_feed(
         "atr": _get_last_val(atr),
         "ma_14": _get_last_val(ma14),
         "ma_14_prev": _get_last_val(ma14_prev),
-        "point": float(spec.point),
-        "tick_size": tick_size_val,
-        "tick_value": tick_value_val,
-        "tick_value_loss": spec.tick_value_loss,
-        "tick_value_profit": spec.tick_value_profit,
-        "account_currency": spec.account_currency,
-        "digits": int(spec.digits),
-        "contract_size": float(spec.contract_size),
-        "volume_min": float(spec.volume_min),
-        "volume_max": float(spec.volume_max),
-        "volume_step": float(spec.volume_step),
-        "stops_level_points": int(spec.stops_level_points),
-        "freeze_level_points": int(spec.freeze_level_points),
-        "profit_currency": spec.profit_currency,
-        "margin_currency": spec.margin_currency,
-        "commission_per_lot": float(spec.commission_per_lot or 0),
-        "swap_long": float(spec.swap_long or 0),
-        "swap_short": float(spec.swap_short or 0),
     }
 
     # --------------------------------------------------------
     # 6. لكل حساب نشط
     # --------------------------------------------------------
     for account in active_accounts:
+        account_id = str(account["id"])
+        try:
+            spec = await load_contract_spec(db, symbol, account_id=account_id)
+        except ValueError as exc:
+            system_logger.warning("🛑 %s account %s: contract valuation unavailable: %s",
+                                  symbol, account_id, exc)
+            continue
         market_for_account = market.copy()
+        market_for_account.update({
+            "point":float(spec.point),"tick_size":float(spec.tick_size),
+            "tick_value":float(spec.tick_value_loss or spec.tick_value),
+            "tick_value_loss":spec.tick_value_loss,"tick_value_profit":spec.tick_value_profit,
+            "account_currency":spec.account_currency,"digits":int(spec.digits),
+            "contract_size":float(spec.contract_size),"volume_min":float(spec.volume_min),
+            "volume_max":float(spec.volume_max),"volume_step":float(spec.volume_step),
+            "stops_level_points":int(spec.stops_level_points),
+            "freeze_level_points":int(spec.freeze_level_points),
+            "profit_currency":spec.profit_currency,"margin_currency":spec.margin_currency,
+            "commission_per_lot":float(spec.commission_per_lot or 0),
+            "swap_long":float(spec.swap_long or 0),"swap_short":float(spec.swap_short or 0),
+        })
         market_for_account["ea_id"] = str(account["ea_id"] or "")
-        market_for_account["account_id"] = str(account["id"])
+        market_for_account["account_id"] = account_id
         market_for_account["account_number"] = int(account["account_number"])
 
         # ✅ جديد: رأس المال لكل حساب
