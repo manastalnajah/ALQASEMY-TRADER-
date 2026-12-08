@@ -218,6 +218,7 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
                 "layer_votes": {vote.layer: vote.direction for vote in votes},
                 "strategy_votes": decision["strategy_votes"],
                 "decision_stage": decision["stage"],
+                "strategy_diagnostics": decision.get("diagnostics", {}),
             }
             return payload
 
@@ -228,7 +229,7 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
             {},
         )
         execution_order_type = named_consensus.order_type or final_decision
-        executed_strategy = "consensus_v1+" + "+".join(active_names)
+        executed_strategy = "strategy_engine_v2+" + "+".join(active_names)
 
         # ==================================================
         # 🎯 مرحلة بناء الأمر وإرساله
@@ -264,7 +265,7 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         created = await trade_service.process_new_command(db=db, command=command, account_id=account_id, enforce_risk=True)
 
         system_logger.info(f"🚀 EXECUTION SENT: {final_decision} {symbol} | Lot: {calculated_lot_size} | Entry: {entry}")
-        return {"status": "success", "decision": final_decision, "symbol": symbol, "command_id": str(created.id), "lot_size": created.lot_size}
+        return {"status": "success", "decision": final_decision, "symbol": symbol, "command_id": str(created.id), "lot_size": created.lot_size, "strategy_diagnostics": decision.get("diagnostics", {})}
 
     except Exception as exc:
         system_logger.error(f"❌ Error in evaluator for {symbol}: {exc}")
