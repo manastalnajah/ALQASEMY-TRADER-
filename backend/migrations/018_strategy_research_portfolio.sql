@@ -167,4 +167,15 @@ REVOKE ALL PRIVILEGES ON TABLE
     strategy_research_runs,
     portfolio_research_runs,
     strategy_promotion_approvals
-FROM PUBLIC, anon, authenticated;
+FROM PUBLIC;
+
+DO $
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE strategy_research_runs, portfolio_research_runs, strategy_promotion_approvals FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE strategy_research_runs, portfolio_research_runs, strategy_promotion_approvals FROM authenticated';
+    END IF;
+END;
+$;
