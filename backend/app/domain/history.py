@@ -16,6 +16,8 @@ class HistoryDeal(BaseModel):
     profit: float
     commission: float
     swap: float
+    # True only when entry-side charges were found and allocated by the EA.
+    commission_complete: bool = False
     comment: Optional[str] = ""
     magic: Optional[int] = None
     command_id: Optional[str] = None
