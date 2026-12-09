@@ -360,6 +360,9 @@ async def run_symbol_historical_report(
     specs = asdict(contract)
     if not contract.commission_known:
         raise ValueError("historical research blocked: broker round-turn commission is unknown")
+    supplied_commission=float(costs["commission_per_lot_round_turn"])
+    if abs(supplied_commission-float(contract.commission_per_lot)) > max(1e-8, abs(float(contract.commission_per_lot))*1e-6):
+        raise ValueError("historical research blocked: CLI commission does not match the confirmed account round-turn commission profile")
     if not contract.margin_known or contract.margin_per_lot <= 0:
         raise ValueError("historical research blocked: broker margin-per-lot specification is unknown")
     if contract.swap_long != 0 or contract.swap_short != 0:
@@ -391,7 +394,7 @@ async def run_symbol_historical_report(
         volume_min=float(specs["volume_min"]), volume_max=float(specs["volume_max"]),
         volume_step=float(specs["volume_step"]), max_volume=float(specs["volume_max"]),
         spread=float(costs["spread_price"]), slippage=float(costs["slippage_price"]),
-        commission_per_lot_round_turn=float(costs["commission_per_lot_round_turn"]),
+        commission_per_lot_round_turn=float(specs["commission_per_lot"]),
         daily_loss_limit_pct=daily_loss_limit_pct,
         max_drawdown_pct=max_drawdown_pct,
         symbol=symbol, broker_key=broker_key, server_key=server_key, feed_key=feed_key,

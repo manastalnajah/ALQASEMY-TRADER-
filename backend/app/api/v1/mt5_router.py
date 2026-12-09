@@ -1030,7 +1030,7 @@ async def sync_symbol_specs(
             tick_value_loss=float(s.get("tick_value_loss") or tick_value)
             tick_value_profit=float(s.get("tick_value_profit") or tick_value)
             existing_commission=(await db.execute(text("""
-                SELECT commission_per_lot,commission_known,commission_source
+                SELECT commission_per_lot,commission_known,commission_source,server_timezone
                 FROM account_symbol_valuations
                 WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
             """),{"account_id":account_id,"symbol":symbol})).first()
@@ -1047,6 +1047,8 @@ async def sync_symbol_specs(
             swap_mode=s.get("swap_mode")
             rollover_day=s.get("swap_rollover3days")
             server_timezone=str(s.get("server_timezone") or "").strip()
+            if not server_timezone and existing_commission:
+                server_timezone=str(existing_commission[3] or "").strip()
             margin_per_lot=float(s.get("margin_per_lot") or 0.0)
             margin_known=s.get("margin_known") is True and margin_per_lot > 0
             if swap_mode is not None and not 0 <= int(swap_mode) <= 7:

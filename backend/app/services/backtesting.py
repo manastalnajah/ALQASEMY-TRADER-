@@ -228,7 +228,9 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                 gross=move/c.tick_size*c.tick_value*pos["volume"]
                 commission=c.commission_per_lot_round_turn*pos["volume"]
                 swap=float(pos.get("swap", 0.0))
-                net=gross-commission+swap; equity+=net
+                net=gross-commission+swap
+                # Swap was posted to equity on each rollover; do not post it twice at close.
+                equity+=gross-commission
                 trades.append({**pos,"exit_time":stamp,"exit_price":fill,"exit_reason":reason,
                   "gross_pnl":gross,"commission":commission,"swap":swap,"net_pnl":net,"equity_after":equity})
                 margin_used=max(0.0, margin_used-float(pos.get("margin_used", 0.0)))

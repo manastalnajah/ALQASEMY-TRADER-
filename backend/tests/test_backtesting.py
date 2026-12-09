@@ -135,3 +135,27 @@ def test_invalid_capital_protection_thresholds_are_rejected():
     bars = make_bars([(100,101,99,100), (100,101,99,100)])
     with pytest.raises(ValueError, match="daily loss"):
         run_backtest(bars, [None,None], cfg(daily_loss_limit_pct=0))
+
+
+def test_deposit_currency_swap_is_charged_once_and_triple_rollover_applies():
+    bars = [
+        {"time":"2026-01-05T20:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-05T21:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-06T00:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-06T01:00:00Z","open":100,"high":101,"low":99,"close":100},
+    ]
+    signals = [{"direction":"BUY","stop_distance":1,"target_distance":20},None,None,None]
+    result = run_backtest(
+        bars, signals,
+        cfg(
+            risk_pct=1, tick_size=0.01, tick_value=1, volume_min=0.01,
+            volume_max=1, volume_step=0.01, max_volume=1,
+            account_currency="USD", swap_long=-2, swap_short=-1,
+            swap_mode=3, swap_rollover3days=1, server_timezone="UTC",
+        ),
+    )
+    trade = result.trades[0]
+    assert trade["volume"] == pytest.approx(1.0)
+    assert trade["swap"] == pytest.approx(-6.0)
+    assert trade["net_pnl"] == pytest.approx(-6.0)
+    assert result.final_balance == pytest.approx(9994.0)
