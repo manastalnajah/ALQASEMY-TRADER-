@@ -118,9 +118,10 @@ def test_research_candidates_fail_closed_when_spread_exceeds_limit(strategy):
     stamp = datetime(2025, 6, 2, 12, 0, tzinfo=timezone.utc)
     identity = _identity("EURUSD", stamp)
     market = _market("EURUSD", stamp, spread_points=100)
+    bars = [_bar(stamp - timedelta(minutes=5*(119-i))) for i in range(120)]
     result = strategy.evaluate(
         identity, RegimeAssessment(identity, Regime.RANGING, .8, {}, "test"),
-        market, [], [], [],
+        market, [], [], bars,
     )
     assert result is None
 
