@@ -20,6 +20,10 @@ from datetime import datetime
 from pathlib import Path
 
 from app.services.historical_backtest import run_symbol_historical_report
+from app.services.portfolio_research import build_portfolio_research_report
+from app.services.research_artifact_store import (
+    persist_symbol_research_reports, persist_portfolio_research_report,
+)
 
 
 def _utc_datetime(value: str) -> datetime:
@@ -94,6 +98,7 @@ async def main():
             symbol_costs[key] = value
     from database import AsyncSessionLocal
     failures = []
+    symbol_reports = {}
     async with AsyncSessionLocal() as db:
         for symbol in args.symbols:
             try:
@@ -115,11 +120,35 @@ async def main():
                     json.dumps(_json_safe(report), ensure_ascii=False, indent=2, default=str),
                     encoding="utf-8",
                 )
-                print(f"[OK] {symbol}: {destination}")
+                symbol_reports[symbol] = report
+                research_ids = await persist_symbol_research_reports(
+                    db, account_id=args.account_id, broker_key=args.broker_key,
+                    server_key=args.server_key, feed_key=args.feed_key, report=report,
+                )
+                print(f"[OK] {symbol}: {destination} | strategy research artifacts={len(research_ids)}")
                 print(json.dumps(_json_safe(report["full_period"]["metrics"]), ensure_ascii=False))
             except Exception as exc:
                 failures.append((symbol, str(exc)))
                 print(f"[FAILED] {symbol}: {exc}")
+
+        if symbol_reports and not failures:
+            portfolio = build_portfolio_research_report(symbol_reports, args.initial_balance)
+            portfolio_id = await persist_portfolio_research_report(
+                db, account_id=args.account_id, broker_key=args.broker_key,
+                server_key=args.server_key, feed_key=args.feed_key, report=portfolio,
+                period_start=args.start.isoformat(), period_end=args.end.isoformat(),
+            )
+            portfolio_path = output_dir / (
+                f"{args.broker_key}_{args.server_key}_{args.feed_key}_PORTFOLIO_M5_"
+                f"{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
+            )
+            portfolio_path.write_text(
+                json.dumps(_json_safe({**portfolio, "research_artifact_id": portfolio_id}),
+                           ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
+            print(f"[OK] PORTFOLIO: {portfolio_path} | artifact={portfolio_id}")
+        await db.commit()
     if failures:
         for symbol, reason in failures:
             print(f"[REPORT ERROR] {symbol}: {reason}")
