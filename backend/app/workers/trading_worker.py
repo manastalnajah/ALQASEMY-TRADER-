@@ -305,6 +305,7 @@ async def _analyze_symbol_feed(
             "account_currency":spec.account_currency,"digits":int(spec.digits),
             "contract_size":float(spec.contract_size),"volume_min":float(spec.volume_min),
             "volume_max":float(spec.volume_max),"volume_step":float(spec.volume_step),
+            "max_symbol_exposure_lots":float(config.max_symbol_exposure_lots),
             "stops_level_points":int(spec.stops_level_points),
             "freeze_level_points":int(spec.freeze_level_points),
             "profit_currency":spec.profit_currency,"margin_currency":spec.margin_currency,
