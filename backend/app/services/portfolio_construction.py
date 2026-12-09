@@ -10,11 +10,18 @@ from app.services.contract_risk import calculate_volume_by_risk
 
 def _currency_pair(symbol: str) -> tuple[str, str] | None:
     # Accept common broker suffix/prefix variants such as EURUSD.a or mEURUSD.
-    match = re.search(r"[A-Z]{6}", str(symbol).upper())
-    if not match:
-        return None
-    code = match.group(0)
-    return code[:3], code[3:6]
+    currency_codes = {
+        "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZ", "NZD",
+        "NOK", "SEK", "DKK", "PLN", "CZK", "HUF", "TRY", "MXN", "ZAR",
+        "SGD", "HKD", "CNH", "CNY", "XAU", "XAG",
+    }
+    runs = re.findall(r"[A-Z]+", str(symbol).upper())
+    for run in runs:
+        for index in range(max(0, len(run) - 5)):
+            code = run[index:index + 6]
+            if code[:3] in currency_codes and code[3:] in currency_codes:
+                return code[:3], code[3:]
+    return None
 
 
 def construct_account_portfolio(
@@ -132,8 +139,8 @@ def construct_account_portfolio(
         if volume < volume_min:
             rejected.append({"symbol": symbol, "reason": "commission_adjusted_risk_below_minimum_lot"})
             continue
-        cash_risk = loss_per_lot * volume
-        risk_pct = cash_risk / equity * 100.0
+        cash_risk = round(loss_per_lot * volume, 8)
+        risk_pct = min(risk_per_trade_pct, cash_risk / equity * 100.0)
         if total_risk_pct + risk_pct > max_portfolio_risk_pct + 1e-9:
             return {
                 "approved": False, "accepted": [],
