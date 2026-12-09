@@ -46,7 +46,9 @@ authorized.
 
 ## Validation status
 
-No pytest, historical PnL backtest, GitHub Actions workflow, Render deployment,
+The 0–100 score is a heuristic, not a probability of profit or calibrated expected
+return. Strategy confidence values remain provisional. No historical PnL backtest,
+GitHub Actions workflow, Render deployment,
 or production database migration was run as part of this change. Those are
 intentionally pending; the financial PnL runner remains blocked until the
 broker cost and financing contract is complete and verified.
