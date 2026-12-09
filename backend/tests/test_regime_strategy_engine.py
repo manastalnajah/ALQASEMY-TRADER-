@@ -169,3 +169,10 @@ def test_existing_unknown_position_risk_blocks_all_new_candidates():
     )
     assert result["approved"] is False
     assert result["reason"] == "existing_position_risk_unknown"
+
+
+def test_account_portfolio_recognizes_broker_suffix_fx_symbols():
+    from app.services.portfolio_construction import _currency_pair
+
+    assert _currency_pair("EURUSD.a") == ("EUR", "USD")
+    assert _currency_pair("mGBPUSD") == ("GBP", "USD")
