@@ -355,6 +355,8 @@ async def run_symbol_historical_report(
         rows[tf] = result.mappings().all()
     data_source = resolve_historical_data_source(rows)
     contract = await load_contract_spec(db, symbol, account_id=account_id)
+    if data_source.startswith("MT5") and data_source != f"MT5_TZ:{contract.server_timezone}":
+        raise ValueError("historical research blocked: MT5 candles were not normalized from broker-local time using the configured IANA timezone; resynchronize/import corrected candles")
     if contract.broker_key != broker_key or contract.server_key != server_key:
         raise ValueError("account UUID does not match requested broker/server profile")
     specs = asdict(contract)

@@ -406,6 +406,17 @@ async def process_candles_background_task(
 ):
     async with AsyncSessionLocal() as db:
         try:
+            from datetime import timezone
+            from zoneinfo import ZoneInfo
+            for candle in req.candles:
+                if candle.open_time.tzinfo is None:
+                    if not req.server_timezone:
+                        raise ValueError("naive broker-local candle timestamp requires server_timezone")
+                    candle.open_time = candle.open_time.replace(
+                        tzinfo=ZoneInfo(req.server_timezone)
+                    ).astimezone(timezone.utc)
+                else:
+                    candle.open_time = candle.open_time.astimezone(timezone.utc)
             previous_latest_time=None
             if req.timeframe.upper()==config.entry_timeframe.upper():
                 row=(await db.execute(text("""
@@ -415,7 +426,8 @@ async def process_candles_background_task(
                 previous_latest_time=row["latest"] if row else None
             params=[{"feed_key":feed_key,"sym":req.symbol,"tf":req.timeframe,
                 "ot":c.open_time,"o":c.open,"h":c.high,"l":c.low,"c":c.close,
-                "v":c.volume,"ic":getattr(c,"is_closed",True),"ds":"MT5"} for c in req.candles]
+                "v":c.volume,"ic":getattr(c,"is_closed",True),
+                "ds":(f"MT5_TZ:{req.server_timezone}" if req.server_timezone else "MT5_LEGACY_OFFSET")} for c in req.candles]
             for i in range(0,len(params),100):
                 await db.execute(text("""
                     INSERT INTO candles(feed_key,symbol_name,timeframe,open_time,open,high,low,close,

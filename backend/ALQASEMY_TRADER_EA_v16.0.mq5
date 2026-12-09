@@ -644,6 +644,14 @@ string IsoTime(datetime broker_time)
                        d.year, d.mon, d.day, d.hour, d.min, d.sec);
 }
 
+string BrokerLocalIsoTime(datetime broker_time)
+{
+   MqlDateTime d;
+   TimeToStruct(broker_time, d);
+   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02d",
+                       d.year, d.mon, d.day, d.hour, d.min, d.sec);
+}
+
 string TimeframeName(ENUM_TIMEFRAMES timeframe)
 {
    string tf = EnumToString(timeframe);
@@ -1923,7 +1931,8 @@ string BuildCandleArray(string symbol, ENUM_TIMEFRAMES timeframe,
          "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"open_time\":\"%s\","
          "\"open\":%s,\"high\":%s,\"low\":%s,\"close\":%s,\"volume\":%I64d,"
          "\"is_closed\":%s}",
-         EscapeJson(canonical), EscapeJson(tf), IsoTime(rates[i].time),
+         EscapeJson(canonical), EscapeJson(tf),
+         (BrokerServerTimeZone!="" ? BrokerLocalIsoTime(rates[i].time) : IsoTime(rates[i].time)),
          DoubleToString(rates[i].open,  digits),
          DoubleToString(rates[i].high,  digits),
          DoubleToString(rates[i].low,   digits),
@@ -1955,10 +1964,10 @@ bool SyncTimeframe(string symbol, ENUM_TIMEFRAMES timeframe)
 
       string body = StringFormat(
          "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
-         "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
+         "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\",\"server_timezone\":\"%s\"}",
          (long)AccountInfoInteger(ACCOUNT_LOGIN),EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
          EscapeJson(AccountInfoString(ACCOUNT_SERVER)),EscapeJson(Canonical(symbol)),
-         EscapeJson(TimeframeName(timeframe)),candles,EscapeJson(EAId)
+         EscapeJson(TimeframeName(timeframe)),candles,EscapeJson(EAId),EscapeJson(BrokerServerTimeZone)
       );
 
       string out;

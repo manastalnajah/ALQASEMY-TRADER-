@@ -554,6 +554,7 @@ class CandlesSyncRequest(BaseModel):
     timeframe: str = Field(min_length=1, max_length=16)
     candles: list[CandleItem] = Field(default_factory=list)
     ea_id: str = Field(min_length=1, max_length=128)
+    server_timezone: Optional[str] = Field(default=None, max_length=64)
 
 
 # ============================================================
