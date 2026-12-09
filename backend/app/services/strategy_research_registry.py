@@ -54,6 +54,8 @@ async def load_live_strategy_promotion(
           AND COALESCE((sr.quality_checks->>'transaction_costs_included')::boolean, false)
           AND COALESCE((sr.quality_checks->>'drawdown_within_limit')::boolean, false)
           AND COALESCE((sr.quality_checks->>'stability_passed')::boolean, false)
+          AND COALESCE((sr.quality_checks->>'financing_costs_modelled')::boolean, false)
+          AND COALESCE((sr.quality_checks->>'broker_cost_profile_known')::boolean, false)
           AND COALESCE((pr.quality_checks->>'portfolio_review_passed')::boolean, false)
           AND COALESCE((pr.quality_checks->>'portfolio_approved')::boolean, false)
           AND :symbol = ANY(pr.symbols)
