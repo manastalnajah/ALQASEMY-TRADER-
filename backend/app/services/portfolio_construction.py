@@ -18,6 +18,8 @@ def construct_account_portfolio(
     max_portfolio_risk_pct: float,
     max_currency_exposure_pct: float,
     max_new_positions: int = 1,
+    existing_positions: Sequence[Mapping[str, Any]] = (),
+    existing_risk_unknown: bool = False,
 ) -> dict[str, Any]:
     """Admit a deterministic, risk-bounded set of distinct-symbol candidates.
 
@@ -47,6 +49,36 @@ def construct_account_portfolio(
     accepted = []
     currency_risk: dict[str, float] = defaultdict(float)
     total_risk_pct = 0.0
+    for position in existing_positions:
+        symbol = str(position.get("symbol") or "").upper()
+        direction = str(position.get("direction") or "").upper()
+        risk_pct = float(position.get("risk_pct") or 0.0)
+        if risk_pct < 0 or direction not in {"BUY", "SELL"}:
+            existing_risk_unknown = True
+            continue
+        total_risk_pct += risk_pct
+        pair = _currency_pair(symbol)
+        if pair:
+            base, quote = pair
+            sign = 1.0 if direction == "BUY" else -1.0
+            currency_risk[base] += sign * risk_pct
+            currency_risk[quote] -= sign * risk_pct
+    if existing_risk_unknown:
+        return {
+            "approved": False, "accepted": [],
+            "rejected": [{"reason": "existing_position_risk_unknown"}],
+            "total_planned_risk_pct": total_risk_pct,
+            "currency_exposure_pct": dict(currency_risk),
+            "reason": "existing_position_risk_unknown",
+        }
+    if total_risk_pct >= max_portfolio_risk_pct:
+        return {
+            "approved": False, "accepted": [],
+            "rejected": [{"reason": "existing_portfolio_risk_budget_exhausted"}],
+            "total_planned_risk_pct": total_risk_pct,
+            "currency_exposure_pct": dict(currency_risk),
+            "reason": "existing_portfolio_risk_budget_exhausted",
+        }
 
     for candidate in ranked:
         if len(accepted) >= max_new_positions:
