@@ -184,19 +184,25 @@ def evaluate_signal_decision(
             "candidate_score": round(candidate_score, 4),
         })
 
-    if selected is not None:
-        strategy_candidates[selected.strategy_id] = {
-            "strategy_version": selected.strategy_version,
-            "direction": selected.direction.value,
-            "confidence": selected.confidence,
-            "entry_reference": selected.entry_reference,
-            "invalidation_reference": selected.stop_reference,
-            "target_reference": selected.target_reference,
-            "regime": selected.regime.value,
-            "reason": selected.reason,
-            "evidence": dict(selected.evidence),
+    # Preserve every valid strategy candidate for independent strategy reports.
+    # The portfolio-level selection below remains a separate, single chosen signal.
+    for candidate_signal, candidate_score in candidates:
+        strategy_candidates[candidate_signal.strategy_id] = {
+            "strategy_version": candidate_signal.strategy_version,
+            "direction": candidate_signal.direction.value,
+            "confidence": candidate_signal.confidence,
+            "entry_reference": candidate_signal.entry_reference,
+            "invalidation_reference": candidate_signal.stop_reference,
+            "target_reference": candidate_signal.target_reference,
+            "regime": candidate_signal.regime.value,
+            "reason": candidate_signal.reason,
+            "evidence": dict(candidate_signal.evidence),
+            "candidate_score": round(candidate_score, 4),
+            "selected_for_portfolio": bool(selected is not None and candidate_signal.strategy_id == selected.strategy_id),
             "candidate_only": True,
         }
+
+    if selected is not None:
         results[selected.strategy_id] = {
             "decision": selected.direction.value,
             "entry_price": selected.entry_reference,
