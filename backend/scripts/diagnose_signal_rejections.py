@@ -90,6 +90,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     named_strategy_statuses = {name: Counter() for name in config.enabled_strategies}
     named_strategy_reasons = {name: Counter() for name in config.enabled_strategies}
     regime_counts = Counter()
+    regime_reason_counts = Counter()
     decision_stage_counts = Counter()
     atr_invalid = 0
 
@@ -123,7 +124,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             else None
         )
         market = {
-            "symbol": symbol, "timeframe": "M5", "candles": candles_m5,
+            "symbol": symbol, "broker_key": "dukascopy", "server_key": "repository",
+            "feed_key": f"dukascopy:repository:{symbol.lower()}",
+            "timeframe": "M5", "candles": candles_m5,
             "candles_m15": candles_m15, "candles_h1": candles_h1,
             "spread_points": spread_raw, "max_spread_points": float(config.max_spread_points),
         }
@@ -137,7 +140,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         result = decision["consensus"]
         vote_items = [_vote_dict(v) for v in votes]
         decision_stage_counts[decision["stage"]] += 1
-        regime_counts[decision.get("regime", {}).get("name", "UNKNOWN")] += 1
+        regime = decision.get("regime", {})
+        regime_counts[regime.get("name", "UNKNOWN")] += 1
+        regime_reason_counts[regime.get("reason", "unspecified")] += 1
         for name, strategy_result in decision["strategy_votes"].items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
             named_strategy_directions.setdefault(name, Counter())[direction] += 1
@@ -205,6 +210,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "named_strategy_status_counts": {k: dict(v) for k, v in named_strategy_statuses.items()},
         "named_strategy_reason_counts": {k: dict(v) for k, v in named_strategy_reasons.items()},
         "regime_counts": dict(regime_counts),
+        "regime_reason_counts": dict(regime_reason_counts),
         "decision_stage_counts": dict(decision_stage_counts),
         "invalid_atr_after_consensus": atr_invalid,
         "warmup_skips": dict(skip_counts),
