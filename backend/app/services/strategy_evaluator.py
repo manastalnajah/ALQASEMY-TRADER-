@@ -112,7 +112,7 @@ async def evaluate_and_execute_strategy(
         rows_m5 = (await db.execute(text("""
             SELECT open_time, open, high, low, close, volume 
             FROM candles WHERE feed_key=:feed_key AND symbol_name=:sym AND timeframe=:tf AND is_closed = true
-            ORDER BY open_time DESC LIMIT 250
+            ORDER BY open_time DESC LIMIT 500
         """), {"feed_key":feed_key,"sym":symbol,"tf":timeframe})).mappings().all()
         candles_list = [dict(r) for r in rows_m5][::-1]
         market_data["candles"] = candles_list
