@@ -1,22 +1,76 @@
-"""Shared regime-aware signal gate for live evaluation and historical replay.
+"Shared regime-aware, weighted signal selection for live evaluation and research replay.
 
-This stage emits alpha candidates only. It does not size risk or submit orders.
-The promotion gate intentionally denies live trading until a versioned OOS
-research record is supplied and validated for the exact symbol and feed.
+Strategies are independent playbooks, not unanimous voters. A transition regime
+may admit a candidate only when that strategy's own market evidence is adequate.
+This module emits alpha candidates only; risk sizing and execution remain separate.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
+from app.services.regime_strategy_engine import (
+    Direction, Regime, RegimeAssessment, StrategyEvaluation,
+    StrategySignal, MarketIdentity,
+)
 from app.services.regime_strategy_engine import StrategyEngine
 
 _engine = StrategyEngine()
 
 
 def enabled_strategy_names(settings: Any = None) -> tuple[str, ...]:
-    """Canonical strategy IDs; aliases from the legacy manager are not votes."""
     return ("trend_following", "mean_reversion")
+
+
+def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
+    """Evaluate both playbooks independently in mixed regimes using evidence gates.
+
+    This is deliberately not a blanket regime override: each family has its own
+    measurable eligibility conditions, and the strategy's normal entry/stop logic
+    still has to produce a valid signal.
+    """
+    evidence = dict(assessment.evidence or {})
+    er_h1 = float(evidence.get("efficiency_h1", 0.0) or 0.0)
+    er_m15 = float(evidence.get("efficiency_m15", 0.0) or 0.0)
+    trend_gap = float(evidence.get("trend_gap", 0.0) or 0.0)
+    vol_ratio = float(evidence.get("volatility_ratio", 1.0) or 1.0)
+    if vol_ratio >= 2.5 or assessment.regime in {Regime.UNKNOWN, Regime.HIGH_VOLATILITY}:
+        return []
+
+    h1 = market_data.get("candles_h1") or []
+    m15 = market_data.get("candles_m15") or []
+    m5 = market_data.get("candles") or []
+    identity = assessment.identity
+    candidates = []
+
+    # Transition-to-trend: directional efficiency and EMA separation must both
+    # be present; a merely rising/falling market is not sufficient.
+    if er_h1 >= 0.25 and er_m15 >= 0.22 and trend_gap >= 0.00020:
+        strategy = _engine.registry.get("trend_following")
+        trend_assessment = replace(
+            assessment, regime=Regime.TRENDING,
+            confidence=max(0.60, min(0.78, 0.50 + 0.25 * er_h1 + 0.15 * er_m15)),
+            reason="weighted_transition_trend_eligibility",
+        )
+        signal = strategy.evaluate(identity, trend_assessment, market_data, h1, m15, m5)
+        if signal is not None:
+            candidates.append((signal, 72.0 + 18.0 * signal.confidence + 10.0 * min(1.0, er_h1)))
+
+    # Transition-to-range: both timeframes must show subdued directional
+    # efficiency and the trend gap must remain compressed.
+    if er_h1 <= 0.30 and er_m15 <= 0.30 and trend_gap <= 0.0015:
+        strategy = _engine.registry.get("mean_reversion")
+        range_assessment = replace(
+            assessment, regime=Regime.RANGING,
+            confidence=max(0.62, min(0.76, 0.52 + (0.30 - er_h1) + (0.30 - er_m15))),
+            reason="weighted_transition_range_eligibility",
+        )
+        signal = strategy.evaluate(identity, range_assessment, market_data, h1, m15, m5)
+        if signal is not None:
+            candidates.append((signal, 70.0 + 18.0 * signal.confidence + 12.0 * max(0.0, 1.0 - er_h1 - er_m15)))
+
+    return candidates
 
 
 def evaluate_signal_decision(
@@ -29,10 +83,35 @@ def evaluate_signal_decision(
     strategy_manager: Any = None,
     settings: Any = None,
 ) -> dict:
-    """Classify one feed snapshot, select one strategy family and apply promotion."""
+    """Select the strongest eligible strategy candidate without unanimous voting."""
     decision = _engine.evaluate(market_data, snapshot_id, candle_time)
-    selected = decision.selected
+    assessment = decision.regime
+    candidates: list[tuple[StrategySignal, float]] = []
+
+    if decision.selected is not None:
+        # Normal stable-regime selection remains the preferred path.
+        candidates.append((decision.selected, 72.0 + 18.0 * decision.selected.confidence))
+
+    if assessment.regime is Regime.TRANSITION:
+        candidates.extend(_transition_candidates(market_data, assessment))
+
+    # A strategy disagreement is not a blanket veto. Rank independent candidates;
+    # only near-equal opposite-direction candidates remain ambiguous.
+    candidates.sort(key=lambda item: item[1], reverse=True)
+    selected = candidates[0][0] if candidates else None
+    arbitration = "single_or_top_weighted_candidate"
+    if len(candidates) > 1:
+        first, second = candidates[0], candidates[1]
+        if first[0].direction != second[0].direction and first[1] - second[1] < 8.0:
+            selected = None
+            arbitration = "opposite_candidates_with_insufficient_score_margin"
+        elif first[0].direction != second[0].direction:
+            arbitration = "higher_weighted_candidate_selected_over_opposing_candidate"
+        else:
+            arbitration = "same_direction_candidates_ranked_by_quality"
+
     results = {}
+    strategy_candidates = {}
     strategy_votes = {}
     for evaluation in decision.evaluations:
         strategy_votes[evaluation.spec.strategy_id] = {
@@ -40,26 +119,22 @@ def evaluate_signal_decision(
             "reason": evaluation.reason,
             "version": evaluation.spec.version,
             "family": evaluation.spec.family,
-            "regime": decision.regime.regime.value,
+            "regime": assessment.regime.value,
         }
-    strategy_candidates = {}
-    for evaluation in decision.evaluations:
-        signal = evaluation.signal
-        if signal is not None:
-            strategy_candidates[evaluation.spec.strategy_id] = {
-                "strategy_version": signal.strategy_version,
-                "direction": signal.direction.value,
-                "confidence": signal.confidence,
-                "entry_reference": signal.entry_reference,
-                "invalidation_reference": signal.stop_reference,
-                "target_reference": signal.target_reference,
-                "regime": signal.regime.value,
-                "reason": signal.reason,
-                "evidence": dict(signal.evidence),
-                "candidate_only": True,
-            }
+
     if selected is not None:
-        # SL/TP geometry remains the responsibility of the central risk layer.
+        strategy_candidates[selected.strategy_id] = {
+            "strategy_version": selected.strategy_version,
+            "direction": selected.direction.value,
+            "confidence": selected.confidence,
+            "entry_reference": selected.entry_reference,
+            "invalidation_reference": selected.stop_reference,
+            "target_reference": selected.target_reference,
+            "regime": selected.regime.value,
+            "reason": selected.reason,
+            "evidence": dict(selected.evidence),
+            "candidate_only": True,
+        }
         results[selected.strategy_id] = {
             "decision": selected.direction.value,
             "entry_price": selected.entry_reference,
@@ -71,27 +146,28 @@ def evaluate_signal_decision(
             "invalidation_reference": selected.stop_reference,
             "alpha_target_reference": selected.target_reference,
         }
+
+    approved = selected is not None
+    direction = selected.direction.value if selected else "HOLD"
+    reason = (
+        "weighted_alpha_candidate_selected"
+        if approved else
+        (decision.reason if not candidates else arbitration)
+    )
     named = SimpleNamespace(
-        approved=decision.approved,
-        direction=decision.direction,
-        results=results,
-        order_type=decision.order_type,
-        strategy_id=decision.strategy_id,
-        reason=decision.reason,
+        approved=approved, direction=direction, results=results,
+        order_type=selected.order_type if selected else "HOLD",
+        strategy_id=selected.strategy_id if selected else "", reason=reason,
     )
     consensus = SimpleNamespace(
-        approved=decision.approved,
-        direction=decision.direction,
-        reason=decision.reason,
-        snapshot_id=snapshot_id,
+        approved=approved, direction=direction, reason=reason, snapshot_id=snapshot_id,
     )
     active = tuple(e.spec.strategy_id for e in decision.evaluations)
-    stage = "alpha_candidate" if decision.approved else "regime_or_signal"
     return {
-        "approved": decision.approved,
-        "direction": decision.direction,
-        "reason": decision.reason,
-        "stage": stage,
+        "approved": approved,
+        "direction": direction,
+        "reason": reason,
+        "stage": "alpha_candidate" if approved else "regime_or_signal",
         "votes": (),
         "consensus": consensus,
         "strategy_votes": strategy_votes,
@@ -99,21 +175,32 @@ def evaluate_signal_decision(
         "named_consensus": named,
         "active_strategies": active,
         "regime": {
-            "name": decision.regime.regime.value,
-            "confidence": decision.regime.confidence,
-            "reason": decision.regime.reason,
-            "evidence": dict(decision.regime.evidence),
-            "classifier_version": decision.regime.classifier_version,
+            "name": assessment.regime.value,
+            "confidence": assessment.confidence,
+            "reason": assessment.reason,
+            "evidence": dict(assessment.evidence),
+            "classifier_version": assessment.classifier_version,
             "identity": {
-                "symbol": decision.regime.identity.symbol,
-                "broker_key": decision.regime.identity.broker_key,
-                "server_key": decision.regime.identity.server_key,
-                "feed_key": decision.regime.identity.feed_key,
-                "snapshot_id": decision.regime.identity.snapshot_id,
-                "candle_time": decision.regime.identity.candle_time,
+                "symbol": assessment.identity.symbol,
+                "broker_key": assessment.identity.broker_key,
+                "server_key": assessment.identity.server_key,
+                "feed_key": assessment.identity.feed_key,
+                "snapshot_id": assessment.identity.snapshot_id,
+                "candle_time": assessment.identity.candle_time,
             },
         },
-        "selected_strategy": decision.strategy_id or None,
+        "selected_strategy": selected.strategy_id if selected else None,
+        "selection_policy": {
+            "name": "weighted_independent_strategy_selection",
+            "version": "1.0.0",
+            "candidate_count": len(candidates),
+            "arbitration": arbitration,
+            "candidate_scores": [
+                {"strategy_id": signal.strategy_id, "direction": signal.direction.value,
+                 "score": round(score, 4), "confidence": signal.confidence}
+                for signal, score in candidates
+            ],
+        },
         "promotion": {
             "approved": False,
             "reason": "persisted_research_approval_required_at_execution_boundary",
