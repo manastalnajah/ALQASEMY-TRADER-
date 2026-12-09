@@ -37,13 +37,13 @@ jobs:
           assert manifest["symbols"] == ["EURUSD", "GBPUSD", "XAUUSD"]
           assert manifest["sides"] == ["BID", "ASK"]
           assert manifest["date_range_utc"] == "[2020-01-01, 2026-01-01)"
-assert manifest.get("validation_contract") == {
-    "sha256": "SHA-256",
-    "timestamp_timezone": "UTC",
-    "paired_quotes_required": True,
-    "base_timeframe": "M1",
-    "aggregate_timeframes": ["M5", "M15", "H1"],
-}, "manifest validation contract is missing or inconsistent"
+          assert manifest.get("validation_contract") == {
+              "sha256": "SHA-256",
+              "timestamp_timezone": "UTC",
+              "paired_quotes_required": True,
+              "base_timeframe": "M1",
+              "aggregate_timeframes": ["M5", "M15", "H1"],
+          }, "manifest validation contract is missing or inconsistent"
           entries = manifest["files"]
           assert len(entries) == 36, f"manifest has {len(entries)} entries, expected 36"
           paths = [item["path"] for item in entries]
