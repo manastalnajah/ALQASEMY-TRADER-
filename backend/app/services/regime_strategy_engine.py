@@ -484,43 +484,13 @@ class SignalArbitrator:
 
 
 class ResearchPromotionGate:
-    """Live promotion requires a versioned, symbol/feed-specific OOS evidence record."""
-
-    REQUIRED_TRUE = ("walk_forward_passed", "out_of_sample_passed",
-                     "transaction_costs_included", "drawdown_within_limit",
-                     "stability_passed", "portfolio_review_passed", "portfolio_approved")
+    """Never authorize live trading from caller-supplied market data."""
 
     def evaluate(self, signal: StrategySignal, market: Mapping[str, Any]) -> PromotionDecision:
-        records = market.get("strategy_promotions")
-        record = records.get(signal.strategy_id) if isinstance(records, Mapping) else None
-        if not isinstance(record, Mapping):
-            return PromotionDecision(False, "no_research_promotion_record")
-        if record.get("status") != "approved":
-            return PromotionDecision(False, "promotion_status_not_approved")
-        if record.get("strategy_version") != signal.strategy_version:
-            return PromotionDecision(False, "promotion_version_mismatch")
-        if str(record.get("symbol", "")).upper() != signal.identity.symbol:
-            return PromotionDecision(False, "promotion_symbol_mismatch")
-        if record.get("feed_key") != signal.identity.feed_key:
-            return PromotionDecision(False, "promotion_feed_mismatch")
-        if not record.get("artifact_id"):
-            return PromotionDecision(False, "missing_research_artifact")
-        if record.get("portfolio_snapshot_id") != signal.identity.snapshot_id:
-            return PromotionDecision(False, "portfolio_snapshot_mismatch")
-        if not record.get("portfolio_artifact_id"):
-            return PromotionDecision(False, "missing_portfolio_research_artifact")
-        if any(record.get(key) is not True for key in self.REQUIRED_TRUE):
-            return PromotionDecision(False, "research_evidence_incomplete")
-        valid_until = record.get("valid_until")
-        try:
-            expiry = datetime.fromisoformat(str(valid_until).replace("Z", "+00:00"))
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=timezone.utc)
-            if expiry <= datetime.now(timezone.utc):
-                return PromotionDecision(False, "promotion_expired")
-        except (TypeError, ValueError):
-            return PromotionDecision(False, "invalid_promotion_expiry")
-        return PromotionDecision(True, "oos_and_walk_forward_promotion_valid", str(record["artifact_id"]))
+        return PromotionDecision(
+            False,
+            "database_backed_research_approval_required_at_execution_boundary",
+        )
 
 
 class PortfolioConstructor:
