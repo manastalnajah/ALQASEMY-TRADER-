@@ -94,7 +94,8 @@ ON strategy_promotion_approvals
 CREATE OR REPLACE FUNCTION enforce_strategy_promotion_evidence()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-AS $$
+SET search_path = pg_catalog, public, pg_temp
+AS $
 DECLARE
     sr strategy_research_runs%ROWTYPE;
     pr portfolio_research_runs%ROWTYPE;
