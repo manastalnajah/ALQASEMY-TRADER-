@@ -7,14 +7,28 @@ must reference both a passed strategy report and a passed portfolio report.
 from __future__ import annotations
 
 import json
+import math
+from datetime import date, datetime
 from typing import Any, Mapping
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
+def _sanitize(value: Any):
+    if isinstance(value, dict):
+        return {str(key): _sanitize(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return value
+
+
 def _json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, default=str)
+    return json.dumps(_sanitize(value), ensure_ascii=False, allow_nan=False, default=str)
 
 
 async def persist_symbol_research_reports(
