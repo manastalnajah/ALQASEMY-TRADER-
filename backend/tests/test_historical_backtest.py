@@ -128,8 +128,8 @@ def test_historical_replay_treats_unlabelled_legacy_rows_consistently():
 def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geometry(monkeypatch):
     start = datetime(2025, 12, 1, tzinfo=timezone.utc)
     m5 = _bars(start, 250, 5)
-    m15 = _bars(start - timedelta(days=2), 100, 15)
-    h1 = _bars(start - timedelta(days=10), 100, 60)
+    m15 = _bars(start - timedelta(hours=25), 100, 15)
+    h1 = _bars(start - timedelta(hours=100), 100, 60)
 
     class FakeQuantAnalyzer:
         def analyze_single_asset(self, closes):
