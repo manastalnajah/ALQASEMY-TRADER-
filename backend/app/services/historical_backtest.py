@@ -22,6 +22,7 @@ from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
 from app.services.strategy_context import apply_closed_candle_strategy_context
+from app.services.regime_strategy_engine import StrategyRegistry
 
 
 _TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
@@ -393,6 +394,7 @@ async def run_symbol_historical_report(
     )
     full = run_backtest(bars, signals, cfg)
     strategy_reports = {}
+    registry = StrategyRegistry()
     for strategy_id, strategy_signals in strategy_matrix.items():
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
@@ -409,7 +411,8 @@ async def run_symbol_historical_report(
                 "metrics": fold_result.metrics,
                 "trade_count": len(fold_result.trades),
             })
-        version = next((s.get("strategy_version") for s in strategy_signals if s), None)
+        registered = registry.get(strategy_id)
+        version = registered.spec.version if registered else "unknown"
         strategy_reports[strategy_id] = {
             "strategy_version": version,
             "full_period": {
