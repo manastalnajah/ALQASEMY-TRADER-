@@ -221,7 +221,45 @@ def _efficiency_ratio(values: Sequence[float], period: int = 20) -> float | None
 class MarketRegimeClassifier:
     """Classifies each symbol/feed snapshot independently; no shared global regime."""
 
-    VERSION = "regime-classifier/1.0.0"
+    VERSION = "regime-classifier/1.1.0"
+
+    def __init__(self):
+        # State is keyed by exact feed + symbol. Repeated worker polls of the
+        # same candle do not advance persistence; only a new closed M5 candle does.
+        self._regime_state: dict[tuple[str, str], tuple[Regime, int, str]] = {}
+
+    def reset(self, feed_key: str | None = None, symbol: str | None = None) -> None:
+        if feed_key is None and symbol is None:
+            self._regime_state.clear()
+            return
+        for key in list(self._regime_state):
+            if (feed_key is None or key[0] == feed_key) and (symbol is None or key[1] == symbol):
+                self._regime_state.pop(key, None)
+
+    def _stabilize(self, assessment: RegimeAssessment) -> RegimeAssessment:
+        if assessment.regime not in {Regime.TRENDING, Regime.RANGING}:
+            self._regime_state.pop((assessment.identity.feed_key, assessment.identity.symbol), None)
+            return assessment
+        key = (assessment.identity.feed_key, assessment.identity.symbol)
+        previous = self._regime_state.get(key)
+        if previous is None or previous[0] != assessment.regime:
+            count = 1
+        elif previous[2] == assessment.identity.candle_time:
+            count = previous[1]
+        else:
+            count = previous[1] + 1
+        self._regime_state[key] = (assessment.regime, count, assessment.identity.candle_time)
+        if count < 2:
+            return RegimeAssessment(
+                assessment.identity, Regime.TRANSITION,
+                min(assessment.confidence, 0.49), assessment.evidence,
+                "regime_hysteresis_waiting_for_second_distinct_closed_candle",
+                self.VERSION, assessment.classified_at,
+            )
+        return RegimeAssessment(
+            assessment.identity, assessment.regime, assessment.confidence,
+            assessment.evidence, assessment.reason, self.VERSION, assessment.classified_at,
+        )
 
     def classify(self, identity: MarketIdentity, candles_h1: Sequence[Mapping[str, Any]],
                  candles_m15: Sequence[Mapping[str, Any]], candles_m5: Sequence[Mapping[str, Any]]) -> RegimeAssessment:
@@ -258,14 +296,14 @@ class MarketRegimeClassifier:
                        0.25 * min(1.0, trend_gap / 0.002))
         if er_h1 >= 0.34 and er_m15 >= 0.28 and trend_gap >= 0.00035:
             confidence = min(0.95, 0.55 + trend_score * 0.4)
-            return RegimeAssessment(identity, Regime.TRENDING, confidence,
-                                    evidence, "multi_timeframe_directional_efficiency")
+            return self._stabilize(RegimeAssessment(identity, Regime.TRENDING, confidence,
+                                    evidence, "multi_timeframe_directional_efficiency", self.VERSION))
         if er_h1 <= 0.22 and er_m15 <= 0.24 and trend_gap <= 0.0012:
             confidence = min(0.92, 0.55 + (0.22 - er_h1) + (0.24 - er_m15))
-            return RegimeAssessment(identity, Regime.RANGING, confidence,
-                                    evidence, "low_directional_efficiency_and_compressed_trend")
-        return RegimeAssessment(identity, Regime.TRANSITION, 0.35 + 0.2 * min(er_h1, er_m15),
-                                evidence, "mixed_or_changing_market_structure")
+            return self._stabilize(RegimeAssessment(identity, Regime.RANGING, confidence,
+                                    evidence, "low_directional_efficiency_and_compressed_trend", self.VERSION))
+        return self._stabilize(RegimeAssessment(identity, Regime.TRANSITION, 0.35 + 0.2 * min(er_h1, er_m15),
+                                evidence, "mixed_or_changing_market_structure", self.VERSION))
 
 
 class TrendFollowingStrategy:
