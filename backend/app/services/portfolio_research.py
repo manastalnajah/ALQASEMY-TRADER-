@@ -31,7 +31,8 @@ def _daily_returns(report: Mapping[str, Any]) -> pd.Series:
     return returns
 
 
-def _portfolio_curve(returns: pd.DataFrame, initial_balance: float) -> tuple[list[dict], dict]:
+def _portfolio_curve(returns: pd.DataFrame, initial_balance: float,
+                     trade_count: int = 0) -> tuple[list[dict], dict]:
     if returns.empty:
         return [], {"trade_count": 0, "net_profit": 0.0, "return_pct": 0.0,
                     "max_drawdown_pct": 0.0, "volatility_daily_pct": 0.0}
@@ -46,8 +47,6 @@ def _portfolio_curve(returns: pd.DataFrame, initial_balance: float) -> tuple[lis
         if peak > 0:
             max_dd = max(max_dd, (peak - equity) / peak * 100.0)
         curve.append({"date": str(day), "equity": equity, "daily_return_pct": float(value) * 100.0})
-    trades = sum(int(r.get("full_period", {}).get("metrics", {}).get("trade_count", 0))
-                 for r in [])
     metrics = {
         "net_profit": equity - initial_balance,
         "return_pct": (equity / initial_balance - 1.0) * 100.0,
@@ -55,7 +54,7 @@ def _portfolio_curve(returns: pd.DataFrame, initial_balance: float) -> tuple[lis
         "volatility_daily_pct": float(daily.std(ddof=1) * 100.0) if len(daily) > 1 else 0.0,
         "positive_days_pct": float((daily > 0).mean() * 100.0),
         "observed_days": int(len(daily)),
-        "trade_count": trades,
+        "trade_count": int(trade_count),
     }
     return curve, metrics
 
@@ -105,7 +104,9 @@ def build_portfolio_research_report(
     returns_by_symbol = {symbol: _daily_returns(report)
                          for symbol, report in symbol_reports.items()}
     returns = pd.DataFrame(returns_by_symbol).sort_index().fillna(0.0)
-    curve, metrics = _portfolio_curve(returns, initial_balance)
+    total_trades = sum(int(r.get("full_period", {}).get("metrics", {}).get("trade_count", 0))
+                       for r in symbol_reports.values())
+    curve, metrics = _portfolio_curve(returns, initial_balance, total_trades)
     correlations = returns.corr(min_periods=3).fillna(0.0).to_dict()
     per_strategy = {}
     strategy_ids = sorted({
@@ -124,7 +125,14 @@ def build_portfolio_research_report(
             strategy_returns[symbol] = _daily_returns(proxy)
             symbol_metrics[symbol] = sr.get("full_period", {}).get("metrics", {})
         frame = pd.DataFrame(strategy_returns).sort_index().fillna(0.0)
-        strategy_curve, strategy_metrics = _portfolio_curve(frame, initial_balance)
+        strategy_trade_count = sum(
+            int((report.get("strategy_reports") or {}).get(strategy_id, {})
+                .get("full_period", {}).get("metrics", {}).get("trade_count", 0))
+            for report in symbol_reports.values()
+        )
+        strategy_curve, strategy_metrics = _portfolio_curve(
+            frame, initial_balance, strategy_trade_count
+        )
         per_strategy[strategy_id] = {
             "symbol_metrics": symbol_metrics,
             "equal_weight_portfolio_metrics": strategy_metrics,
