@@ -87,6 +87,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     consensus_counts = Counter()
     named_strategy_rejections = Counter()
     named_strategy_directions = {name: Counter() for name in config.enabled_strategies}
+    named_strategy_statuses = {name: Counter() for name in config.enabled_strategies}
+    named_strategy_reasons = {name: Counter() for name in config.enabled_strategies}
+    regime_counts = Counter()
     decision_stage_counts = Counter()
     atr_invalid = 0
 
@@ -134,9 +137,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         result = decision["consensus"]
         vote_items = [_vote_dict(v) for v in votes]
         decision_stage_counts[decision["stage"]] += 1
+        regime_counts[decision.get("regime", {}).get("name", "UNKNOWN")] += 1
         for name, strategy_result in decision["strategy_votes"].items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
             named_strategy_directions.setdefault(name, Counter())[direction] += 1
+            named_strategy_statuses.setdefault(name, Counter())[str(strategy_result.get("status") or "unknown")] += 1
+            named_strategy_reasons.setdefault(name, Counter())[str(strategy_result.get("reason") or "unspecified")] += 1
         if decision["stage"] == "alpha_candidate":
             named_strategy_rejections[decision["reason"]] += 1
         for item in vote_items:
@@ -196,6 +202,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "consensus_contract_rejections": dict(consensus_counts),
         "named_strategy_rejections": dict(named_strategy_rejections),
         "named_strategy_direction_counts": {k: dict(v) for k, v in named_strategy_directions.items()},
+        "named_strategy_status_counts": {k: dict(v) for k, v in named_strategy_statuses.items()},
+        "named_strategy_reason_counts": {k: dict(v) for k, v in named_strategy_reasons.items()},
+        "regime_counts": dict(regime_counts),
         "decision_stage_counts": dict(decision_stage_counts),
         "invalid_atr_after_consensus": atr_invalid,
         "warmup_skips": dict(skip_counts),
