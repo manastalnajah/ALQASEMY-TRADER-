@@ -228,5 +228,16 @@
       "sha256": "05fb8b5c3f80afa139cbd29987663943a14a5ec6aac86ad60e787ceb5d79b4b9",
       "csv_header": "timestamp,open,high,low,close"
     }
-  ]
+  ],
+  "validation_contract": {
+    "sha256": "SHA-256",
+    "timestamp_timezone": "UTC",
+    "paired_quotes_required": true,
+    "base_timeframe": "M1",
+    "aggregate_timeframes": [
+      "M5",
+      "M15",
+      "H1"
+    ]
+  }
 }
