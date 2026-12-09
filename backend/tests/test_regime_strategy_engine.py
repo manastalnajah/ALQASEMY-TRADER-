@@ -95,11 +95,11 @@ def test_trend_and_mean_reversion_are_disjoint_regime_families():
     assert [s.spec.strategy_id for s in selector.select(
         RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRENDING,
                          0.9, {}, "test"), registry
-    )] == ["trend_following"]
+    )] == ["trend_following", "orb_breakout", "liquidity_sweep_fade"]
     assert [s.spec.strategy_id for s in selector.select(
         RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.RANGING,
                          0.9, {}, "test"), registry
-    )] == ["mean_reversion"]
+    )] == ["mean_reversion", "orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"]
     for regime in (Regime.UNKNOWN, Regime.TRANSITION, Regime.HIGH_VOLATILITY):
         assert selector.select(
             RegimeAssessment(_identity(datetime.now(timezone.utc)), regime,
