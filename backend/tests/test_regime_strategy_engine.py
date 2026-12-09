@@ -1,0 +1,158 @@
+from datetime import datetime, timedelta, timezone
+
+from app.services.regime_strategy_engine import (
+    Direction,
+    MarketIdentity,
+    MarketRegimeClassifier,
+    MeanReversionStrategy,
+    Regime,
+    RegimeAssessment,
+    ResearchPromotionGate,
+    StrategyRegistry,
+    StrategySelector,
+    StrategySignal,
+    TrendFollowingStrategy,
+)
+from app.services.portfolio_construction import construct_account_portfolio
+
+
+def _market_windows(last_m5_time):
+    h1_start = last_m5_time - timedelta(hours=60)
+    m15_start = last_m5_time - timedelta(minutes=900)
+    m5_start = last_m5_time - timedelta(minutes=300)
+
+    def rows(start, count, minutes, step):
+        result = []
+        for index in range(count):
+            close = 1.10 + index * step
+            result.append({
+                "open_time": (start + timedelta(minutes=index * minutes)).isoformat(),
+                "open": close - 0.00005,
+                "high": close + 0.00010,
+                "low": close - 0.00010,
+                "close": close,
+                "volume": 100,
+            })
+        return result
+
+    return (
+        rows(h1_start, 60, 60, 0.0002),
+        rows(m15_start, 60, 15, 0.0002),
+        rows(m5_start, 60, 5, 0.0002),
+    )
+
+
+def _identity(stamp):
+    return MarketIdentity(
+        symbol="EURUSD", broker_key="demo", server_key="demo-server",
+        feed_key="mt5:demo:demo-server", snapshot_id=f"snapshot-{stamp.isoformat()}",
+        candle_time=stamp.isoformat(),
+    )
+
+
+def test_regime_classifier_requires_complete_identity_and_synchronized_closed_candles():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+    classifier = MarketRegimeClassifier()
+
+    incomplete = MarketIdentity("EURUSD", "", "", "", "", "")
+    assert classifier.classify(incomplete, h1, m15, m5).regime is Regime.UNKNOWN
+
+    assessment = classifier.classify(_identity(stamp), h1, m15, m5)
+    assert assessment.regime is Regime.TRANSITION
+    assert assessment.reason.startswith("regime_hysteresis")
+
+    next_stamp = stamp + timedelta(minutes=5)
+    m5_next = m5 + [{
+        **m5[-1],
+        "open_time": next_stamp.isoformat(),
+        "open": 1.1120,
+        "high": 1.1122,
+        "low": 1.1119,
+        "close": 1.1121,
+    }]
+    stable = classifier.classify(_identity(next_stamp), h1, m15, m5_next)
+    assert stable.regime is Regime.TRENDING
+    assert stable.confidence >= 0.60
+    assert stable.classifier_version == MarketRegimeClassifier.VERSION
+
+
+def test_timeframe_snapshot_mismatch_fails_closed():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+    m5[-1]["open_time"] = (stamp - timedelta(minutes=5)).isoformat()
+    result = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
+    assert result.regime is Regime.UNKNOWN
+    assert result.reason == "timeframe_snapshot_mismatch_or_stale"
+
+
+def test_trend_and_mean_reversion_are_disjoint_regime_families():
+    registry = StrategyRegistry()
+    specs = {spec.strategy_id: spec for spec in registry.specs()}
+    assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
+    assert specs["mean_reversion"].supported_regimes == frozenset({Regime.RANGING})
+    selector = StrategySelector()
+    assert [s.spec.strategy_id for s in selector.select(
+        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRENDING,
+                         0.9, {}, "test"), registry
+    )] == ["trend_following"]
+    assert [s.spec.strategy_id for s in selector.select(
+        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.RANGING,
+                         0.9, {}, "test"), registry
+    )] == ["mean_reversion"]
+    for regime in (Regime.UNKNOWN, Regime.TRANSITION, Regime.HIGH_VOLATILITY):
+        assert selector.select(
+            RegimeAssessment(_identity(datetime.now(timezone.utc)), regime,
+                             0.9, {}, "test"), registry
+        ) == ()
+
+
+def test_live_promotion_gate_never_approves_without_versioned_oos_and_portfolio_evidence():
+    stamp = datetime.now(timezone.utc)
+    identity = _identity(stamp)
+    signal = StrategySignal(
+        "trend_following", "2.0.0", identity, Direction.BUY, 0.8, "test",
+        Regime.TRENDING, 1.1, 1.099, 1.102, "BUY",
+    )
+    result = ResearchPromotionGate().evaluate(signal, {})
+    assert result.approved is False
+    assert result.reason == "no_research_promotion_record"
+
+
+def test_account_portfolio_limits_shared_currency_risk_before_execution():
+    def candidate(symbol, confidence):
+        return {
+            "direction": "BUY",
+            "confidence": confidence,
+            "entry_reference": 1.1,
+            "invalidation_reference": 1.099,
+            "market_data": {
+                "symbol": symbol, "equity": 10000, "balance": 10000,
+                "tick_size": 0.00001, "tick_value": 1.0,
+                "volume_min": 0.01, "volume_max": 100,
+                "volume_step": 0.01,
+            },
+        }
+
+    result = construct_account_portfolio(
+        [candidate("EURUSD", 0.9), candidate("GBPUSD", 0.8)],
+        risk_per_trade_pct=0.5,
+        max_portfolio_risk_pct=1.5,
+        max_currency_exposure_pct=0.75,
+        max_new_positions=2,
+    )
+    assert [item["market_data"]["symbol"] for item in result["accepted"]] == ["EURUSD"]
+    assert result["rejected"][0]["reason"] == "currency_concentration_limit"
+    assert result["total_planned_risk_pct"] <= 1.5
+
+
+def test_account_portfolio_respects_existing_position_capacity():
+    result = construct_account_portfolio(
+        [{"market_data": {"symbol": "EURUSD"}}],
+        risk_per_trade_pct=0.5,
+        max_portfolio_risk_pct=1.5,
+        max_currency_exposure_pct=1.0,
+        max_new_positions=0,
+    )
+    assert result["approved"] is False
+    assert result["rejected"][0]["reason"] == "account_position_capacity_exhausted"
