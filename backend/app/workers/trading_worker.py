@@ -107,7 +107,8 @@ async def _existing_portfolio_risk(db: AsyncSession, account_id: str, equity: fl
             tick_value = float(spec.tick_value_loss or spec.tick_value)
             if tick_size <= 0 or tick_value <= 0:
                 raise ValueError("invalid position valuation")
-            risk_cash = abs(entry - stop) / tick_size * tick_value * volume
+            commission = max(0.0, float(spec.commission_per_lot or 0.0))
+            risk_cash = (abs(entry - stop) / tick_size * tick_value + commission) * volume
             exposures.append({
                 "symbol": symbol, "direction": direction,
                 "risk_pct": risk_cash / equity * 100.0,
