@@ -67,7 +67,7 @@ def test_candle_upsert_promotes_forming_bar_and_never_reopens_closed_bar():
 def test_ea_resends_bars_after_closed_watermark_for_false_to_true_transition():
     from pathlib import Path
 
-    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v16.0.mq5"
     source = ea_path.read_text(encoding="utf-8")
     assert "latest CLOSED candle" in source
     assert "shift + 1" in source
@@ -77,7 +77,7 @@ def test_ea_resends_bars_after_closed_watermark_for_false_to_true_transition():
 def test_ea_live_candle_sync_is_closed_bar_driven_without_status_polling():
     from pathlib import Path
 
-    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v16.0.mq5"
     source = ea_path.read_text(encoding="utf-8")
     start = source.index("bool SyncOneClosedCandle(string symbol", source.index("bool SyncOneClosedCandle(string symbol") + 1)
     end = source.index("void SyncNewClosedCandles()", start)
@@ -93,7 +93,7 @@ def test_ea_live_candle_sync_is_closed_bar_driven_without_status_polling():
 def test_ea_no_longer_repeats_specs_and_historical_sync_in_periodic_state_machine():
     from pathlib import Path
 
-    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v16.0.mq5"
     source = ea_path.read_text(encoding="utf-8")
     start = source.index("void RunSyncStep()")
     end = source.index("// LIFECYCLE", start)
@@ -108,7 +108,7 @@ def test_ea_no_longer_repeats_specs_and_historical_sync_in_periodic_state_machin
 def test_ea_polling_intervals_are_separated_and_throttled():
     from pathlib import Path
 
-    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v16.0.mq5"
     source = ea_path.read_text(encoding="utf-8")
 
     assert "PollSeconds             = 10" in source
