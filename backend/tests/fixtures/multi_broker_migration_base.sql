@@ -20,5 +20,5 @@ INSERT INTO candles(symbol_name,timeframe,open_time,open,high,low,close,volume,d
 CREATE TABLE market_quotes(account_number BIGINT NOT NULL,ea_id TEXT NOT NULL DEFAULT '',symbol TEXT NOT NULL,bid DOUBLE PRECISION NOT NULL,ask DOUBLE PRECISION NOT NULL,quote_time TIMESTAMPTZ NOT NULL,received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(account_number,ea_id,symbol));
 INSERT INTO market_quotes(account_number,ea_id,symbol,bid,ask,quote_time) VALUES(1001,'ea-a','EURUSD',1.1,1.1001,NOW()),(1001,'ea-b','EURUSD',1.2,1.2001,NOW());
 
-CREATE TABLE trade_history(deal_ticket BIGINT PRIMARY KEY,account_number BIGINT NOT NULL,close_time TIMESTAMPTZ);
+CREATE TABLE trade_history(deal_ticket BIGINT PRIMARY KEY,account_number BIGINT NOT NULL,symbol TEXT,position_ticket BIGINT,close_time TIMESTAMPTZ);
 INSERT INTO trade_history(deal_ticket,account_number,close_time) VALUES(777,1002,'2024-01-02T00:00:00Z');
