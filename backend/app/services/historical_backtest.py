@@ -221,6 +221,15 @@ def build_consensus_signals(
             "server_key": server_key,
             "feed_key": feed_key,
             "timeframe": "M5",
+            "point": float(point),
+            "bid": (
+                float(current["bid_close"]) if pd.notna(current.get("bid_close"))
+                else float(current["close"]) - spread_price / 2.0
+            ),
+            "ask": (
+                float(current["ask_close"]) if pd.notna(current.get("ask_close"))
+                else float(current["close"]) + spread_price / 2.0
+            ),
             "candles": candles_m5,
             "candles_m15": candles_m15,
             "candles_h1": candles_h1,
