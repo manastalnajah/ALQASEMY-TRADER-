@@ -120,6 +120,18 @@ BEGIN
        OR pr.feed_key <> NEW.feed_key THEN
         RAISE EXCEPTION 'promotion scope does not match research artifacts';
     END IF;
+    IF cardinality(pr.symbols) < 2 THEN
+        RAISE EXCEPTION 'portfolio promotion requires at least two researched symbols';
+    END IF;
+    IF COALESCE((sr.full_period_metrics->>'trade_count')::integer, 0) < 50
+       OR COALESCE((sr.full_period_metrics->>'profit_factor')::numeric, 0) < 1.10
+       OR COALESCE((sr.walk_forward_metrics->>'fold_count')::integer, 0) < 3 THEN
+        RAISE EXCEPTION 'strategy report sample size, profit factor or walk-forward coverage is insufficient';
+    END IF;
+    IF COALESCE((pr.portfolio_metrics->>'max_drawdown_pct')::numeric, 101) > 10
+       OR COALESCE((pr.portfolio_metrics->>'return_pct')::numeric, -101) <= 0 THEN
+        RAISE EXCEPTION 'portfolio return or drawdown is outside promotion limits';
+    END IF;
     IF COALESCE((sr.quality_checks->>'out_of_sample_passed')::boolean, false) IS NOT TRUE
        OR COALESCE((sr.quality_checks->>'walk_forward_passed')::boolean, false) IS NOT TRUE
        OR COALESCE((sr.quality_checks->>'transaction_costs_included')::boolean, false) IS NOT TRUE
