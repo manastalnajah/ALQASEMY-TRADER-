@@ -78,3 +78,6 @@ Only `fix/integration-contracts` is modified. `main`, `backup/pre-repair-2026-12
 ## 2025 execution request
 
 The repository's tagged cost-stress workflow is requested for EURUSD and GBPUSD, calendar 2025, with observed Dukascopy BID/ASK OHLC, assumed USD 7 round-turn commission, 0.2-pip slippage per side, and explicitly unmodeled swap/margin. The generated report must remain classified as illustrative and not broker-verified. Per-strategy outputs are expected for all five registered candidates; the three new families are the focus of this rebuild.
+
+
+Validation workflow: rerun the backend suite and the tagged 2025 EURUSD/GBPUSD cost-stress matrix after the transition-arbitration and registry test updates. Reports remain illustrative, with BID/ASK execution, assumed commission/slippage, and no modeled swap or margin.
