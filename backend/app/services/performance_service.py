@@ -109,6 +109,7 @@ class PerformanceService:
                         "profit": float(deal.profit),
                         "commission": float(deal.commission),
                         "swap": float(deal.swap),
+                        "commission_complete": bool(deal.commission_complete),
                         "magic": (
                             deal.magic if deal.magic is not None else request_data.magic
                         ),
@@ -125,14 +126,14 @@ class PerformanceService:
                             account_id, deal_ticket, order_ticket, position_ticket,
                             account_number, symbol, side,
                             volume, open_price, close_price, sl, tp,
-                            profit, commission, swap, magic,
+                            profit, commission, swap, commission_complete, magic,
                             comment, command_id, strategy_name,
                             open_time, close_time, created_at
                         ) VALUES (
                             CAST(:account_id AS UUID), :deal_ticket, :order_ticket, :position_ticket,
                             :account_number, :symbol, :side,
                             :volume, :open_price, :close_price, :sl, :tp,
-                            :profit, :commission, :swap, :magic,
+                            :profit, :commission, :swap, :commission_complete, :magic,
                             :comment,
                             COALESCE(:command_id, (
                                 SELECT c.id::text
@@ -179,6 +180,7 @@ class PerformanceService:
                             profit = EXCLUDED.profit,
                             commission = EXCLUDED.commission,
                             swap = EXCLUDED.swap,
+                            commission_complete = EXCLUDED.commission_complete,
                             magic = EXCLUDED.magic,
                             comment = CASE
                                 WHEN EXCLUDED.comment <> '' THEN EXCLUDED.comment
@@ -199,6 +201,56 @@ class PerformanceService:
                         WHERE trade_history.account_id = EXCLUDED.account_id
                     """)
                     await db.execute(query_bulk_insert, deals_to_insert)
+
+                # Calibrate round-turn commission from complete position history.
+                # Legacy closing-only observations are excluded by commission_complete.
+                profile_rows = (await db.execute(text("""
+                    WITH position_costs AS (
+                        SELECT symbol, position_ticket,
+                               SUM(ABS(COALESCE(commission, 0))) AS total_cost,
+                               SUM(volume) AS closed_volume,
+                               MIN(close_time) AS observed_from,
+                               MAX(close_time) AS observed_to
+                        FROM trade_history
+                        WHERE account_id = CAST(:account_id AS UUID)
+                          AND position_ticket > 0
+                          AND commission_complete = TRUE
+                          AND close_time IS NOT NULL
+                        GROUP BY symbol, position_ticket
+                    )
+                    SELECT symbol, COUNT(*) AS sample_positions,
+                           SUM(total_cost) / NULLIF(SUM(closed_volume), 0) AS round_turn_per_lot,
+                           MIN(observed_from) AS observed_from,
+                           MAX(observed_to) AS observed_to
+                    FROM position_costs
+                    WHERE closed_volume > 0
+                    GROUP BY symbol
+                """), {"account_id": account_id})).mappings().all()
+
+                for profile in profile_rows:
+                    samples = int(profile["sample_positions"] or 0)
+                    if samples < 3 or profile["round_turn_per_lot"] is None:
+                        continue
+                    await db.execute(text("""
+                        UPDATE account_symbol_valuations
+                        SET commission_per_lot = :commission,
+                            commission_known = TRUE,
+                            commission_source = 'MT5_DEAL_HISTORY_ROUND_TURN',
+                            commission_basis = 'ROUND_TURN_PER_LOT',
+                            commission_sample_positions = :samples,
+                            commission_observed_from = :observed_from,
+                            commission_observed_to = :observed_to,
+                            updated_at = NOW()
+                        WHERE account_id = CAST(:account_id AS UUID)
+                          AND symbol = :symbol
+                    """), {
+                        "commission": float(profile["round_turn_per_lot"]),
+                        "samples": samples,
+                        "observed_from": profile["observed_from"],
+                        "observed_to": profile["observed_to"],
+                        "account_id": account_id,
+                        "symbol": profile["symbol"],
+                    })
 
                 # --------------------------------------------------------
                 # 3. ✅ الإصلاح: احسب الإحصائيات من trade_history الفعلي
