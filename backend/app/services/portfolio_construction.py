@@ -90,7 +90,7 @@ def construct_account_portfolio(
         symbol = str(market.get("symbol") or "").upper()
         direction = str(candidate.get("direction") or "").upper()
         entry = float(candidate.get("entry_reference") or 0.0)
-        stop = float(candidate.get("invalidation_reference") or 0.0)
+        stop = float(candidate.get("risk_stop_reference") or candidate.get("invalidation_reference") or 0.0)
         equity = float(market.get("equity") or market.get("balance") or 0.0)
         tick_size = float(market.get("tick_size") or 0.0)
         tick_value = float(market.get("tick_value_loss") or market.get("tick_value") or 0.0)
@@ -105,7 +105,17 @@ def construct_account_portfolio(
         if direction not in {"BUY", "SELL"} or equity <= 0 or volume <= 0:
             rejected.append({"symbol": symbol, "reason": "candidate_contract_or_risk_sizing_invalid"})
             continue
-        cash_risk = abs(entry - stop) / tick_size * tick_value * volume
+        commission = max(0.0, float(market.get("commission_per_lot") or 0.0))
+        volume_step = float(market.get("volume_step") or 0.0)
+        volume_min = float(market.get("volume_min") or 0.0)
+        loss_per_lot = abs(entry - stop) / tick_size * tick_value + commission
+        risk_budget = equity * risk_per_trade_pct / 100.0
+        while volume > 0 and loss_per_lot * volume > risk_budget + 1e-9:
+            volume = round(volume - volume_step, 8)
+        if volume < volume_min:
+            rejected.append({"symbol": symbol, "reason": "commission_adjusted_risk_below_minimum_lot"})
+            continue
+        cash_risk = loss_per_lot * volume
         risk_pct = cash_risk / equity * 100.0
         if total_risk_pct + risk_pct > max_portfolio_risk_pct + 1e-9:
             rejected.append({"symbol": symbol, "reason": "account_portfolio_risk_budget_exceeded",
