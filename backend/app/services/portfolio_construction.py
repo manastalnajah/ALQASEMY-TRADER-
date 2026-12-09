@@ -47,10 +47,22 @@ def construct_account_portfolio(
             continue
         unique[symbol] = candidate
 
-    ranked = sorted(unique.values(), key=lambda item: (
-        -float(item.get("confidence") or 0.0),
-        str((item.get("market_data") or {}).get("symbol") or ""),
-    ))
+    ranked = sorted(
+        unique.values(),
+        key=lambda item: str((item.get("market_data") or {}).get("symbol") or ""),
+    )
+    if len(ranked) > max_new_positions:
+        return {
+            "approved": False, "accepted": [],
+            "rejected": [
+                {"symbol": str((item.get("market_data") or {}).get("symbol") or "").upper(),
+                 "reason": "portfolio_capacity_exceeded_without_calibrated_allocator"}
+                for item in ranked
+            ],
+            "total_planned_risk_pct": 0.0,
+            "currency_exposure_pct": {},
+            "reason": "portfolio_capacity_exceeded_without_calibrated_allocator",
+        }
     accepted = []
     currency_risk: dict[str, float] = defaultdict(float)
     total_risk_pct = 0.0
@@ -123,9 +135,16 @@ def construct_account_portfolio(
         cash_risk = loss_per_lot * volume
         risk_pct = cash_risk / equity * 100.0
         if total_risk_pct + risk_pct > max_portfolio_risk_pct + 1e-9:
-            rejected.append({"symbol": symbol, "reason": "account_portfolio_risk_budget_exceeded",
-                             "planned_risk_pct": risk_pct})
-            continue
+            return {
+                "approved": False, "accepted": [],
+                "rejected": rejected + [{
+                    "symbol": symbol, "reason": "account_portfolio_risk_budget_exceeded",
+                    "planned_risk_pct": risk_pct,
+                }],
+                "total_planned_risk_pct": total_risk_pct + risk_pct,
+                "currency_exposure_pct": dict(currency_risk),
+                "reason": "account_portfolio_risk_budget_exceeded",
+            }
 
         pair = _currency_pair(symbol)
         proposed = {}
@@ -137,9 +156,16 @@ def construct_account_portfolio(
         breached = next((currency for currency, amount in proposed.items()
                          if abs(currency_risk[currency] + amount) > max_currency_exposure_pct + 1e-9), None)
         if breached:
-            rejected.append({"symbol": symbol, "reason": "currency_concentration_limit",
-                             "currency": breached})
-            continue
+            return {
+                "approved": False, "accepted": [],
+                "rejected": rejected + [{
+                    "symbol": symbol, "reason": "currency_concentration_limit",
+                    "currency": breached,
+                }],
+                "total_planned_risk_pct": total_risk_pct + risk_pct,
+                "currency_exposure_pct": dict(currency_risk),
+                "reason": "currency_concentration_limit",
+            }
 
         total_risk_pct += risk_pct
         for currency, amount in proposed.items():
