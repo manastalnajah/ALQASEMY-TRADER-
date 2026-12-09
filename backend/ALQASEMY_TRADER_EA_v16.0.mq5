@@ -268,7 +268,8 @@ datetime last_heartbeat_time  = 0;
 datetime last_quote_sync_time = 0;
 datetime last_management      = 0;
 datetime last_history_sync     = 0;
-datetime g_last_closed_sync[3][3]; // EUR,GBP,XAU x direction,confirmation,entry
+datetime g_last_closed_sync[3][3];
+datetime g_last_candle_attempt[3][3]; // EUR,GBP,XAU x direction,confirmation,entry
 ulong    last_manage_ms       = 0;
 ulong    last_diag_ms         = 0;
 
@@ -2048,6 +2049,10 @@ bool SyncOneClosedCandle(string symbol, ENUM_TIMEFRAMES timeframe)
    datetime latest_closed = iTime(symbol,timeframe,1);
    if(latest_closed <= 0) return false;
    if(latest_closed <= g_last_closed_sync[symbol_slot][timeframe_slot]) return true;
+   // Retry a not-yet-confirmed POST at most once per 10 seconds.
+   datetime now=TimeCurrent();
+   if(now-g_last_candle_attempt[symbol_slot][timeframe_slot] < 10) return true;
+   g_last_candle_attempt[symbol_slot][timeframe_slot]=now;
 
    MqlRates rates[];
    ArraySetAsSeries(rates,true);
@@ -2071,6 +2076,10 @@ bool SyncOneClosedCandle(string symbol, ENUM_TIMEFRAMES timeframe)
    );
    string out;
    if(!Http("POST","/api/v1/mt5/candles/sync",body,out)) return false;
+   // POST may be accepted before the background DB task commits. Confirm the
+   // closed-candle watermark once per new bar before advancing local state.
+   datetime persisted_time=BackendLastCandleTime(symbol,timeframe);
+   if(persisted_time < rates[0].time) return false;
    g_last_closed_sync[symbol_slot][timeframe_slot]=rates[0].time;
    return true;
 }
