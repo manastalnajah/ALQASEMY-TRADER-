@@ -195,6 +195,7 @@ def evaluate_signal_decision(
             "confidence": candidate_signal.confidence,
             "candidate_available": True,
             "candidate_score": round(candidate_score, 4),
+            "selection_eligible": candidate_score >= MIN_CANDIDATE_SCORE,
         })
 
     # Preserve every valid strategy candidate for independent strategy reports.
@@ -234,7 +235,7 @@ def evaluate_signal_decision(
     reason = (
         "weighted_alpha_candidate_selected"
         if approved else
-        (decision.reason if not candidates else arbitration)
+        (arbitration if raw_candidates else decision.reason)
     )
     named = SimpleNamespace(
         approved=approved, direction=direction, results=results,
@@ -281,8 +282,9 @@ def evaluate_signal_decision(
             "arbitration": arbitration,
             "candidate_scores": [
                 {"strategy_id": signal.strategy_id, "direction": signal.direction.value,
-                 "score": round(score, 4), "confidence": signal.confidence}
-                for signal, score in candidates
+                 "score": round(score, 4), "confidence": signal.confidence,
+                 "selection_eligible": score >= MIN_CANDIDATE_SCORE}
+                for signal, score in raw_candidates
             ],
         },
         "promotion": {
