@@ -427,7 +427,7 @@ async def process_candles_background_task(
             params=[{"feed_key":feed_key,"sym":req.symbol,"tf":req.timeframe,
                 "ot":c.open_time,"o":c.open,"h":c.high,"l":c.low,"c":c.close,
                 "v":c.volume,"ic":getattr(c,"is_closed",True),
-                "ds":(f"MT5_TZ:{req.server_timezone}" if req.server_timezone else "MT5_LEGACY_OFFSET")} for c in req.candles]
+                "ds":("MT5_TZ_NORMALIZED" if req.server_timezone else "MT5_LEGACY_OFFSET")} for c in req.candles]
             for i in range(0,len(params),100):
                 await db.execute(text("""
                     INSERT INTO candles(feed_key,symbol_name,timeframe,open_time,open,high,low,close,

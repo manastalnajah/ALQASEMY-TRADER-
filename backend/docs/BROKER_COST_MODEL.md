@@ -20,6 +20,10 @@ revalued and does not yet reproduce portfolio cross-margin or broker
 margin-call/stop-out liquidation. This limitation remains explicit.
 
 Timezone-aware rollover calculations use the configured IANA timezone, but
-the EA candle serializer still converts historical broker bar timestamps using
-the current server/GMT offset. That separate DST timestamp contract must be
-fixed before certifying periods crossing DST changes.
+the When BrokerServerTimeZone is configured, EA now sends broker-local naive bar
+timestamps and the backend converts them through Python ZoneInfo. The status
+watermark is also returned in broker-local wall time so MT5 can resume candle
+synchronization without applying today's offset to historical bars. Legacy
+MT5 candles tagged MT5_LEGACY_OFFSET remain ineligible for historical research
+until they are reimported or otherwise normalized. Do not change the configured
+timezone for an existing feed without re-normalizing its stored history.
