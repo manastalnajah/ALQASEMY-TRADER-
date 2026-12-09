@@ -23,6 +23,52 @@ def enabled_strategy_names(settings: Any = None) -> tuple[str, ...]:
     return ("trend_following", "mean_reversion")
 
 
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def _candidate_score(signal: StrategySignal, assessment: RegimeAssessment,
+                     market_data: dict) -> float:
+    """Transparent 0-100 heuristic score; never interpreted as win probability."""
+    evidence = dict(assessment.evidence or {})
+    spread = max(0.0, float(signal.evidence.get("spread_points", 0.0) or 0.0))
+    max_spread = max(1e-9, float(market_data.get("max_spread_points", 0.0) or 0.0))
+    spread_quality = 1.0 - _clamp01(spread / max_spread)
+    risk = abs(signal.entry_reference - signal.stop_reference)
+    reward = abs(signal.target_reference - signal.entry_reference)
+    reward_risk = reward / risk if risk > 1e-12 else 0.0
+
+    if signal.strategy_id == "trend_following":
+        score = (
+            20.0 * _clamp01(assessment.confidence)
+            + 15.0 * _clamp01(float(evidence.get("efficiency_h1", 0.0)) / 0.5)
+            + 15.0 * _clamp01(float(evidence.get("efficiency_m15", 0.0)) / 0.5)
+            + 10.0 * _clamp01(float(evidence.get("trend_gap", 0.0)) / 0.001)
+            + 10.0 * spread_quality
+            + 15.0 * _clamp01(reward_risk / 3.0)
+            + 10.0 * _clamp01(signal.confidence)
+            + 5.0
+        )
+    else:
+        z_score = abs(float(signal.evidence.get("z_score", 0.0) or 0.0))
+        rsi = float(signal.evidence.get("rsi_m5", 50.0) or 50.0)
+        max_efficiency = max(
+            float(evidence.get("efficiency_h1", 0.0) or 0.0),
+            float(evidence.get("efficiency_m15", 0.0) or 0.0),
+        )
+        score = (
+            20.0 * _clamp01(assessment.confidence)
+            + 15.0 * _clamp01(z_score / 3.0)
+            + 10.0 * _clamp01(abs(rsi - 50.0) / 25.0)
+            + 15.0 * (1.0 - _clamp01(max_efficiency / 0.5))
+            + 10.0 * spread_quality
+            + 15.0 * _clamp01(reward_risk / 2.5)
+            + 10.0 * _clamp01(signal.confidence)
+            + 5.0
+        )
+    return round(max(0.0, min(100.0, score)), 4)
+
+
 def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
     """Evaluate both playbooks independently in mixed regimes using evidence gates.
 
@@ -55,7 +101,7 @@ def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
         )
         signal = strategy.evaluate(identity, trend_assessment, market_data, h1, m15, m5)
         if signal is not None:
-            candidates.append((signal, 72.0 + 18.0 * signal.confidence + 10.0 * min(1.0, er_h1)))
+            candidates.append((signal, _candidate_score(signal, trend_assessment, market_data)))
 
     # Transition-to-range: both timeframes must show subdued directional
     # efficiency and the trend gap must remain compressed.
@@ -68,7 +114,7 @@ def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
         )
         signal = strategy.evaluate(identity, range_assessment, market_data, h1, m15, m5)
         if signal is not None:
-            candidates.append((signal, 70.0 + 18.0 * signal.confidence + 12.0 * max(0.0, 1.0 - er_h1 - er_m15)))
+            candidates.append((signal, _candidate_score(signal, range_assessment, market_data)))
 
     return candidates
 
@@ -90,7 +136,7 @@ def evaluate_signal_decision(
 
     if decision.selected is not None:
         # Normal stable-regime selection remains the preferred path.
-        candidates.append((decision.selected, 72.0 + 18.0 * decision.selected.confidence))
+        candidates.append((decision.selected, _candidate_score(decision.selected, assessment, market_data)))
 
     if assessment.regime is Regime.TRANSITION:
         candidates.extend(_transition_candidates(market_data, assessment))
