@@ -376,6 +376,9 @@ class StrategyRegistry:
     def specs(self) -> tuple[StrategySpec, ...]:
         return tuple(strategy.spec for strategy in self._strategies.values())
 
+    def all(self) -> tuple[Any, ...]:
+        return tuple(self._strategies.values())
+
     def get(self, strategy_id: str):
         return self._strategies.get(str(strategy_id).strip().lower())
 
@@ -478,17 +481,31 @@ class StrategyEngine:
                        market.get("candles") or [])
         assessment = self.classifier.classify(identity, h1, m15, m5)
         selected_strategies = self.selector.select(assessment, self.registry)
+        selected_ids = {strategy.spec.strategy_id for strategy in selected_strategies}
         evaluations = []
-        for strategy in selected_strategies:
+        actionable_evaluations = []
+        # Evaluate each alpha independently for diagnostics and per-strategy research.
+        # Only the family selected by the regime selector may enter arbitration.
+        for strategy in self.registry.all():
             try:
                 signal = strategy.evaluate(identity, assessment, market, h1, m15, m5)
-                evaluations.append(StrategyEvaluation(strategy.spec, signal,
-                    "candidate" if signal else "no_signal",
-                    signal.reason if signal else "strategy_conditions_not_met"))
+                if strategy.spec.strategy_id in selected_ids:
+                    evaluation = StrategyEvaluation(strategy.spec, signal,
+                        "candidate" if signal else "no_signal",
+                        signal.reason if signal else "strategy_conditions_not_met")
+                    actionable_evaluations.append(evaluation)
+                else:
+                    evaluation = StrategyEvaluation(strategy.spec, signal,
+                        "not_selected_by_regime",
+                        "evaluated_independently_but_not_eligible_for_current_regime")
+                evaluations.append(evaluation)
             except (TypeError, ValueError, ArithmeticError, KeyError) as exc:
-                evaluations.append(StrategyEvaluation(strategy.spec, None, "error",
-                                                       f"invalid_strategy_input:{type(exc).__name__}"))
-        chosen = self.arbitrator.choose(evaluations)
+                evaluation = StrategyEvaluation(strategy.spec, None, "error",
+                                                f"invalid_strategy_input:{type(exc).__name__}")
+                evaluations.append(evaluation)
+                if strategy.spec.strategy_id in selected_ids:
+                    actionable_evaluations.append(evaluation)
+        chosen = self.arbitrator.choose(actionable_evaluations)
         if chosen is None:
             return EngineDecision(False, "HOLD", "no_unambiguous_strategy_signal", assessment,
                                   None, tuple(evaluations), PromotionDecision(False, "no_candidate"))
