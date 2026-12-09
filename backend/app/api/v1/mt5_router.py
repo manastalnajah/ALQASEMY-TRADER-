@@ -425,6 +425,13 @@ async def process_candles_background_task(
                       open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,
                       volume=EXCLUDED.volume,is_closed = candles.is_closed OR EXCLUDED.is_closed,
                       data_source=EXCLUDED.data_source
+                    WHERE (
+                      candles.open,candles.high,candles.low,candles.close,
+                      candles.volume,candles.is_closed,candles.data_source
+                    ) IS DISTINCT FROM (
+                      EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,
+                      EXCLUDED.volume,EXCLUDED.is_closed,EXCLUDED.data_source
+                    )
                 """),params[i:i+100])
             await db.commit()
             if req.timeframe.upper()==config.entry_timeframe.upper():
