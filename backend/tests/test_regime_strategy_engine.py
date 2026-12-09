@@ -116,7 +116,7 @@ def test_live_promotion_gate_never_approves_without_versioned_oos_and_portfolio_
     )
     result = ResearchPromotionGate().evaluate(signal, {})
     assert result.approved is False
-    assert result.reason == "no_research_promotion_record"
+    assert result.reason == "database_backed_research_approval_required_at_execution_boundary"
 
 
 def test_account_portfolio_limits_shared_currency_risk_before_execution():
