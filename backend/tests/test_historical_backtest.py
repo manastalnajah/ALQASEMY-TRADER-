@@ -178,7 +178,8 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
         feed_key="demo-feed", broker_key="demo-broker",
         server_key="demo-server", return_strategy_signals=True,
     )
-    assert set(matrix) == {"trend_following"}
+    assert set(matrix) == {"trend_following", "mean_reversion"}
+    assert all(item is None for item in matrix["mean_reversion"])
     emitted = [item for item in matrix["trend_following"] if item is not None]
     assert emitted
     assert all(item["strategy_version"] == "2.0.0" for item in emitted)
