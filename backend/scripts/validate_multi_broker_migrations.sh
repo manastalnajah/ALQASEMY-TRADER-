@@ -8,6 +8,50 @@ psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -f "$ROOT/tests/fixtures/
 for migration in 010_multi_broker_account_contract_identity.sql 011_complete_account_owned_state_scope.sql 012_market_feed_and_quote_account_isolation.sql 013_trade_history_account_isolation.sql 014_account_symbol_valuations.sql 015_account_currency_is_required.sql 018_strategy_research_portfolio.sql; do
   psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -f "$ROOT/migrations/$migration"
 done
+
+# Validate the latest broker-financing, commission-evidence and candle-timezone
+# migrations as well; these must run against the real pre-existing trade_history
+# and candles shapes, not merely pass Python-level tests.
+for migration in 019_broker_financing_margin_contract.sql 020_mt5_round_turn_commission_evidence.sql 021_candle_source_timezone.sql; do
+  psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -f "$ROOT/migrations/$migration"
+done
+
+psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
+  SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema='public' AND table_name='account_symbol_valuations'
+    AND column_name IN (
+      'swap_mode','swap_rollover3days','server_timezone','margin_per_lot',
+      'margin_known','commission_source','commission_basis',
+      'commission_sample_positions','commission_observed_from','commission_observed_to'
+    )
+" | grep -qx 10
+psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
+  SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema='public' AND (
+    (table_name='trade_history' AND column_name='commission_complete')
+    OR (table_name='candles' AND column_name='source_timezone')
+  )
+" | grep -qx 2
+psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
+  SELECT COUNT(*) FROM pg_indexes
+  WHERE schemaname='public' AND indexname IN (
+    'ix_account_symbol_valuation_cost_readiness',
+    'ix_trade_history_complete_commission',
+    'ix_candles_source_timezone'
+  )
+" | grep -qx 3
+psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
+  SELECT COUNT(*) FROM pg_constraint
+  WHERE conname IN (
+    'ck_account_symbol_swap_mode','ck_account_symbol_swap_rollover_day',
+    'ck_account_symbol_margin_per_lot','ck_account_symbol_commission_samples'
+  )
+" | grep -qx 4
+
+# Re-apply only the additive migrations to prove safe idempotent reruns.
+for migration in 019_broker_financing_margin_contract.sql 020_mt5_round_turn_commission_evidence.sql 021_candle_source_timezone.sql; do
+  psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -f "$ROOT/migrations/$migration"
+done
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "SELECT COUNT(DISTINCT account_id) FROM market_quotes" | grep -qx 2
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "SELECT feed_key FROM candles LIMIT 1" | grep -qx dukascopy
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "SELECT account_id FROM trade_history WHERE deal_ticket=777" | grep -qx 00000000-0000-0000-0000-000000000003
