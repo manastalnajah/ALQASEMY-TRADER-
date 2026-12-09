@@ -245,6 +245,15 @@ async def evaluate_and_execute_strategy(
         selected_candidate = (decision.get("strategy_candidates") or {}).get(selected_strategy_id) or {}
 
         if not execute:
+            candidate_entry = _safe_float(final_result.get("entry_price", 0.0))
+            if candidate_entry <= 0:
+                candidate_entry = _price(market_data, final_decision)
+            candidate_sl, candidate_tp = _build_protection(
+                market_data, final_decision, candidate_entry, 0.0, 0.0
+            )
+            if candidate_entry <= 0 or candidate_sl <= 0 or candidate_tp <= 0:
+                return {"status": "blocked", "decision": "HOLD",
+                        "message": "candidate_central_protection_invalid"}
             return {
                 "status": "candidate",
                 "decision": final_decision,
@@ -252,9 +261,11 @@ async def evaluate_and_execute_strategy(
                 "strategy_version": selected_strategy_version,
                 "regime": regime_name,
                 "confidence": float(selected_candidate.get("confidence") or 0.0),
-                "entry_reference": float(selected_candidate.get("entry_reference") or 0.0),
+                "entry_reference": candidate_entry,
                 "invalidation_reference": float(selected_candidate.get("invalidation_reference") or 0.0),
                 "target_reference": float(selected_candidate.get("target_reference") or 0.0),
+                "risk_stop_reference": candidate_sl,
+                "risk_target_reference": candidate_tp,
                 "snapshot_id": snapshot_id,
                 "candle_time": candle_time,
             }
