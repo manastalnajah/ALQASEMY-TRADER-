@@ -155,3 +155,16 @@ CREATE TRIGGER trg_enforce_strategy_promotion_evidence
 BEFORE INSERT OR UPDATE OF status, strategy_research_id, portfolio_research_id, valid_until
 ON strategy_promotion_approvals
 FOR EACH ROW EXECUTE FUNCTION enforce_strategy_promotion_evidence();
+
+
+-- These evidence tables are backend-owned; never expose research or promotion
+-- records through the Supabase anon/authenticated Data API roles.
+ALTER TABLE strategy_research_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE portfolio_research_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE strategy_promotion_approvals ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL PRIVILEGES ON TABLE
+    strategy_research_runs,
+    portfolio_research_runs,
+    strategy_promotion_approvals
+FROM PUBLIC, anon, authenticated;
