@@ -646,7 +646,9 @@ class PreviousSessionFloorFadeStrategy:
             return None
         risk = abs(entry - stop)
         reward = abs(target - entry)
-        if risk <= max(2 * point, spread * point) or risk > 3 * atr or reward / risk < 1.5:
+        target_is_valid = target > entry if direction is Direction.BUY else target < entry
+        if (not target_is_valid or risk <= max(2 * point, spread * point)
+                or risk > 3 * atr or reward / risk < 1.5):
             return None
         return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction,
             0.70, "Prior UTC session extreme swept and reclaimed with completed-candle close",
