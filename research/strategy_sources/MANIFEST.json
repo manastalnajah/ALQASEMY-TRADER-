@@ -1,0 +1,19 @@
+{
+  "archive_type": "selected-source-snapshot",
+  "purpose": "research-only; not wired into production",
+  "target_branch": "fix/integration-contracts",
+  "target_base_commit": "67ec5c0f756e622fd393b815b2a8e1e1fa381e2d",
+  "sources": [
+    {"name":"QuantConnect/Lean","revision":"58c3d0e53eae4e39b51afab36c58bba6a5fdd680","license":"Apache-2.0","path":"quantconnect/lean"},
+    {"name":"QuantConnect/Research","revision":"d89cf67bc37bc032f0de47089e16d825bcd8a65f","license":"See included LICENSE","path":"quantconnect/research"},
+    {"name":"BrockStar3540/mr-scrooge-v6","revision":"b1048494f3c51f0ea5997b3fab654a460614a429","license":"Apache-2.0","path":"mr_scrooge"},
+    {"name":"EA31337/EA31337-Libre","revision":"146fe75460dfba7caed83df942f4a43649299665","license":"GPL-3.0","path":"ea31337_gpl","restricted_note":"Keep isolated; legal/license compatibility review required before adaptation or redistribution."}
+  ],
+  "validation": {
+    "source_files_copied": 31,
+    "tests_run": false,
+    "backtests_run": false,
+    "production_integration": false,
+    "live_trading_approval": false
+  }
+}
