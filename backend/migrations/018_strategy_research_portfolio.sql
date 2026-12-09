@@ -150,6 +150,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL PRIVILEGES ON FUNCTION enforce_strategy_promotion_evidence() FROM PUBLIC;
+
 DROP TRIGGER IF EXISTS trg_enforce_strategy_promotion_evidence ON strategy_promotion_approvals;
 CREATE TRIGGER trg_enforce_strategy_promotion_evidence
 BEFORE INSERT OR UPDATE OF status, strategy_research_id, portfolio_research_id, valid_until
