@@ -336,34 +336,33 @@ class MarketRegimeClassifier:
 
 
 class TrendFollowingStrategy:
-    """H1/M15 aligned trend + M5 EMA pullback rejection; completed candles only."""
+    """Multi-timeframe trend continuation using structure, pullback and breakout confirmation."""
 
-    spec = StrategySpec("trend_following", "2.1.0", "trend",
+    spec = StrategySpec("trend_following", "3.0.0", "trend",
                         frozenset({Regime.TRENDING}), ("H1", "M15", "M5"),
-                        frozenset({"long", "short", "market_entry", "atr_protection"}))
+                        frozenset({"long", "short", "market_entry", "atr_protection",
+                                   "structure_pullback", "breakout_confirmation"}))
 
     def evaluate(self, identity: MarketIdentity, regime: RegimeAssessment, market: Mapping[str, Any],
                  h1: Sequence[Mapping[str, Any]], m15: Sequence[Mapping[str, Any]],
                  m5: Sequence[Mapping[str, Any]]) -> StrategySignal | None:
-        if regime.regime is not Regime.TRENDING or regime.confidence < 0.60:
+        # Regime is a context filter, not a substitute for the strategy's own
+        # directional and entry evidence.
+        if regime.regime is not Regime.TRENDING or regime.confidence < 0.58:
             return None
         hclose, m15close, m5close = (_series(x, "close") for x in (h1, m15, m5))
         atr = _atr(m5)
-        h1_ema20, h1_ema50 = _ema(hclose, 20), _ema(hclose, 50)
-        m15_ema20, m15_ema50 = _ema(m15close, 20), _ema(m15close, 50)
-        m5_ema20 = _ema(m5close, 20)
-        if (min(len(hclose), len(m15close), len(m5close)) < 60 or not atr or atr <= 0
-                or None in (h1_ema20, h1_ema50, m15_ema20, m15_ema50, m5_ema20)):
-            return None
-
-        m5_lows = [_finite(c.get("low")) for c in m5[-8:-1]]
-        m5_highs = [_finite(c.get("high")) for c in m5[-8:-1]]
-        if any(value is None for value in m5_lows + m5_highs):
-            return None
-        last, previous = m5[-1], m5[-2]
-        close, open_, high, low = (_finite(last.get(k)) for k in ("close", "open", "high", "low"))
-        prev_close = _finite(previous.get("close"))
-        if None in (close, open_, high, low, prev_close):
+        h1_atr = _atr(h1)
+        h1_fast, h1_slow = _ema(hclose, 20), _ema(hclose, 50)
+        h1_fast_prev = _ema(hclose[:-3], 20) if len(hclose) > 52 else None
+        m15_fast = _ema(m15close, 20)
+        m15_slow = _ema(m15close, 50)
+        m15_fast_prev = _ema(m15close[:-2], 20) if len(m15close) > 52 else None
+        m5_fast = _ema(m5close, 20)
+        if (min(len(hclose), len(m15close), len(m5close)) < 60
+                or None in (atr, h1_atr, h1_fast, h1_slow, h1_fast_prev,
+                            m15_fast, m15_slow, m15_fast_prev, m5_fast)
+                or atr <= 0 or h1_atr <= 0):
             return None
 
         point = _finite(market.get("point")) or 0.0
@@ -372,50 +371,101 @@ class TrendFollowingStrategy:
         if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
             return None
 
-        h1_up = h1_ema20 > h1_ema50 and hclose[-1] > h1_ema20 and hclose[-1] > hclose[-4]
-        h1_down = h1_ema20 < h1_ema50 and hclose[-1] < h1_ema20 and hclose[-1] < hclose[-4]
-        m15_up = m15_ema20 > m15_ema50 and m15close[-1] > m15_ema20 and m15close[-1] > m15close[-2]
-        m15_down = m15_ema20 < m15_ema50 and m15close[-1] < m15_ema20 and m15close[-1] < m15close[-2]
+        last = m5[-1]
+        previous = m5[-2]
+        close, open_, high, low = (_finite(last.get(k)) for k in ("close", "open", "high", "low"))
+        prev_high, prev_low = _finite(previous.get("high")), _finite(previous.get("low"))
+        if None in (close, open_, high, low, prev_high, prev_low):
+            return None
 
-        pullback_low, pullback_high = min(m5_lows), max(m5_highs)
-        bullish_resume = (
-            close > prev_close and close > m5_ema20
-            and m5_ema20 - 0.75 * atr <= low <= m5_ema20 + 0.15 * atr
-            and _has_rejection_candle(open_, high, low, close, "BUY")
+        # H1 establishes the primary trend. M15 confirms direction and positive
+        # slope, but does not demand a fresh M15 breakout on every M5 entry.
+        h1_gap = abs(h1_fast - h1_slow)
+        h1_slope = h1_fast - h1_fast_prev
+        m15_slope = m15_fast - m15_fast_prev
+        long_bias = (
+            h1_fast > h1_slow and h1_slope > 0
+            and hclose[-1] > h1_fast and h1_gap >= 0.08 * h1_atr
+            and m15_fast > m15_slow and m15_slope > 0 and m15close[-1] > m15_fast
         )
-        bearish_resume = (
-            close < prev_close and close < m5_ema20
-            and m5_ema20 - 0.15 * atr <= high <= m5_ema20 + 0.75 * atr
-            and _has_rejection_candle(open_, high, low, close, "SELL")
+        short_bias = (
+            h1_fast < h1_slow and h1_slope < 0
+            and hclose[-1] < h1_fast and h1_gap >= 0.08 * h1_atr
+            and m15_fast < m15_slow and m15_slope < 0 and m15close[-1] < m15_fast
         )
 
-        if h1_up and m15_up and bullish_resume:
+        # A pullback must have interacted with the M5 value area during the
+        # preceding six closed candles. Entry is a fresh break of the prior
+        # candle's extreme, not a wick-shape pattern on the pullback candle.
+        recent = m5[-7:-1]
+        recent_lows = [_finite(c.get("low")) for c in recent]
+        recent_highs = [_finite(c.get("high")) for c in recent]
+        if not recent or any(v is None for v in recent_lows + recent_highs):
+            return None
+        pullback_low, pullback_high = min(recent_lows), max(recent_highs)
+        touched_long = any(
+            (_finite(c.get("low")) is not None)
+            and _finite(c.get("low")) <= m5_fast + 0.25 * atr
+            and _finite(c.get("low")) >= m5_fast - 1.35 * atr
+            for c in recent
+        )
+        touched_short = any(
+            (_finite(c.get("high")) is not None)
+            and _finite(c.get("high")) >= m5_fast - 0.25 * atr
+            and _finite(c.get("high")) <= m5_fast + 1.35 * atr
+            for c in recent
+        )
+
+        bullish_trigger = (
+            close > open_ and close > prev_high and close > m5_fast
+            and close - m5_fast <= 1.25 * atr
+        )
+        bearish_trigger = (
+            close < open_ and close < prev_low and close < m5_fast
+            and m5_fast - close <= 1.25 * atr
+        )
+
+        if long_bias and touched_long and bullish_trigger:
             entry = _finite(market.get("ask")) or close
-            stop = min(pullback_low, entry - 1.5 * atr)
-            target = entry + max(2.0 * (entry - stop), 2.5 * atr)
+            stop = min(pullback_low - 0.10 * atr, entry - 1.0 * atr)
             direction = Direction.BUY
-        elif h1_down and m15_down and bearish_resume:
+            risk = entry - stop
+            target = entry + 2.0 * risk
+        elif short_bias and touched_short and bearish_trigger:
             entry = _finite(market.get("bid")) or close
-            stop = max(pullback_high, entry + 1.5 * atr)
-            target = entry - max(2.0 * (stop - entry), 2.5 * atr)
+            stop = max(pullback_high + 0.10 * atr, entry + 1.0 * atr)
             direction = Direction.SELL
+            risk = stop - entry
+            target = entry - 2.0 * risk
         else:
             return None
 
-        risk = abs(entry - stop)
-        if (risk <= max(point * 2, spread * point)
-                or (direction is Direction.BUY and target <= entry)
-                or (direction is Direction.SELL and target >= entry)):
+        # Reject structurally oversized stops and entries whose spread consumes
+        # too much of the planned risk. Never silently widen risk to force a trade.
+        if (risk <= max(point * 2.0, spread * point)
+                or risk > 2.25 * atr
+                or (direction is Direction.BUY and (stop >= entry or target <= entry))
+                or (direction is Direction.SELL and (stop <= entry or target >= entry))):
             return None
+
+        confidence = 0.68
+        confidence += min(0.10, max(0.0, h1_gap / h1_atr) * 0.04)
+        confidence += 0.04 if (touched_long if direction is Direction.BUY else touched_short) else 0.0
+        confidence += 0.04 if regime.confidence >= 0.75 else 0.0
+        confidence = min(0.86, confidence)
         return StrategySignal(
-            self.spec.strategy_id, self.spec.version, identity, direction, 0.74,
-            "H1/M15 aligned trend + M5 EMA20 pullback rejection and resumption",
+            self.spec.strategy_id, self.spec.version, identity, direction, confidence,
+            "H1 directional structure + M15 trend/slope confirmation + M5 value-area pullback and prior-extreme break",
             regime.regime, entry, stop, target, direction.value,
             {
-                "atr_m5": atr, "h1_ema20": h1_ema20, "h1_ema50": h1_ema50,
-                "m15_ema20": m15_ema20, "m15_ema50": m15_ema50,
-                "m5_ema20": m5_ema20, "pullback_low": pullback_low,
+                "atr_m5": atr, "atr_h1": h1_atr,
+                "h1_ema20": h1_fast, "h1_ema50": h1_slow,
+                "h1_ema20_slope": h1_slope, "m15_ema20": m15_fast,
+                "m15_ema50": m15_slow, "m15_ema20_slope": m15_slope,
+                "m5_ema20": m5_fast, "pullback_low": pullback_low,
                 "pullback_high": pullback_high, "spread_points": spread,
+                "entry_trigger": "prior_candle_extreme_break",
+                "risk_atr": risk / atr, "planned_reward_risk": 2.0,
             },
         )
 
