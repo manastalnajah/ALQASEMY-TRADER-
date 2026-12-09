@@ -137,7 +137,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         for name, strategy_result in decision["strategy_votes"].items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
             named_strategy_directions.setdefault(name, Counter())[direction] += 1
-        if decision["stage"] == "named_strategy_consensus":
+        if decision["stage"] == "alpha_candidate":
             named_strategy_rejections[decision["reason"]] += 1
         for item in vote_items:
             layer_directions[item["layer"]][item["direction"]] += 1
@@ -176,7 +176,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     total = len(rows)
     analytical_approved = sum(
         1 for row in rows
-        if row.get("decision_stage") in {"named_strategy_consensus", "direction_alignment", "approved"}
+        if row.get("decision_stage") in {"alpha_candidate", "named_strategy_consensus", "direction_alignment", "approved"}
     )
     report = {
         "mode": "DIAGNOSTIC_ONLY_NO_TRADES_NO_PNL",
@@ -201,7 +201,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "warmup_skips": dict(skip_counts),
         "spread_filter_note": f"Entry layer receives observed ASK-BID spread in Dukascopy quote points; configured MAX_SPREAD_POINTS={config.max_spread_points}. Dukascopy quote precision is not asserted to equal broker MT5 SYMBOL_POINT.",
         "scope_note": "Uses the same shared analytical + named-strategy approval gate as production. Execution, broker sizing, fills, and PnL are not simulated.",
-        "policy": "Regime, structure and entry are mandatory and must agree; momentum/quant may abstain but any ready opposing vote vetoes; enabled named strategies remain unanimous.",
+        "policy": "Independent strategy candidates are ranked by weighted selection; opposing candidates are rejected only when the score margin is insufficient; UNKNOWN and HIGH_VOLATILITY remain hard vetoes.",
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"
