@@ -27,3 +27,16 @@ synchronization without applying today's offset to historical bars. Legacy
 MT5 candles tagged MT5_LEGACY_OFFSET remain ineligible for historical research
 until they are reimported or otherwise normalized. Do not change the configured
 timezone for an existing feed without re-normalizing its stored history.
+
+
+## Commission calibration from MT5 deal history
+
+The EA marks a closing-deal observation complete only when it can match the
+opening deal history for that position. It includes both `DEAL_COMMISSION`
+and `DEAL_FEE`, allocating entry-side charges proportionally across exits.
+The backend excludes legacy/incomplete rows, aggregates complete position
+observations by symbol, and only promotes the account/symbol profile after at
+least three position samples. The persisted amount is the observed absolute
+round-turn cost per lot, with sample count and observation interval. Changes
+to broker pricing require a fresh sample; rebates and tiered schedules are
+not separately modeled.
