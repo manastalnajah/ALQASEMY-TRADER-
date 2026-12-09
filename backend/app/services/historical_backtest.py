@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
-from dataclasses import asdict
 from typing import Mapping
 
 import numpy as np
@@ -314,7 +313,7 @@ async def run_symbol_historical_report(
     for tf in ("M5", "M15", "H1"):
         if tf == "M5":
             query = """
-                SELECT open_time, open, high, low, close, volume, data_source,
+                SELECT open_time, open, high, low, close, volume, data_source, source_timezone,
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                 FROM candles
@@ -329,7 +328,7 @@ async def run_symbol_historical_report(
             # discarded early-period HTF context on long backtests.
             query = """
                 WITH warmup AS (
-                    SELECT open_time, open, high, low, close, volume, data_source,
+                    SELECT open_time, open, high, low, close, volume, data_source, source_timezone,
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                     FROM candles
@@ -337,7 +336,7 @@ async def run_symbol_historical_report(
                       AND is_closed = true AND open_time < :start
                     ORDER BY open_time DESC LIMIT 300
                 ), period AS (
-                    SELECT open_time, open, high, low, close, volume, data_source,
+                    SELECT open_time, open, high, low, close, volume, data_source, source_timezone,
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                     FROM candles
@@ -355,6 +354,15 @@ async def run_symbol_historical_report(
         rows[tf] = result.mappings().all()
     data_source = resolve_historical_data_source(rows)
     contract = await load_contract_spec(db, symbol, account_id=account_id)
+    if data_source == "MT5_TZ_NORMALIZED":
+        normalized_timezones = {
+            str(row.get("source_timezone") or "").strip()
+            for timeframe_rows in rows.values() for row in timeframe_rows
+        }
+        if normalized_timezones != {str(contract.server_timezone or "").strip()}:
+            raise ValueError(
+                "historical research blocked: stored candle timezone provenance does not match the current broker contract; re-normalize the feed"
+            )
     if data_source.startswith("MT5") and data_source != "MT5_TZ_NORMALIZED":
         raise ValueError("historical research blocked: MT5 candles were not normalized from broker-local time using the configured IANA timezone; resynchronize/import corrected candles")
     if contract.broker_key != broker_key or contract.server_key != server_key:
