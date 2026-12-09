@@ -261,7 +261,7 @@ def run_local_symbol_report(
         "strategy_gate": {
             "implementation": "regime_selected_canonical_alpha_models",
             "enabled_strategies": list(enabled_strategy_names(live_settings)),
-            "selection_policy": "trend_following_only_in_trending; mean_reversion_only_in_ranging; high_volatility_transition_unknown_veto",
+            "selection_policy": "weighted_independent_strategy_selection; transition eligibility is evidence-gated; UNKNOWN and HIGH_VOLATILITY vetoed",
             "portfolio_identity": {"broker_key": broker_key, "server_key": server_key, "feed_key": feed_key},
         },
         "period": {
