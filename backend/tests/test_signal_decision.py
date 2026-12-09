@@ -122,7 +122,7 @@ def _transition_fixture(monkeypatch, scores):
     )
     monkeypatch.setattr(
         signal_decision, "_transition_candidates",
-        lambda market, assessment: [(trend, scores[0]), (mean_reversion, scores[1])],
+        lambda market, assessment, enabled=None: [(trend, scores[0]), (mean_reversion, scores[1])],
     )
     return signal_decision.evaluate_signal_decision(
         {"symbol": "EURUSD", "max_spread_points": 350.0}, {}, {},
@@ -161,3 +161,28 @@ def test_candidate_quality_score_is_bounded_and_uses_observable_evidence():
     )
 
     assert 0.0 <= score <= 100.0
+
+
+
+def test_disabled_strategy_is_not_actionable_even_if_engine_reports_signal(monkeypatch):
+    expected = _decision(candidate=True)
+    monkeypatch.setattr(
+        signal_decision._engine, "evaluate",
+        lambda market, snapshot_id, candle_time: expected,
+    )
+    settings = SimpleNamespace(enabled_strategies=("mean_reversion",))
+    result = signal_decision.evaluate_signal_decision(
+        {"symbol": "EURUSD"}, {}, {}, "snapshot-1",
+        "2025-12-01T10:00:00+00:00", settings=settings,
+    )
+
+    assert result["approved"] is False
+    assert result["selected_strategy"] is None
+    assert result["active_strategies"] == ("mean_reversion",)
+    assert result["strategy_votes"]["trend_following"]["enabled"] is False
+    assert result["strategy_votes"]["trend_following"]["decision"] == "HOLD"
+
+
+def test_enabled_strategy_names_respects_runtime_configuration():
+    settings = SimpleNamespace(enabled_strategies=("trend_following", "legacy_alias"))
+    assert signal_decision.enabled_strategy_names(settings) == ("trend_following",)
