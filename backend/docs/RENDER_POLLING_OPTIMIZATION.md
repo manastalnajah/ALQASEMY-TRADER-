@@ -35,7 +35,8 @@ are now no-ops because specs/history bootstrap is performed by `PerformInitialSy
 - Live operation uses MT5's local shift-1 bar timestamp as the watermark.
 - The EA sends exactly one closed candle after detecting a newer closed bar.
 - The local watermark advances only after the HTTP POST succeeds.
-- The live path does not call `GET /candles/status`.
+- The live path checks `GET /candles/status` once after a newly closed-candle POST to confirm the background database task committed it; it does not poll status continuously.
+- If persistence is not yet visible, the EA retries no more than once every 10 seconds for that symbol/timeframe.
 - The backend candle upsert now skips the SQL UPDATE when OHLCV, closed state and source
   are identical, avoiding needless row rewrites if a duplicate is ever received.
 
