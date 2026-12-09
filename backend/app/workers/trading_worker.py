@@ -473,7 +473,14 @@ async def run_cycle():
                     WHERE account_id = CAST(:account_id AS UUID)
                       AND status IN ('pending', 'processing')
                 """), {"account_id": account_id})).scalar() or 0)
-                capacity = max(0, int(config.max_open_positions) - open_count - pending_count)
+                live_pending_count = int((await db.execute(text("""
+                    SELECT COUNT(*) FROM pending_orders
+                    WHERE account_id = CAST(:account_id AS UUID)
+                """), {"account_id": account_id})).scalar() or 0)
+                capacity = max(
+                    0, int(config.max_open_positions) - open_count
+                    - pending_count - live_pending_count
+                )
                 existing_exposures, existing_risk_unknown = await _existing_portfolio_risk(
                     db, account_id, float(account.get("equity") or account.get("balance") or 0.0)
                 )
