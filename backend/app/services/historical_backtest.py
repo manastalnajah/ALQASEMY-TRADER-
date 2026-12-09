@@ -192,8 +192,7 @@ def build_consensus_signals(
     h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
     signals = [None] * len(m5)
     strategy_signal_matrix: dict[str, list] = {
-        "trend_following": [None] * len(m5),
-        "mean_reversion": [None] * len(m5),
+        spec.strategy_id: [None] * len(m5) for spec in StrategyRegistry().specs()
     }
     for i in range(len(m5)):
         current = m5.iloc[i]
