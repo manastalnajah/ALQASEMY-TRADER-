@@ -125,6 +125,8 @@ BEGIN
        OR COALESCE((sr.quality_checks->>'transaction_costs_included')::boolean, false) IS NOT TRUE
        OR COALESCE((sr.quality_checks->>'drawdown_within_limit')::boolean, false) IS NOT TRUE
        OR COALESCE((sr.quality_checks->>'stability_passed')::boolean, false) IS NOT TRUE
+       OR COALESCE((sr.quality_checks->>'financing_costs_modelled')::boolean, false) IS NOT TRUE
+       OR COALESCE((sr.quality_checks->>'broker_cost_profile_known')::boolean, false) IS NOT TRUE
        OR COALESCE((pr.quality_checks->>'portfolio_review_passed')::boolean, false) IS NOT TRUE
        OR COALESCE((pr.quality_checks->>'portfolio_approved')::boolean, false) IS NOT TRUE THEN
         RAISE EXCEPTION 'research quality checks are incomplete';
