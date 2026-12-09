@@ -42,6 +42,22 @@ def evaluate_signal_decision(
             "family": evaluation.spec.family,
             "regime": decision.regime.regime.value,
         }
+    strategy_candidates = {}
+    for evaluation in decision.evaluations:
+        signal = evaluation.signal
+        if signal is not None:
+            strategy_candidates[evaluation.spec.strategy_id] = {
+                "strategy_version": signal.strategy_version,
+                "direction": signal.direction.value,
+                "confidence": signal.confidence,
+                "entry_reference": signal.entry_reference,
+                "invalidation_reference": signal.stop_reference,
+                "target_reference": signal.target_reference,
+                "regime": signal.regime.value,
+                "reason": signal.reason,
+                "evidence": dict(signal.evidence),
+                "candidate_only": True,
+            }
     if selected is not None:
         # SL/TP geometry remains the responsibility of the central risk layer.
         results[selected.strategy_id] = {
@@ -70,9 +86,7 @@ def evaluate_signal_decision(
         snapshot_id=snapshot_id,
     )
     active = tuple(e.spec.strategy_id for e in decision.evaluations)
-    stage = "research_promotion" if selected is not None and not decision.approved else (
-        "approved" if decision.approved else "regime_or_signal"
-    )
+    stage = "alpha_candidate" if decision.approved else "regime_or_signal"
     return {
         "approved": decision.approved,
         "direction": decision.direction,
@@ -81,6 +95,7 @@ def evaluate_signal_decision(
         "votes": (),
         "consensus": consensus,
         "strategy_votes": strategy_votes,
+        "strategy_candidates": strategy_candidates,
         "named_consensus": named,
         "active_strategies": active,
         "regime": {
@@ -100,8 +115,8 @@ def evaluate_signal_decision(
         },
         "selected_strategy": decision.strategy_id or None,
         "promotion": {
-            "approved": decision.promotion.approved,
-            "reason": decision.promotion.reason,
-            "artifact_id": decision.promotion.artifact_id,
+            "approved": False,
+            "reason": "persisted_research_approval_required_at_execution_boundary",
+            "artifact_id": "",
         },
     }
