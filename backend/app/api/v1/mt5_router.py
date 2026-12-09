@@ -441,16 +441,18 @@ async def process_candles_background_task(
             params=[{"feed_key":feed_key,"sym":req.symbol,"tf":req.timeframe,
                 "ot":c.open_time,"o":c.open,"h":c.high,"l":c.low,"c":c.close,
                 "v":c.volume,"ic":getattr(c,"is_closed",True),
-                "ds":("MT5_TZ_NORMALIZED" if req.server_timezone else "MT5_LEGACY_OFFSET")} for c in req.candles]
+                "ds":("MT5_TZ_NORMALIZED" if req.server_timezone else "MT5_LEGACY_OFFSET"),
+                "source_timezone":(req.server_timezone or None)} for c in req.candles]
             for i in range(0,len(params),100):
                 await db.execute(text("""
                     INSERT INTO candles(feed_key,symbol_name,timeframe,open_time,open,high,low,close,
-                                        volume,is_closed,data_source,created_at)
-                    VALUES(:feed_key,:sym,:tf,:ot,:o,:h,:l,:c,:v,:ic,:ds,NOW())
+                                        volume,is_closed,data_source,source_timezone,created_at)
+                    VALUES(:feed_key,:sym,:tf,:ot,:o,:h,:l,:c,:v,:ic,:ds,:source_timezone,NOW())
                     ON CONFLICT(feed_key,symbol_name,timeframe,open_time) DO UPDATE SET
                       open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,
                       volume=EXCLUDED.volume,is_closed = candles.is_closed OR EXCLUDED.is_closed,
-                      data_source=EXCLUDED.data_source
+                      data_source=EXCLUDED.data_source,
+                      source_timezone=EXCLUDED.source_timezone
                     WHERE (
                       candles.open,candles.high,candles.low,candles.close,
                       candles.volume,candles.is_closed,candles.data_source
@@ -508,6 +510,25 @@ async def sync_candles(
             raise HTTPException(
                 409,
                 "Candle server_timezone does not match the synchronized broker contract; sync symbol specs first",
+            )
+        async with AsyncSessionLocal() as session:
+            conflicting_timezone = (await session.execute(text("""
+                SELECT 1
+                FROM trading_accounts ta
+                JOIN account_symbol_valuations av ON av.account_id = ta.id
+                WHERE ta.broker_key = :broker_key AND ta.server_key = :server_key
+                  AND av.symbol = :symbol
+                  AND NULLIF(av.server_timezone, '') IS NOT NULL
+                  AND av.server_timezone <> :server_timezone
+                LIMIT 1
+            """), {
+                "broker_key": bk, "server_key": sk, "symbol": req.symbol,
+                "server_timezone": req.server_timezone,
+            })).first()
+        if conflicting_timezone:
+            raise HTTPException(
+                409,
+                "Broker/server candle feed already has a different configured timezone",
             )
 
     # Commit before acknowledging. The EA immediately reads the closed-candle
