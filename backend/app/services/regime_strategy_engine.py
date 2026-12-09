@@ -543,6 +543,166 @@ class MeanReversionStrategy:
         )
 
 
+
+class OpeningRangeBreakoutStrategy:
+    """UTC London-opening range breakout; signal only after a completed M5 close."""
+    spec = StrategySpec("orb_breakout", "1.0.0", "opening_range",
+        frozenset({Regime.TRENDING, Regime.RANGING}), ("M5",),
+        frozenset({"long", "short", "session_range", "closed_bar_breakout", "atr_protection"}))
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime not in self.spec.supported_regimes or len(m5) < 60:
+            return None
+        point = _finite(market.get("point")) or 0.0
+        spread = _finite(market.get("spread_points")) or 0.0
+        max_spread = _finite(market.get("max_spread_points")) or 0.0
+        atr = _atr(m5)
+        if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread or not atr:
+            return None
+        stamp = _parse_timestamp(m5[-1].get("open_time"))
+        if stamp is None:
+            return None
+        # Fixed UTC window avoids broker-local/DST ambiguity in historical replay.
+        day = stamp.date()
+        session = [c for c in m5[:-1] if (ts := _parse_timestamp(c.get("open_time")))
+                   and ts.date() == day and ts.hour == 7]
+        if len(session) < 6 or stamp.hour < 8:
+            return None
+        highs = [_finite(c.get("high")) for c in session]
+        lows = [_finite(c.get("low")) for c in session]
+        if any(v is None for v in highs + lows):
+            return None
+        range_high, range_low = max(highs), min(lows)
+        range_size = range_high - range_low
+        if range_size < 0.35 * atr or range_size > 2.5 * atr:
+            return None
+        last = m5[-1]
+        o, h, l, c = (_finite(last.get(k)) for k in ("open", "high", "low", "close"))
+        if None in (o, h, l, c):
+            return None
+        direction = Direction.BUY if c > range_high and c > o else (
+            Direction.SELL if c < range_low and c < o else None)
+        if direction is None:
+            return None
+        entry = (_finite(market.get("ask")) if direction is Direction.BUY
+                 else _finite(market.get("bid"))) or c
+        stop = range_high - 0.15 * atr if direction is Direction.BUY else range_low + 0.15 * atr
+        if direction is Direction.BUY and stop >= entry:
+            stop = min(range_low, l) - 0.1 * atr
+        if direction is Direction.SELL and stop <= entry:
+            stop = max(range_high, h) + 0.1 * atr
+        risk = abs(entry - stop)
+        if risk <= max(2 * point, spread * point) or risk > 2.75 * atr:
+            return None
+        target = entry + 2.0 * risk if direction is Direction.BUY else entry - 2.0 * risk
+        return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction,
+            0.72, "UTC 07:00-08:00 opening range closed-bar breakout", regime.regime,
+            entry, stop, target, direction.value,
+            {"range_high": range_high, "range_low": range_low, "range_atr": range_size / atr,
+             "atr_m5": atr, "spread_points": spread, "session_timezone": "UTC",
+             "session_window": "07:00-08:00", "planned_reward_risk": 2.0})
+
+
+class PreviousSessionFloorFadeStrategy:
+    """Fade a sweep of the prior UTC day's extreme only after reclaim/rejection."""
+    spec = StrategySpec("previous_session_floor_fade", "1.0.0", "session_fade",
+        frozenset({Regime.RANGING}), ("M5",),
+        frozenset({"long", "short", "previous_session_extreme", "reclaim", "atr_protection"}))
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime is not Regime.RANGING or len(m5) < 300:
+            return None
+        point = _finite(market.get("point")) or 0.0
+        spread = _finite(market.get("spread_points")) or 0.0
+        max_spread = _finite(market.get("max_spread_points")) or 0.0
+        atr = _atr(m5)
+        stamp = _parse_timestamp(m5[-1].get("open_time"))
+        if point <= 0 or not atr or stamp is None or max_spread <= 0 or spread > max_spread:
+            return None
+        prior_day = stamp.date().toordinal() - 1
+        prior = [c for c in m5[:-1] if (ts := _parse_timestamp(c.get("open_time")))
+                 and ts.date().toordinal() == prior_day]
+        if len(prior) < 100:
+            return None
+        highs = [_finite(c.get("high")) for c in prior]
+        lows = [_finite(c.get("low")) for c in prior]
+        if any(v is None for v in highs + lows):
+            return None
+        floor, ceiling = min(lows), max(highs)
+        o, h, l, c = (_finite(m5[-1].get(k)) for k in ("open", "high", "low", "close"))
+        if None in (o, h, l, c):
+            return None
+        if l < floor - 0.05 * atr and c > floor and c > o:
+            direction = Direction.BUY
+            entry = (_finite(market.get("ask")) or c)
+            stop = l - 0.20 * atr
+            target = min(ceiling, entry + 2.0 * (entry - stop))
+        elif h > ceiling + 0.05 * atr and c < ceiling and c < o:
+            direction = Direction.SELL
+            entry = (_finite(market.get("bid")) or c)
+            stop = h + 0.20 * atr
+            target = max(floor, entry - 2.0 * (stop - entry))
+        else:
+            return None
+        risk = abs(entry - stop)
+        reward = abs(target - entry)
+        if risk <= max(2 * point, spread * point) or risk > 3 * atr or reward / risk < 1.5:
+            return None
+        return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction,
+            0.70, "Prior UTC session extreme swept and reclaimed with completed-candle close",
+            regime.regime, entry, stop, target, direction.value,
+            {"previous_session_low": floor, "previous_session_high": ceiling,
+             "atr_m5": atr, "spread_points": spread, "planned_reward_risk": reward / risk})
+
+
+class LiquiditySweepFadeStrategy:
+    """Require a wick through a prior confirmed swing and a close back inside."""
+    spec = StrategySpec("liquidity_sweep_fade", "1.0.0", "liquidity_sweep",
+        frozenset({Regime.TRENDING, Regime.RANGING}), ("M5",),
+        frozenset({"long", "short", "swing_liquidity", "reclaim", "atr_protection"}))
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime not in self.spec.supported_regimes or len(m5) < 40:
+            return None
+        point = _finite(market.get("point")) or 0.0
+        spread = _finite(market.get("spread_points")) or 0.0
+        max_spread = _finite(market.get("max_spread_points")) or 0.0
+        atr = _atr(m5)
+        if point <= 0 or not atr or max_spread <= 0 or spread < 0 or spread > max_spread:
+            return None
+        prior = m5[-21:-1]
+        highs = [_finite(x.get("high")) for x in prior]
+        lows = [_finite(x.get("low")) for x in prior]
+        if any(v is None for v in highs + lows):
+            return None
+        swing_high, swing_low = max(highs), min(lows)
+        o, h, l, c = (_finite(m5[-1].get(k)) for k in ("open", "high", "low", "close"))
+        if None in (o, h, l, c):
+            return None
+        if l < swing_low - 0.05 * atr and c > swing_low and c > o:
+            direction = Direction.BUY
+            entry = (_finite(market.get("ask")) or c)
+            stop = l - 0.15 * atr
+        elif h > swing_high + 0.05 * atr and c < swing_high and c < o:
+            direction = Direction.SELL
+            entry = (_finite(market.get("bid")) or c)
+            stop = h + 0.15 * atr
+        else:
+            return None
+        risk = abs(entry - stop)
+        if risk <= max(2 * point, spread * point) or risk > 2.5 * atr:
+            return None
+        target = entry + 2.0 * risk if direction is Direction.BUY else entry - 2.0 * risk
+        return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction,
+            0.71, "Prior 20-bar swing liquidity swept and reclaimed on a closed M5 candle",
+            regime.regime, entry, stop, target, direction.value,
+            {"swing_high": swing_high, "swing_low": swing_low, "atr_m5": atr,
+             "spread_points": spread, "sweep_depth_atr":
+             ((swing_low - l) if direction is Direction.BUY else (h - swing_high)) / atr,
+             "planned_reward_risk": 2.0})
+
+
+
 class StrategyRegistry:
     """Canonical IDs prevent aliases from duplicating a strategy vote."""
 
@@ -550,6 +710,9 @@ class StrategyRegistry:
         self._strategies = {
             TrendFollowingStrategy.spec.strategy_id: TrendFollowingStrategy(),
             MeanReversionStrategy.spec.strategy_id: MeanReversionStrategy(),
+            OpeningRangeBreakoutStrategy.spec.strategy_id: OpeningRangeBreakoutStrategy(),
+            PreviousSessionFloorFadeStrategy.spec.strategy_id: PreviousSessionFloorFadeStrategy(),
+            LiquiditySweepFadeStrategy.spec.strategy_id: LiquiditySweepFadeStrategy(),
         }
 
     def specs(self) -> tuple[StrategySpec, ...]:
