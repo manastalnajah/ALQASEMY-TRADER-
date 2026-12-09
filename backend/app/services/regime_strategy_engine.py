@@ -166,7 +166,7 @@ def _timeframes_synchronized(identity: MarketIdentity, h1: Sequence[Mapping[str,
         return False
     age_h1 = (t5 - t1).total_seconds()
     age_m15 = (t5 - t15).total_seconds()
-    return 0 <= age_h1 <= 7200 and 0 <= age_m15 <= 1800
+    return 0 <= age_h1 <= 3600 and 0 <= age_m15 <= 900
 
 
 def _ema(values: Sequence[float], period: int) -> float | None:
@@ -346,7 +346,7 @@ class TrendFollowingStrategy:
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
         max_spread = _finite(market.get("max_spread_points")) or 0.0
-        if point <= 0 or spread <= 0 or max_spread <= 0 or spread > max_spread:
+        if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
             return None
         up = ema20 > ema50 and hclose[-1] > ema20
         down = ema20 < ema50 and hclose[-1] < ema20
