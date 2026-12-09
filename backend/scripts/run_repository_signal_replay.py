@@ -1,8 +1,8 @@
 """Offline signal-only historical replay using repository Dukascopy data.
 
 This diagnostic needs no broker contract profile because it does not calculate PnL,
-position size, fills, commissions, or equity. It evaluates the production unanimous
-five-layer consensus against historical paired BID/ASK bars.
+position size, fills, commissions, or equity. It evaluates the shared weighted,
+regime-aware strategy selector against historical paired BID/ASK bars.
 """
 from __future__ import annotations
 
