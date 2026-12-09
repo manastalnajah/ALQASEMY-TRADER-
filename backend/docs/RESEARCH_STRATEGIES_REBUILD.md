@@ -19,7 +19,7 @@ No strategy is live-approved by this change. The current live promotion lookup m
 
 - M5 closed bars only.
 - Fixed UTC opening range: 07:00–08:00 UTC, computed from the completed bars available before the trigger bar.
-- Requires at least six range bars, a range between 0.35 and 2.5 M5 ATR, and a completed close beyond the range in the breakout direction.
+- Requires at least six range bars, a range between 0.35 and 2.5 M5 ATR, and a completed close beyond the range in the breakout direction. Only the first breakout attempt of that UTC session is eligible; later candles cannot repeat the same ORB signal.
 - Entry reference uses ASK for BUY and BID for SELL.
 - Structural stop is anchored to the range boundary with an ATR fallback; rejects stops consumed by spread or wider than 2.75 ATR.
 - Initial research target: 2R.
