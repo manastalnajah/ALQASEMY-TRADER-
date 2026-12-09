@@ -576,6 +576,16 @@ class OpeningRangeBreakoutStrategy:
         range_size = range_high - range_low
         if range_size < 0.35 * atr or range_size > 2.5 * atr:
             return None
+        # One first-break attempt per UTC session. Do not keep emitting the same
+        # breakout on every subsequent candle after the range has already broken.
+        post_range_closes = [
+            _finite(c.get("close")) for c in m5[:-1]
+            if (ts := _parse_timestamp(c.get("open_time")))
+            and ts.date() == day and ts.hour >= 8
+        ]
+        if any(value is not None and (value > range_high or value < range_low)
+               for value in post_range_closes):
+            return None
         last = m5[-1]
         o, h, l, c = (_finite(last.get(k)) for k in ("open", "high", "low", "close"))
         if None in (o, h, l, c):
