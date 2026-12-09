@@ -2411,7 +2411,7 @@ bool SyncHistoryDeals()
          open_price = cached_price;
          open_time  = cached_time;
          side = (cached_type == DEAL_TYPE_BUY) ? "BUY" : "SELL";
-         if(cached_open_volume > 0.0 && vol > 0.0)
+         if(entry_type == DEAL_ENTRY_OUT && cached_open_volume > 0.0 && vol > 0.0)
          {
             comm += cached_open_charges * MathMin(1.0, vol / cached_open_volume);
             commission_complete = true;
