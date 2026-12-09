@@ -20,6 +20,7 @@ from app.indicators.moving_average import calculate_sma
 from app.indicators.rsi import calculate_rsi
 from app.indicators.atr import calculate_atr
 from app.services.strategy_evaluator import evaluate_and_execute_strategy
+from app.services.portfolio_construction import construct_account_portfolio
 from app.services.broker_contracts import load_contract_spec, build_feed_key
 from app.logging.logger import system_logger
 from app.api.v1.bot_router import is_bot_running
@@ -113,9 +114,10 @@ async def _analyze_symbol_feed(
     broker_key: str,
     server_key: str,
     feed_key: str,
+    candidates_by_account: dict,
 ):
     """
-    تحليل رمز واحد وإرسال الإشارة لكل حساب نشط.
+    تحليل رمز واحد وتجميع المرشحين لكل حساب قبل بناء المحفظة.
 
     - يتم تقييم السوق (الشموع والمؤشرات) مرة واحدة.
     - لكل حساب، تُحسب اللوت بحسب رصيده.
@@ -311,7 +313,13 @@ async def _analyze_symbol_feed(
             account_id,
             "",
             market_for_account,
+            execute=False,
         )
+        if result.get("status") == "candidate" and result.get("decision") in {"BUY", "SELL"}:
+            candidates_by_account.setdefault(account_id, []).append({
+                **result,
+                "market_data": market_for_account,
+            })
 
         if result.get("decision") in VALID_DECISIONS:
             system_logger.info(
@@ -331,6 +339,7 @@ async def analyze_symbol(
     db: AsyncSession,
     symbol: str,
     active_accounts: list,
+    candidates_by_account: dict,
 ):
     """Run independent market analysis per broker/server feed."""
     groups = {}
@@ -344,7 +353,9 @@ async def analyze_symbol(
         feed_key = build_feed_key("mt5", broker_key, server_key)
         groups.setdefault((broker_key,server_key,feed_key),[]).append(account)
     for (broker_key,server_key,feed_key),accounts in groups.items():
-        await _analyze_symbol_feed(db,symbol,accounts,broker_key,server_key,feed_key)
+        await _analyze_symbol_feed(
+            db, symbol, accounts, broker_key, server_key, feed_key, candidates_by_account
+        )
 
 
 async def run_cycle():
@@ -395,15 +406,55 @@ async def run_cycle():
                 return
 
             # --------------------------------------------------
-            # 4. تحليل الرموز
-            # --------------------------------------------------
+            # 4. Analyse every symbol first. No opening order is submitted until
+            # the account-wide candidate set has been assembled.
+            candidates_by_account = {}
             for symbol in config.symbols:
                 try:
-                    await analyze_symbol(db, symbol, active_accounts)
+                    await analyze_symbol(db, symbol, active_accounts, candidates_by_account)
                 except Exception as sym_exc:
                     system_logger.exception(
                         "Symbol analysis failed for %s: %s",
                         symbol, sym_exc,
+                    )
+
+            # 5. Construct one risk-bounded portfolio per account across all symbols.
+            for account in active_accounts:
+                account_id = str(account["id"])
+                candidates = candidates_by_account.get(account_id, [])
+                if not candidates:
+                    continue
+                open_count = int((await db.execute(text("""
+                    SELECT COUNT(*) FROM open_positions
+                    WHERE account_id = CAST(:account_id AS UUID)
+                """), {"account_id": account_id})).scalar() or 0)
+                pending_count = int((await db.execute(text("""
+                    SELECT COUNT(*) FROM trade_commands
+                    WHERE account_id = CAST(:account_id AS UUID)
+                      AND status IN ('pending', 'processing')
+                """), {"account_id": account_id})).scalar() or 0)
+                capacity = max(0, int(config.max_open_positions) - open_count - pending_count)
+                portfolio = construct_account_portfolio(
+                    candidates,
+                    risk_per_trade_pct=float(config.risk_per_trade_pct),
+                    max_portfolio_risk_pct=float(config.max_portfolio_risk_pct),
+                    max_currency_exposure_pct=float(config.max_currency_exposure_pct),
+                    max_new_positions=capacity,
+                )
+                system_logger.info(
+                    "ACCOUNT PORTFOLIO [%s] accepted=%s rejected=%s risk=%.3f%% currencies=%s",
+                    account.get("account_number"), len(portfolio["accepted"]),
+                    len(portfolio["rejected"]), portfolio.get("total_planned_risk_pct", 0.0),
+                    portfolio.get("currency_exposure_pct", {}),
+                )
+                for candidate in portfolio["accepted"]:
+                    market_data = candidate["market_data"]
+                    result = await evaluate_and_execute_strategy(
+                        db, account_id, "", market_data, execute=True
+                    )
+                    system_logger.info(
+                        "PORTFOLIO EXECUTION [%s] %s -> %s",
+                        account.get("account_number"), market_data.get("symbol"), result,
                     )
 
             await db.commit()
