@@ -87,7 +87,8 @@ def test_ea_live_candle_sync_is_closed_bar_driven_without_status_polling():
     assert "CopyRates(symbol,timeframe,1,1,rates)" in live_sync
     assert '"is_closed\\\\":true' in live_sync or '"is_closed\\":true' in live_sync
     assert '"/api/v1/mt5/candles/sync"' in live_sync
-    assert "BackendLastCandleTime" not in live_sync
+    assert live_sync.index('Http("POST","/api/v1/mt5/candles/sync"') < live_sync.index("BackendLastCandleTime")
+    assert "g_last_candle_attempt" in live_sync
 
 
 def test_ea_no_longer_repeats_specs_and_historical_sync_in_periodic_state_machine():
