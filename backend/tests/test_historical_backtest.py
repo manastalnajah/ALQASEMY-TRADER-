@@ -125,38 +125,7 @@ def test_historical_replay_treats_unlabelled_legacy_rows_consistently():
     }
     assert resolve_historical_data_source(rows) == "LEGACY"
 
-class _FakeNamedStrategyManager:
-    def __init__(self, decision):
-        self.decision = decision
-        self.calls = 0
-        self.max_candle_window = 0
-        self.last_market_data = None
-
-    def execute(self, name, market_data):
-        self.calls += 1
-        self.last_market_data = market_data
-        self.max_candle_window = max(self.max_candle_window, len(market_data["candles"]))
-        return {"decision": self.decision}
-
-
-def _unanimous_buy_votes(**kwargs):
-    return [
-        StrategyVote(
-            layer=layer, direction="BUY", symbol=kwargs["market"]["symbol"],
-            timeframe="M5", snapshot_id=kwargs["snapshot_id"],
-            candle_time=kwargs["candle_time"], ready=True, reason="test",
-        )
-        for layer in REQUIRED_LAYERS
-    ]
-
-
-@pytest.mark.parametrize(
-    ("named_decision", "expected_approved"),
-    [("BUY", True), ("SELL", False), ("HOLD", False)],
-)
-def test_historical_replay_uses_complete_shared_live_gate(
-    monkeypatch, named_decision, expected_approved
-):
+def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geometry(monkeypatch):
     start = datetime(2025, 12, 1, tzinfo=timezone.utc)
     m5 = _bars(start, 250, 5)
     m15 = _bars(start - timedelta(days=2), 100, 15)
@@ -173,46 +142,48 @@ def test_historical_replay_uses_complete_shared_live_gate(
         def analyze_structure(self, candles_h1, candles_m15, candles_m5):
             return {"H1": {}, "M15": {}, "M5": {}}
 
+    def fake_decision(market, structure, quant, snapshot, candle_time, **kwargs):
+        assert market["broker_key"] == "demo-broker"
+        assert market["server_key"] == "demo-server"
+        assert market["feed_key"] == "demo-feed"
+        assert market["point"] == pytest.approx(0.00001)
+        assert market["bid"] < market["ask"]
+        return {
+            "approved": True,
+            "direction": "BUY",
+            "reason": "test_candidate",
+            "active_strategies": ("trend_following",),
+            "selected_strategy": "trend_following",
+            "strategy_candidates": {
+                "trend_following": {
+                    "strategy_version": "2.0.0",
+                    "direction": "BUY",
+                    "confidence": 0.8,
+                    "entry_reference": 1.101,
+                    "invalidation_reference": 1.100,
+                    "target_reference": 1.103,
+                    "regime": "TRENDING",
+                    "reason": "test",
+                }
+            },
+        }
+
     monkeypatch.setattr(historical_backtest, "QuantAnalyzer", FakeQuantAnalyzer)
     monkeypatch.setattr(historical_backtest, "MarketStructureEngine", FakeStructureEngine)
-    monkeypatch.setattr(
-        historical_backtest, "calculate_atr",
-        lambda frame, period: pd.Series([0.001] * len(frame)),
-    )
-    monkeypatch.setattr(
-        signal_decision, "evaluate_strategy_layers", _unanimous_buy_votes
-    )
+    monkeypatch.setattr(signal_decision, "evaluate_signal_decision", fake_decision)
 
-    manager = _FakeNamedStrategyManager(named_decision)
-    settings = SimpleNamespace(
-        enabled_strategies=("golden_setup",),
-        allow_golden_setup=True,
-        allow_smart_limits=False,
-        allow_scalping=False,
-    )
-    signals = build_consensus_signals(
+    matrix = build_consensus_signals(
         m5, m15, h1, "EURUSD",
         spread_price=0.0001, point=0.00001,
-        strategy_manager=manager, settings=settings,
+        feed_key="demo-feed", broker_key="demo-broker",
+        server_key="demo-server", return_strategy_signals=True,
     )
-
-    emitted = [signal for signal in signals if signal is not None]
-    assert bool(emitted) is expected_approved
-    assert manager.calls > 0
-    # Golden Setup requires 210 bars; the live M5 window is 250, not 150.
-    assert manager.max_candle_window == 250
-    assert manager.last_market_data["point"] == pytest.approx(0.00001)
-    assert manager.last_market_data["strategy_close"] is not None
-    assert manager.last_market_data["close_prev"] is not None
-    assert manager.last_market_data["rsi"] is not None
-    assert manager.last_market_data["rsi_prev"] is not None
-    assert manager.last_market_data["ma_14"] is not None
-    assert manager.last_market_data["ma_14_prev"] is not None
-    if expected_approved:
-        assert all(signal["direction"] == "BUY" for signal in emitted)
-        assert all(signal["active_strategies"] == ["golden_setup"] for signal in emitted)
-    else:
-        assert emitted == []
+    assert set(matrix) == {"trend_following"}
+    emitted = [item for item in matrix["trend_following"] if item is not None]
+    assert emitted
+    assert all(item["strategy_version"] == "2.0.0" for item in emitted)
+    assert all(item["stop_distance"] == pytest.approx(0.001) for item in emitted)
+    assert all(item["target_distance"] == pytest.approx(0.002) for item in emitted)
 
 
 def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():
