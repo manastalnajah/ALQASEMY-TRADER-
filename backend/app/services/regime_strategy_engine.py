@@ -289,6 +289,7 @@ class MarketRegimeClassifier:
                     "volatility_ratio": vol_ratio, "trend_gap": trend_gap,
                     "atr_h1": atr}
         if vol_ratio >= 2.5:
+            self._regime_state.pop((identity.feed_key, identity.symbol), None)
             return RegimeAssessment(identity, Regime.HIGH_VOLATILITY,
                                     min(0.99, 0.65 + (vol_ratio - 2.5) * 0.1),
                                     evidence, "realized_volatility_expansion")
