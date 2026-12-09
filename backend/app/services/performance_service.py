@@ -178,9 +178,14 @@ class PerformanceService:
                             volume = EXCLUDED.volume,
                             close_price = EXCLUDED.close_price,
                             profit = EXCLUDED.profit,
-                            commission = EXCLUDED.commission,
+                            commission = CASE
+                                WHEN EXCLUDED.commission_complete THEN EXCLUDED.commission
+                                ELSE trade_history.commission
+                            END,
                             swap = EXCLUDED.swap,
-                            commission_complete = EXCLUDED.commission_complete,
+                            commission_complete = (
+                                trade_history.commission_complete OR EXCLUDED.commission_complete
+                            ),
                             magic = EXCLUDED.magic,
                             comment = CASE
                                 WHEN EXCLUDED.comment <> '' THEN EXCLUDED.comment
@@ -209,12 +214,12 @@ class PerformanceService:
                         SELECT symbol, position_ticket,
                                SUM(ABS(COALESCE(commission, 0))) AS total_cost,
                                SUM(volume) AS closed_volume,
+                               BOOL_AND(commission_complete) AS all_commission_complete,
                                MIN(close_time) AS observed_from,
                                MAX(close_time) AS observed_to
                         FROM trade_history
                         WHERE account_id = CAST(:account_id AS UUID)
                           AND position_ticket > 0
-                          AND commission_complete = TRUE
                           AND close_time IS NOT NULL
                         GROUP BY symbol, position_ticket
                     )
@@ -223,7 +228,7 @@ class PerformanceService:
                            MIN(observed_from) AS observed_from,
                            MAX(observed_to) AS observed_to
                     FROM position_costs
-                    WHERE closed_volume > 0
+                    WHERE closed_volume > 0 AND all_commission_complete = TRUE
                     GROUP BY symbol
                 """), {"account_id": account_id})).mappings().all()
 
