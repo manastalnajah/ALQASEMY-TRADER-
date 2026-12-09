@@ -180,9 +180,8 @@ def run_local_symbol_report(
     signals_all = [None] * len(frames["M5"])
     for index in range(len(signals_all)):
         candidates = [
-            values[index] for strategy_id, values in strategy_signals_all.items()
-            if strategy_id in {"trend_following", "mean_reversion"}
-            and index < len(values) and values[index] is not None
+            values[index] for values in strategy_signals_all.values()
+            if index < len(values) and values[index] is not None
             and values[index].get("selected_for_portfolio") is True
         ]
         # The shared decision layer is the sole portfolio arbitrator. Do not
@@ -230,8 +229,6 @@ def run_local_symbol_report(
     strategy_reports = {}
     registry = StrategyRegistry()
     for strategy_id, all_strategy_signals in strategy_signals_all.items():
-        if strategy_id not in {"trend_following", "mean_reversion"}:
-            continue
         strategy_signals = [all_strategy_signals[index] for index in selected_indices]
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
