@@ -6,12 +6,23 @@ Dukascopy paired BID/ASK historical data for calendar year 2025.
 
 ## Strategy assessment
 
-### Trend following
-- H1 EMA20/EMA50 direction and close location define directional bias.
-- M15 requires a completed 20-bar structural break.
-- M5 requires completed-candle pullback resumption relative to the recent swing.
-- Spread, ATR, stop-distance and directionally valid target checks remain mandatory.
-- The target geometry is at least 2R and 2.5 ATR.
+### Trend following — redesigned v3.0.0
+- H1 defines primary direction using EMA20/EMA50 ordering, EMA20 slope, close location,
+  and a minimum EMA separation normalized by H1 ATR.
+- M15 confirms the same direction through EMA structure, positive/negative EMA20 slope,
+  and close location. It no longer requires a fresh M15 breakout on every M5 entry.
+- M5 entry is a two-stage setup: a recent six-candle interaction with the EMA20 value
+  area, followed by a completed-candle break of the previous candle's high/low.
+  This replaces the narrow mandatory rejection-wick pattern.
+- Late entries are rejected when the trigger close is more than 1.25 M5 ATR from EMA20.
+- Stop placement uses the pullback swing extreme plus an ATR buffer, with a minimum
+  1 ATR structural stop and a hard maximum risk of 2.25 ATR. Candidates exceeding
+  that risk or where spread consumes the stop distance are rejected.
+- Target is fixed at 2R from the actual proposed entry/stop geometry; no forced
+  2.5 ATR target is added on top of a wider stop.
+- Closed candles only; H1/M15/M5 synchronization, feed identity, spread ceiling,
+  portfolio risk and existing capital-protection gates remain unchanged.
+- This is a new research version (3.0.0), not a claim of profitability or promotion.
 
 ### Mean reversion
 - Eligible only in a ranging regime or an evidence-qualified transition.
@@ -69,3 +80,19 @@ calendar-year backtest. Promotion requires, at minimum:
 Pending the tagged GitHub Actions run triggered with this audit commit. Results,
 artifacts, and any failures must be appended after inspection; a green workflow
 alone is not evidence of profitability.
+
+
+## Trend following redesign — 2026-12-09
+
+The prior v2.1.0 design was over-dependent on simultaneous H1/M15 alignment plus a
+specific M5 rejection-wick shape, and combined a swing stop with an additional
+minimum ATR distance that could create unattractive risk geometry. It is replaced
+by v3.0.0: H1 directional structure, M15 slope/location confirmation, an M5
+value-area pullback, and a fresh break of the preceding candle extreme. The design
+explicitly rejects late extension and stops wider than 2.25 ATR.
+
+The implementation and safety tests are committed to the repair branch. A fresh
+2025 historical replay and walk-forward run are still required before comparing
+trade frequency, expectancy, profit factor, drawdown, and rejection reasons against
+v2.1.0. The prior v2.1.0 negative PnL remains the latest measured performance until
+that new run completes. No strategy promotion or live deployment is implied.
