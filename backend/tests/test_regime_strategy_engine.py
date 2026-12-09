@@ -156,3 +156,16 @@ def test_account_portfolio_respects_existing_position_capacity():
     )
     assert result["approved"] is False
     assert result["rejected"][0]["reason"] == "account_position_capacity_exhausted"
+
+
+def test_existing_unknown_position_risk_blocks_all_new_candidates():
+    result = construct_account_portfolio(
+        [{"market_data": {"symbol": "EURUSD"}}],
+        risk_per_trade_pct=0.5,
+        max_portfolio_risk_pct=1.5,
+        max_currency_exposure_pct=1.0,
+        max_new_positions=2,
+        existing_risk_unknown=True,
+    )
+    assert result["approved"] is False
+    assert result["reason"] == "existing_position_risk_unknown"
