@@ -2107,17 +2107,19 @@ bool SyncOneClosedCandle(string symbol, ENUM_TIMEFRAMES timeframe)
    string item=StringFormat(
       "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"open_time\":\"%s\","
       "\"open\":%s,\"high\":%s,\"low\":%s,\"close\":%s,\"volume\":%I64d,\"is_closed\":true}",
-      EscapeJson(Canonical(symbol)),EscapeJson(TimeframeName(timeframe)),IsoTime(rates[0].time),
+      EscapeJson(Canonical(symbol)),EscapeJson(TimeframeName(timeframe)),
+      (BrokerServerTimeZone!="" ? BrokerLocalIsoTime(rates[0].time) : IsoTime(rates[0].time)),
       DoubleToString(rates[0].open,digits),DoubleToString(rates[0].high,digits),
       DoubleToString(rates[0].low,digits),DoubleToString(rates[0].close,digits),
       (long)rates[0].tick_volume
    );
    string body=StringFormat(
       "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
-      "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
+      "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],"
+      "\"ea_id\":\"%s\",\"server_timezone\":\"%s\"}",
       (long)AccountInfoInteger(ACCOUNT_LOGIN),EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),EscapeJson(Canonical(symbol)),
-      EscapeJson(TimeframeName(timeframe)),item,EscapeJson(EAId)
+      EscapeJson(TimeframeName(timeframe)),item,EscapeJson(EAId),EscapeJson(BrokerServerTimeZone)
    );
    string out;
    if(!Http("POST","/api/v1/mt5/candles/sync",body,out)) return false;
