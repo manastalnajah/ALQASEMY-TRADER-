@@ -460,11 +460,10 @@ async def process_candles_background_task(
                     )
                 """),params[i:i+100])
             await db.commit()
-            if req.timeframe.upper()==config.entry_timeframe.upper():
-                latest=_latest_new_closed_candle(req.candles,previous_latest_time)
-                if latest is not None:
-                    await run_strategy_in_background(
-                        req.symbol,req.timeframe,latest,account_id,broker_key,server_key,feed_key,ea_id)
+            latest = None
+            if req.timeframe.upper() == config.entry_timeframe.upper():
+                latest = _latest_new_closed_candle(req.candles, previous_latest_time)
+            return latest
         except Exception as exc:
             await db.rollback()
             logger.exception("Candles sync failed: %s", exc)
@@ -474,6 +473,7 @@ async def process_candles_background_task(
 @router.post("/candles/sync")
 async def sync_candles(
     req: schemas.CandlesSyncRequest,
+    background_tasks: BackgroundTasks,
     x_mt5_key: Optional[str] = Header(default=None),
 ):
     _authorize(x_mt5_key)
@@ -513,9 +513,15 @@ async def sync_candles(
     # Commit before acknowledging. The EA immediately reads the closed-candle
     # watermark after POST; a background task caused a race where accepted
     # candles were not yet visible and the EA stopped recovery prematurely.
-    await process_candles_background_task(
+    latest = await process_candles_background_task(
         req, str(account["id"]), bk, sk, feed_key, req.ea_id
     )
+    if latest is not None:
+        background_tasks.add_task(
+            run_strategy_in_background,
+            req.symbol, req.timeframe, latest, str(account["id"]),
+            bk, sk, feed_key, req.ea_id,
+        )
     return {
         "status": "success",
         "count": len(req.candles),
