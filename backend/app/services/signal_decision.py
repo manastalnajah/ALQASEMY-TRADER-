@@ -51,25 +51,36 @@ def _candidate_score(signal: StrategySignal, assessment: RegimeAssessment,
             + 10.0 * _clamp01(float(evidence.get("trend_gap", 0.0)) / 0.001)
             + 10.0 * spread_quality
             + 15.0 * _clamp01(reward_risk / 3.0)
-            + 10.0 * _clamp01(signal.confidence)
-            + 5.0
+            + 10.0 * _clamp01(signal.confidence) + 5.0
+        )
+    elif signal.strategy_id in {"orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"}:
+        # Shared quality dimensions, with evidence terms specific to the setup.
+        if signal.strategy_id == "orb_breakout":
+            structure_quality = 1.0 - _clamp01(abs(float(signal.evidence.get("range_atr", 9.0)) - 1.2) / 2.0)
+        elif signal.strategy_id == "previous_session_floor_fade":
+            structure_quality = 1.0
+        else:
+            structure_quality = _clamp01(float(signal.evidence.get("sweep_depth_atr", 0.0)) / 0.5)
+        score = (
+            20.0 * _clamp01(assessment.confidence)
+            + 15.0 * spread_quality
+            + 20.0 * _clamp01(reward_risk / 2.0)
+            + 15.0 * _clamp01(signal.confidence)
+            + 15.0 * structure_quality
+            + 15.0 * _clamp01(1.0 - float(signal.evidence.get("atr_m5", 0.0)) / max(float(market_data.get("close", signal.entry_reference) or signal.entry_reference), 1e-9))
         )
     else:
         z_score = abs(float(signal.evidence.get("z_score", 0.0) or 0.0))
         rsi = float(signal.evidence.get("rsi_m5", 50.0) or 50.0)
-        max_efficiency = max(
-            float(evidence.get("efficiency_h1", 0.0) or 0.0),
-            float(evidence.get("efficiency_m15", 0.0) or 0.0),
-        )
+        max_efficiency = max(float(evidence.get("efficiency_h1", 0.0) or 0.0),
+                             float(evidence.get("efficiency_m15", 0.0) or 0.0))
         score = (
             20.0 * _clamp01(assessment.confidence)
             + 15.0 * _clamp01(z_score / 3.0)
             + 10.0 * _clamp01(abs(rsi - 50.0) / 25.0)
             + 15.0 * (1.0 - _clamp01(max_efficiency / 0.5))
-            + 10.0 * spread_quality
-            + 15.0 * _clamp01(reward_risk / 2.5)
-            + 10.0 * _clamp01(signal.confidence)
-            + 5.0
+            + 10.0 * spread_quality + 15.0 * _clamp01(reward_risk / 2.5)
+            + 10.0 * _clamp01(signal.confidence) + 5.0
         )
     return round(max(0.0, min(100.0, score)), 4)
 
@@ -141,12 +152,20 @@ def evaluate_signal_decision(
     enabled = set(enabled_strategy_names(settings))
     candidates: list[tuple[StrategySignal, float]] = []
 
-    if decision.selected is not None and decision.selected.strategy_id in enabled:
-        # Normal stable-regime selection remains the preferred path.
-        candidates.append((decision.selected, _candidate_score(decision.selected, assessment, market_data)))
+    # Collect each strategy's own candidate independently. This is essential
+    # for per-strategy historical runs; portfolio arbitration happens afterward.
+    seen_candidates = set()
+    for evaluation in decision.evaluations:
+        signal = evaluation.signal
+        if signal is not None and signal.strategy_id in enabled:
+            candidates.append((signal, _candidate_score(signal, assessment, market_data)))
+            seen_candidates.add(signal.strategy_id)
 
     if assessment.regime is Regime.TRANSITION:
-        candidates.extend(_transition_candidates(market_data, assessment, enabled))
+        for item in _transition_candidates(market_data, assessment, enabled):
+            if item[0].strategy_id not in seen_candidates:
+                candidates.append(item)
+                seen_candidates.add(item[0].strategy_id)
 
     # Keep raw candidates for independent research reports, but require a
     # provisional quality floor before a candidate can reach portfolio selection.
