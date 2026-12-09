@@ -1,4 +1,4 @@
-"Shared regime-aware, weighted signal selection for live evaluation and research replay.
+"""Shared regime-aware, weighted signal selection for live evaluation and research replay.
 
 Strategies are independent playbooks, not unanimous voters. A transition regime
 may admit a candidate only when that strategy's own market evidence is adequate.
