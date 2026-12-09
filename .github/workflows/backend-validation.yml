@@ -272,7 +272,7 @@ jobs:
             "account_currency": "USD",
             "leverage": 100,
             "symbol_spec_source": "5-digit USD-quoted FX baseline; verify against current MT5 SYMBOL_TRADE_TICK_VALUE before demo acceptance",
-            "execution_cost_scenario": "observed BID/ASK OHLC plus assumed $7 round-turn commission and 0.2 pip slippage per side; excludes swap and margin",
+            "execution_cost_scenario": "observed BID/ASK OHLC plus assumed 7 USD round-turn commission and 0.2 pip slippage per side; excludes swap and margin",
             "symbols": {
               "$SYMBOL": {
                 "scenario_name": "illustrative_cost_stress_7usd_commission_0.2pip_slippage_no_swap_no_margin",
