@@ -607,6 +607,8 @@ async def check_candles_status(
             "ready": total >= 200,
         }
 
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning(
             "⚠️ DB busy checking status for %s %s: %s",
