@@ -267,7 +267,13 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                     if vol>0 and min(entry,sl,tp)>0 and margin_ok:
                         pos={"direction":direction,"signal_time":stamp,"entry_time":str(nb.get("time",i+1)),
                              "entry":entry,"sl":sl,"tp":tp,"volume":vol,"swap":0.0,
-                             "margin_used":required_margin}
+                             "margin_used":required_margin,
+                             "strategy_id":str(s.get("strategy_id") or ""),
+                             "strategy_version":str(s.get("strategy_version") or ""),
+                             "candidate_score":s.get("candidate_score"),
+                             "confidence":s.get("confidence"),
+                             "regime":str(s.get("regime") or ""),
+                             "signal_evidence":dict(s.get("evidence") or {})}
                         margin_used += required_margin
                         max_margin_used = max(max_margin_used, margin_used)
         curve.append({"time":stamp,"equity":equity})
@@ -289,7 +295,11 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
       "swap_mode": c.swap_mode,
       "swap_rollover3days": c.swap_rollover3days,
       "server_timezone": c.server_timezone,
-      "swap_modelled": bool(c.swap_mode in (0, 3) and c.server_timezone) if (c.swap_long != 0 or c.swap_short != 0) else True,
+      # Zero swap values do not prove financing is modelled. Require the broker's
+      # mode, timezone and triple-rollover day to be explicitly available.
+      "swap_modelled": bool(
+          c.swap_mode in (0, 3) and c.server_timezone and c.swap_rollover3days is not None
+      ),
       "margin_known": c.margin_known,
       "margin_per_lot": c.margin_per_lot if c.margin_known else None,
       "max_margin_used": max_margin_used,
