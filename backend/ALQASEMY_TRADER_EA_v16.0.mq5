@@ -253,6 +253,7 @@ struct PositionOpenInfo
    double volume;
    long   open_time;
    long   position_type;
+   double commission_charges;
    bool   is_reversal;
 };
 
@@ -2288,6 +2289,8 @@ bool BuildOpenPriceCache(PositionOpenInfo &cache[])
       cache[size].volume        = HistoryDealGetDouble(t, DEAL_VOLUME);
       cache[size].open_time     = HistoryDealGetInteger(t, DEAL_TIME);
       cache[size].position_type = deal_type;
+      cache[size].commission_charges =
+         HistoryDealGetDouble(t, DEAL_COMMISSION) + HistoryDealGetDouble(t, DEAL_FEE);
       cache[size].is_reversal   = (entry == DEAL_ENTRY_INOUT);
    }
    return true;
@@ -2295,10 +2298,12 @@ bool BuildOpenPriceCache(PositionOpenInfo &cache[])
 
 bool FindOpenPrice(PositionOpenInfo &cache[], ulong position_id,
                    ulong closing_deal_ticket,
-                   double &out_price, long &out_time, long &out_type)
+                   double &out_price, long &out_time, long &out_type,
+                   double &out_volume, double &out_open_charges)
 {
    double weighted_price = 0.0;
    double total_volume = 0.0;
+   double total_open_charges = 0.0;
    bool found = false;
 
    // Walk backwards. The most recent INOUT starts a new netting position.
@@ -2320,6 +2325,7 @@ bool FindOpenPrice(PositionOpenInfo &cache[], ulong position_id,
 
       weighted_price += cache[i].open_price * cache[i].volume;
       total_volume += cache[i].volume;
+      total_open_charges += cache[i].commission_charges;
       out_time = cache[i].open_time;
 
       if(cache[i].is_reversal) break;
@@ -2327,6 +2333,8 @@ bool FindOpenPrice(PositionOpenInfo &cache[], ulong position_id,
 
    if(!found || total_volume <= 0.0) return false;
    out_price = weighted_price / total_volume;
+   out_volume = total_volume;
+   out_open_charges = total_open_charges;
    return true;
 }
 
@@ -2366,7 +2374,8 @@ bool SyncHistoryDeals()
       double vol         = HistoryDealGetDouble(deal_ticket, DEAL_VOLUME);
       double close_price = HistoryDealGetDouble(deal_ticket, DEAL_PRICE);
       double profit      = HistoryDealGetDouble(deal_ticket, DEAL_PROFIT);
-      double comm        = HistoryDealGetDouble(deal_ticket, DEAL_COMMISSION);
+      double comm        = HistoryDealGetDouble(deal_ticket, DEAL_COMMISSION)
+                            + HistoryDealGetDouble(deal_ticket, DEAL_FEE);
       double swap        = HistoryDealGetDouble(deal_ticket, DEAL_SWAP);
       string comment     = HistoryDealGetString(deal_ticket, DEAL_COMMENT);
       long   close_time  = HistoryDealGetInteger(deal_ticket, DEAL_TIME);
@@ -2377,13 +2386,22 @@ bool SyncHistoryDeals()
       double cached_price;
       long cached_time;
       long cached_type;
+      double cached_open_volume = 0.0;
+      double cached_open_charges = 0.0;
+      bool commission_complete = false;
 
       if(FindOpenPrice(cache, position_ticket, deal_ticket,
-                       cached_price, cached_time, cached_type))
+                       cached_price, cached_time, cached_type,
+                       cached_open_volume, cached_open_charges))
       {
          open_price = cached_price;
          open_time  = cached_time;
          side = (cached_type == DEAL_TYPE_BUY) ? "BUY" : "SELL";
+         if(cached_open_volume > 0.0 && vol > 0.0)
+         {
+            comm += cached_open_charges * MathMin(1.0, vol / cached_open_volume);
+            commission_complete = true;
+         }
       }
       else
       {
@@ -2394,13 +2412,14 @@ bool SyncHistoryDeals()
          "{\"deal_ticket\":%I64d,\"order_ticket\":%I64d,\"position_ticket\":%I64d,\"magic\":%I64d,"
          "\"symbol\":\"%s\",\"side\":\"%s\",\"volume\":%s,\"open_price\":%s,"
          "\"close_price\":%s,\"sl\":0.0,\"tp\":0.0,\"profit\":%s,"
-         "\"commission\":%s,\"swap\":%s,\"comment\":\"%s\","
+         "\"commission\":%s,\"swap\":%s,\"commission_complete\":%s,\"comment\":\"%s\","
          "\"open_time\":%I64d,\"close_time\":%I64d}",
          (long)deal_ticket, (long)order_ticket, (long)position_ticket, deal_magic,
          EscapeJson(sym), side,
          DoubleToString(vol, 4), DoubleToString(open_price, 5),
          DoubleToString(close_price, 5),
          DoubleToString(profit, 4), DoubleToString(comm, 4), DoubleToString(swap, 4),
+         commission_complete ? "true" : "false",
          EscapeJson(comment), open_time, close_time
       );
 
