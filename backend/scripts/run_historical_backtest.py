@@ -125,9 +125,11 @@ async def main():
                     db, account_id=args.account_id, broker_key=args.broker_key,
                     server_key=args.server_key, feed_key=args.feed_key, report=report,
                 )
+                await db.commit()
                 print(f"[OK] {symbol}: {destination} | strategy research artifacts={len(research_ids)}")
                 print(json.dumps(_json_safe(report["full_period"]["metrics"]), ensure_ascii=False))
             except Exception as exc:
+                await db.rollback()
                 failures.append((symbol, str(exc)))
                 print(f"[FAILED] {symbol}: {exc}")
 
