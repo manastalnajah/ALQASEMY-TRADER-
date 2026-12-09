@@ -85,3 +85,42 @@ Validation workflow: rerun the backend suite and the tagged 2025 EURUSD/GBPUSD c
 ## Runtime default after the 2025 cost-stress review
 
 The default `ENABLED_STRATEGIES` value is now restricted to `trend_following,mean_reversion`. ORB, Previous Session Floor Fade, and Liquidity Sweep Fade remain registered and available for isolated research/backtests, but are not admitted to the default runtime candidate set. A deployment that explicitly overrides `ENABLED_STRATEGIES` can still opt them in; therefore verify the Render environment value before any future deployment. This code change does not promote any strategy and does not authorize live execution. The persisted research-promotion gate and all risk/execution checks remain mandatory.
+
+## Post-run trade-level diagnostic (2025, existing artifacts)
+
+The two JSON artifacts from workflow run `48411272764` were inspected at trade level, not only by headline metrics. The results below remain an illustrative Dukascopy cost scenario, not broker-verified execution evidence.
+
+| Strategy | Symbol | Trades | Win rate | PF | Net PnL | Max DD |
+|---|---:|---:|---:|---:|---:|---:|
+| ORB | EURUSD | 2 | 50.00% | 0.977 | -$0.76 | 0.33% |
+| ORB | GBPUSD | 0 | — | 0 | $0.00 | 0.00% |
+| Previous Session Fade | EURUSD | 31 | 29.03% | 0.597 | -$450.54 | 6.69% |
+| Previous Session Fade | GBPUSD | 30 | 16.67% | 0.317 | -$839.80 | 8.40% |
+| Liquidity Sweep | EURUSD | 77 | 29.87% | 0.608 | -$1,030.36 | 10.30% |
+| Liquidity Sweep | GBPUSD | 41 | 19.51% | 0.374 | -$1,006.01 | 10.06% |
+
+### Liquidity Sweep findings
+
+- EURUSD: the 54 ranging-regime trades lost about $993; the 23 trending-regime trades lost about $37. The long side lost about $1,100 while the short side was approximately +$70. These are diagnostic slices of the same in-sample year, not validated filters.
+- GBPUSD: both regimes were negative (25 ranging trades about -$594; 16 trending trades about -$412), and both directions were negative.
+- Stop-loss exits dominated: 54/77 EURUSD and 33/41 GBPUSD. Commission was about $504.56 and $219.10 respectively; gross PnL was already negative before commission on both pairs.
+- Sweep-depth buckets are not monotonic or stable across pairs. For example, the deepest GBPUSD bucket was positive on only seven trades, while EURUSD depth buckets remained negative. Do not optimize a depth threshold from these samples.
+
+Interpretation: the current definition often labels a wick/reclaim as a reversal without proving that the larger auction actually rejected the level. A useful next research hypothesis is to require a confirmed structural reclaim (not only a close back inside the 20-bar range), measure post-sweep displacement and higher-timeframe directional context, and separate continuation traps from true reversal setups. Do not simply disable all trending conditions based on the EURUSD slice: GBPUSD does not support that rule.
+
+### Previous Session Fade findings
+
+- EURUSD: 22/31 trades stopped out; 9 reached target. SELL trades lost about $303 and BUY trades about $148.
+- GBPUSD: 25/30 trades stopped out; 5 reached target. Both directions were materially negative.
+- The loss is not explained by commission alone: gross PnL before commission was already negative on both pairs. Time-of-day slices are small and inconsistent, so they are not sufficient to create a session filter.
+
+Interpretation: the prior-day high/low sweep plus same-bar reclaim is too weak as a reversal confirmation. Next research should distinguish a clean reclaim-and-hold/retest from a single candle close, measure prior-day trend/range context, and reject cases where the next-session flow continues through the level. Keep the current strategy unpromoted.
+
+### ORB findings
+
+- Only two EURUSD trades and zero GBPUSD trades were produced. This is not enough evidence to judge profitability or change the opening-range definition.
+- One recorded short had a very tight structural stop relative to spread/cost and a large commission relative to its gross result. This points to a minimum stop-distance / cost-to-risk diagnostic, not evidence that loosening the ORB trigger will improve expectancy.
+
+### Research decision
+
+No new strategy is approved. Keep the three research strategies out of the default runtime list. Preserve them in the registry for isolated experiments. Any next parameter/filter experiment must be designed on a training segment and evaluated on a later untouched period; do not choose thresholds from these 2025 full-year slices and then call the same year out-of-sample.
