@@ -192,7 +192,8 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
         feed_key="demo-feed", broker_key="demo-broker",
         server_key="demo-server", return_strategy_signals=True,
     )
-    assert set(matrix) == {"trend_following", "mean_reversion"}
+    assert set(matrix) == {"trend_following", "mean_reversion", "orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"}
+    assert all(matrix[name] == [None] * len(m5) for name in ("orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"))
     trend_emitted = [item for item in matrix["trend_following"] if item is not None]
     range_emitted = [item for item in matrix["mean_reversion"] if item is not None]
     assert trend_emitted and range_emitted
