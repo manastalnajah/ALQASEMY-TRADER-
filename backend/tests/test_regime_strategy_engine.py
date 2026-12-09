@@ -197,3 +197,19 @@ def test_account_portfolio_admits_single_candidate_within_risk_limits():
     assert result["approved"] is True
     assert len(result["accepted"]) == 1
     assert result["total_planned_risk_pct"] <= 0.5
+
+
+
+def test_rejection_candle_requires_wick_rejection_and_close_near_extreme():
+    from app.services.regime_strategy_engine import _has_rejection_candle
+
+    assert _has_rejection_candle(1.1000, 1.1016, 1.0980, 1.1015, "BUY")
+    assert _has_rejection_candle(1.1015, 1.1030, 1.0999, 1.1000, "SELL")
+    assert not _has_rejection_candle(1.1000, 1.1020, 1.0995, 1.1015, "BUY")
+    assert not _has_rejection_candle(1.1000, 1.1010, 1.0990, 1.1005, "SELL")
+
+
+def test_strategy_versions_advance_for_rejection_confirmed_entries():
+    specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
+    assert specs["trend_following"].version == "2.1.0"
+    assert specs["mean_reversion"].version == "2.1.0"
