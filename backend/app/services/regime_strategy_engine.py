@@ -142,7 +142,31 @@ def _finite(value: Any) -> float | None:
 
 def _series(candles: Sequence[Mapping[str, Any]], key: str) -> list[float]:
     values = [_finite(c.get(key)) for c in candles]
-    return [v for v in values if v is not None]
+    # Never compress a malformed series: doing so would fabricate adjacency.
+    if not values or any(value is None for value in values):
+        return []
+    return [float(value) for value in values]
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _timeframes_synchronized(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
+                              m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> bool:
+    t1 = _parse_timestamp(h1[-1].get("open_time")) if h1 else None
+    t15 = _parse_timestamp(m15[-1].get("open_time")) if m15 else None
+    t5 = _parse_timestamp(m5[-1].get("open_time")) if m5 else None
+    requested = _parse_timestamp(identity.candle_time)
+    if None in (t1, t15, t5, requested) or t5 != requested:
+        return False
+    age_h1 = (t5 - t1).total_seconds()
+    age_m15 = (t5 - t15).total_seconds()
+    return 0 <= age_h1 <= 7200 and 0 <= age_m15 <= 1800
 
 
 def _ema(values: Sequence[float], period: int) -> float | None:
@@ -205,6 +229,8 @@ class MarketRegimeClassifier:
             return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "incomplete_market_identity")
         if min(len(candles_h1), len(candles_m15), len(candles_m5)) < 60:
             return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "insufficient_closed_candles")
+        if not _timeframes_synchronized(identity, candles_h1, candles_m15, candles_m5):
+            return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "timeframe_snapshot_mismatch_or_stale")
         h1 = _series(candles_h1, "close")
         m15 = _series(candles_m15, "close")
         m5 = _series(candles_m5, "close")
