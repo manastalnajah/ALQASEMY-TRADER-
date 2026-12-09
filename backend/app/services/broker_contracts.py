@@ -59,6 +59,10 @@ class ContractSpec:
     margin_per_lot: float = 0.0
     margin_known: bool = False
     commission_source: str = ""
+    commission_basis: str = "UNKNOWN"
+    commission_sample_positions: int = 0
+    commission_observed_from: Any = None
+    commission_observed_to: Any = None
     stops_level_points: int = 0
     freeze_level_points: int = 0
 
@@ -133,6 +137,8 @@ async def load_contract_spec(db, symbol: str, *, account_id: str) -> ContractSpe
                ss.spread_points, av.commission_per_lot, av.commission_known,
                av.swap_long, av.swap_short, av.swap_mode, av.swap_rollover3days,
                av.server_timezone, av.margin_per_lot, av.margin_known, av.commission_source,
+               av.commission_basis, av.commission_sample_positions,
+               av.commission_observed_from, av.commission_observed_to,
                ss.stops_level_points, ss.freeze_level_points
         FROM trading_accounts ta
         JOIN symbol_specs ss
