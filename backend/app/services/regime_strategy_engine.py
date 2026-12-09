@@ -610,7 +610,7 @@ class PreviousSessionFloorFadeStrategy:
         frozenset({"long", "short", "previous_session_extreme", "reclaim", "atr_protection"}))
 
     def evaluate(self, identity, regime, market, h1, m15, m5):
-        if regime.regime is not Regime.RANGING or len(m5) < 300:
+        if regime.regime is not Regime.RANGING or len(m5) < 120:
             return None
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
