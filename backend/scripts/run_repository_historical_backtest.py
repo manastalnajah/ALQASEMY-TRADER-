@@ -108,6 +108,7 @@ def _load_profile(path: Path, symbols: tuple[str, ...]) -> dict:
                 values[optional] = optional_value
         if values["volume_max"] < values["volume_min"]:
             raise SystemExit(f"{symbol} volume_max is below volume_min")
+        values["scenario_name"] = str(item.get("scenario_name") or "unspecified")
         selected[symbol] = values
     return selected
 
