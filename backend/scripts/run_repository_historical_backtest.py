@@ -178,9 +178,18 @@ def run_local_symbol_report(
     )
     signals_all = [None] * len(frames["M5"])
     for index in range(len(signals_all)):
-        candidates = [values[index] for values in strategy_signals_all.values()
-                      if index < len(values) and values[index] is not None]
-        signals_all[index] = candidates[0] if len(candidates) == 1 else None
+        candidates = [
+            values[index] for strategy_id, values in strategy_signals_all.items()
+            if strategy_id in {"trend_following", "mean_reversion"}
+            and index < len(values) and values[index] is not None
+            and values[index].get("selected_for_portfolio") is True
+        ]
+        # The shared decision layer is the sole portfolio arbitrator. Do not
+        # silently drop an approved trade merely because both playbooks emitted
+        # independent research candidates on the same transition candle.
+        if len(candidates) > 1:
+            raise ValueError(f"multiple portfolio-selected signals at M5 index {index}")
+        signals_all[index] = candidates[0] if candidates else None
 
     start_stamp = pd.Timestamp(start)
     selected_mask = (m5_all["open_time"] >= start_stamp) & (m5_all["open_time"] < end_stamp)
@@ -216,6 +225,8 @@ def run_local_symbol_report(
     strategy_reports = {}
     registry = StrategyRegistry()
     for strategy_id, all_strategy_signals in strategy_signals_all.items():
+        if strategy_id not in {"trend_following", "mean_reversion"}:
+            continue
         strategy_signals = [all_strategy_signals[index] for index in selected_indices]
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
