@@ -13,11 +13,6 @@ on:
         required: false
         type: boolean
         default: true
-      run_financial_backtest:
-        description: Run PnL only with a verified broker profile and complete financing costs
-        required: false
-        type: boolean
-        default: false
   schedule:
     - cron: '17 3 * * 1'
   push:
@@ -235,7 +230,9 @@ jobs:
           retention-days: 90
 
   historical-metaquotes-pnl-baseline:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_financial_backtest) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-financial-backtest]')) }}
+    # Deliberately disabled: the repository runner still omits verified commission,
+    # slippage and historical swap/financing inputs from its PnL simulation.
+    if: false
     needs: backend-tests
     name: Broker-profile PnL ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
