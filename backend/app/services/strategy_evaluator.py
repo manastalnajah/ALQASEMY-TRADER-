@@ -18,6 +18,7 @@ from app.services.market_structure_engine import MarketStructureEngine
 from app.services.signal_decision import evaluate_signal_decision
 from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
+from app.services.strategy_research_registry import load_live_strategy_promotion
 
 quant_analyzer = QuantAnalyzer()
 msce = MarketStructureEngine(quant_analyzer)
@@ -238,6 +239,30 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         # Persist canonical strategy/version/regime attribution in the existing
         # strategy_name field; signal_key continues to bind the closed-candle snapshot.
         executed_strategy = f"{selected_strategy_id}@{selected_strategy_version}|regime={regime_name}"
+
+        # A generated alpha is not a live-trading approval. Resolve an immutable,
+        # account/feed/symbol/version-scoped approval from persisted OOS research.
+        promotion = await load_live_strategy_promotion(
+            db,
+            account_id=account_id,
+            strategy_id=selected_strategy_id,
+            strategy_version=selected_strategy_version,
+            symbol=symbol,
+            broker_key=broker_key,
+            server_key=server_key,
+            feed_key=feed_key,
+        )
+        if promotion is None:
+            return {
+                "status": "blocked",
+                "decision": "HOLD",
+                "message": "LIVE_RESEARCH_PROMOTION_REQUIRED",
+                "strategy_id": selected_strategy_id,
+                "strategy_version": selected_strategy_version,
+                "regime": regime_name,
+                "snapshot_id": snapshot_id,
+            }
+        executed_strategy = f"{executed_strategy}|approval={promotion['approval_id']}"
 
         # ==================================================
         # 🎯 مرحلة بناء الأمر وإرساله
