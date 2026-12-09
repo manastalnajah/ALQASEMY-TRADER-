@@ -159,3 +159,19 @@ def test_deposit_currency_swap_is_charged_once_and_triple_rollover_applies():
     assert trade["swap"] == pytest.approx(-6.0)
     assert trade["net_pnl"] == pytest.approx(-6.0)
     assert result.final_balance == pytest.approx(9994.0)
+
+
+
+def test_missing_swap_contract_is_not_reported_as_modelled():
+    bars = make_bars([(100,101,99,100), (100,101,99,100)])
+    result = run_backtest(bars, [None, None], cfg())
+    assert result.metrics["swap_modelled"] is False
+
+
+def test_swap_modelled_requires_complete_rollover_contract():
+    bars = make_bars([(100,101,99,100), (100,101,99,100)])
+    result = run_backtest(
+        bars, [None, None],
+        cfg(swap_mode=3, server_timezone="UTC", swap_rollover3days=3),
+    )
+    assert result.metrics["swap_modelled"] is True
