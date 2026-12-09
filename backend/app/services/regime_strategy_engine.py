@@ -582,10 +582,10 @@ class StrategyEngine:
         if chosen is None:
             return EngineDecision(False, "HOLD", "no_unambiguous_strategy_signal", assessment,
                                   None, tuple(evaluations), PromotionDecision(False, "no_candidate"))
-        promotion = self.promotion_gate.evaluate(chosen, market)
-        if not promotion.approved:
-            return EngineDecision(False, "HOLD", promotion.reason, assessment, chosen,
-                                  tuple(evaluations), promotion, chosen.strategy_id, "HOLD")
-        return EngineDecision(True, chosen.direction.value, "strategy_promoted_and_signal_approved",
+        # Alpha generation is deliberately independent of live promotion. Historical
+        # replay must measure candidates even when no live approval exists. The
+        # asynchronous execution boundary performs the persisted research gate.
+        promotion = PromotionDecision(False, "persisted_research_approval_required_at_execution")
+        return EngineDecision(True, chosen.direction.value, "alpha_candidate_generated",
                               assessment, chosen, tuple(evaluations), promotion,
                               chosen.strategy_id, chosen.order_type)
