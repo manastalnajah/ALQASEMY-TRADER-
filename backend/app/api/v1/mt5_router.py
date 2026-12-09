@@ -1029,39 +1029,65 @@ async def sync_symbol_specs(
                 raise HTTPException(409,f"EA account currency mismatch for {symbol}")
             tick_value_loss=float(s.get("tick_value_loss") or tick_value)
             tick_value_profit=float(s.get("tick_value_profit") or tick_value)
-            if "commission_per_lot" in s:
-                commission_per_lot=max(0.0,float(s.get("commission_per_lot") or 0.0))
+            existing_commission=(await db.execute(text("""
+                SELECT commission_per_lot,commission_known,commission_source
+                FROM account_symbol_valuations
+                WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
+            """),{"account_id":account_id,"symbol":symbol})).first()
+            if s.get("commission_known") is True:
+                commission_per_lot=float(s.get("commission_per_lot") or 0.0)
                 commission_known=True
+                commission_source=str(s.get("commission_source") or "MT5_CONFIRMED")
             else:
-                existing_commission=(await db.execute(text("""
-                    SELECT commission_per_lot,commission_known FROM account_symbol_valuations
-                    WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
-                """),{"account_id":account_id,"symbol":symbol})).first()
                 commission_per_lot=max(0.0,float(existing_commission[0] or 0.0)) if existing_commission else 0.0
                 commission_known=bool(existing_commission[1]) if existing_commission else False
+                commission_source=str(existing_commission[2] or "UNKNOWN") if existing_commission else "UNKNOWN"
             swap_long=float(s.get("swap_long") or 0.0)
             swap_short=float(s.get("swap_short") or 0.0)
+            swap_mode=s.get("swap_mode")
+            rollover_day=s.get("swap_rollover3days")
+            server_timezone=str(s.get("server_timezone") or "").strip()
+            margin_per_lot=float(s.get("margin_per_lot") or 0.0)
+            margin_known=s.get("margin_known") is True and margin_per_lot > 0
+            if swap_mode is not None and not 0 <= int(swap_mode) <= 7:
+                raise HTTPException(422,f"Invalid MT5 swap mode: {symbol}")
+            if rollover_day is not None and not 0 <= int(rollover_day) <= 6:
+                raise HTTPException(422,f"Invalid MT5 triple-swap weekday: {symbol}")
+            if margin_per_lot < 0:
+                raise HTTPException(422,f"Invalid margin per lot: {symbol}")
             if tick_value_loss<=0 or tick_value_profit<=0:
                 raise HTTPException(422,f"Invalid account-currency tick values: {symbol}")
             await db.execute(text("""
                 INSERT INTO account_symbol_valuations(
                     account_id,symbol,account_currency,tick_value,tick_value_profit,tick_value_loss,
-                    commission_per_lot,commission_known,swap_long,swap_short,source,updated_at
+                    commission_per_lot,commission_known,swap_long,swap_short,
+                    swap_mode,swap_rollover3days,server_timezone,margin_per_lot,margin_known,
+                    commission_source,source,updated_at
                 ) VALUES (
                     CAST(:account_id AS UUID),:symbol,:currency,:tick_value,:tick_profit,:tick_loss,
-                    :commission,:commission_known,:swap_long,:swap_short,'MT5',NOW()
+                    :commission,:commission_known,:swap_long,:swap_short,
+                    :swap_mode,:rollover_day,:server_timezone,:margin_per_lot,:margin_known,
+                    :commission_source,'MT5',NOW()
                 )
                 ON CONFLICT(account_id,symbol) DO UPDATE SET
                     account_currency=EXCLUDED.account_currency,tick_value=EXCLUDED.tick_value,
                     tick_value_profit=EXCLUDED.tick_value_profit,tick_value_loss=EXCLUDED.tick_value_loss,
                     commission_per_lot=EXCLUDED.commission_per_lot,
                     commission_known=EXCLUDED.commission_known,swap_long=EXCLUDED.swap_long,
-                    swap_short=EXCLUDED.swap_short,source=EXCLUDED.source,updated_at=NOW()
+                    swap_short=EXCLUDED.swap_short,swap_mode=EXCLUDED.swap_mode,
+                    swap_rollover3days=EXCLUDED.swap_rollover3days,
+                    server_timezone=EXCLUDED.server_timezone,
+                    margin_per_lot=EXCLUDED.margin_per_lot,margin_known=EXCLUDED.margin_known,
+                    commission_source=EXCLUDED.commission_source,
+                    source=EXCLUDED.source,updated_at=NOW()
             """),{
                 "account_id":account_id,"symbol":symbol,"currency":account_currency,
                 "tick_value":tick_value,"tick_profit":tick_value_profit,"tick_loss":tick_value_loss,
                 "commission":commission_per_lot,"commission_known":commission_known,
                 "swap_long":swap_long,"swap_short":swap_short,
+                "swap_mode":swap_mode,"rollover_day":rollover_day,
+                "server_timezone":server_timezone,"margin_per_lot":margin_per_lot,
+                "margin_known":margin_known,"commission_source":commission_source,
             })
             count+=1
 

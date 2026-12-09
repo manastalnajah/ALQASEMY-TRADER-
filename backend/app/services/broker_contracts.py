@@ -53,6 +53,12 @@ class ContractSpec:
     commission_known: bool = False
     swap_long: float = 0.0
     swap_short: float = 0.0
+    swap_mode: int | None = None
+    swap_rollover3days: int | None = None
+    server_timezone: str = ""
+    margin_per_lot: float = 0.0
+    margin_known: bool = False
+    commission_source: str = ""
     stops_level_points: int = 0
     freeze_level_points: int = 0
 
@@ -75,6 +81,12 @@ class ContractSpec:
             raise ValueError("invalid broker price limits")
         if self.commission_per_lot < 0:
             raise ValueError("commission_per_lot cannot be negative")
+        if self.swap_mode is not None and not 0 <= int(self.swap_mode) <= 7:
+            raise ValueError("invalid MT5 swap mode")
+        if self.swap_rollover3days is not None and not 0 <= int(self.swap_rollover3days) <= 6:
+            raise ValueError("invalid MT5 triple-swap weekday")
+        if self.margin_known and (not isfinite(float(self.margin_per_lot)) or self.margin_per_lot <= 0):
+            raise ValueError("known margin profile requires positive margin_per_lot")
 
     def loss_per_lot(self, stop_distance: float, *, account_currency_rate: float = 1.0) -> float:
         """Return stop loss in account currency, including round-turn commission."""
@@ -119,7 +131,8 @@ async def load_contract_spec(db, symbol: str, *, account_id: str) -> ContractSpe
                ss.profit_currency, ss.margin_currency, av.account_currency,
                ss.calculation_mode, av.tick_value_profit, av.tick_value_loss,
                ss.spread_points, av.commission_per_lot, av.commission_known,
-               av.swap_long, av.swap_short,
+               av.swap_long, av.swap_short, av.swap_mode, av.swap_rollover3days,
+               av.server_timezone, av.margin_per_lot, av.margin_known, av.commission_source,
                ss.stops_level_points, ss.freeze_level_points
         FROM trading_accounts ta
         JOIN symbol_specs ss

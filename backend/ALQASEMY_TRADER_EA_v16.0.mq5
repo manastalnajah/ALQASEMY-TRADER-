@@ -17,7 +17,7 @@
 //|   - New: ReportPositionCommand() reports to /position-commands   |
 //+------------------------------------------------------------------+
 #property strict
-#property version "15.50"
+#property version "16.00"
 
 #include <Trade/Trade.mqh>
 
@@ -58,6 +58,7 @@ input int    HistorySyncSeconds       = 900; // Trade history is not a high-freq
 input int    HttpTimeoutMs           = 5000;
 input bool   BackendSendsUTC         = true;
 input bool   WarnIfSyncScopeWide     = true;
+input string BrokerServerTimeZone    = ""; // IANA timezone, configured per broker/server.
 input bool   ReportTPExtensions      = false;
 input bool   EnablePositionMgmtPoll  = true;   // ✅ جديد: تفعيل polling أوامر الإدارة
 
@@ -623,8 +624,8 @@ string Headers()
    return "Content-Type: application/json\r\n"
           "Accept: application/json\r\n"
           "X-MT5-Key: " + EAToken + "\r\n"
-          "X-EA-Version: 15.5\r\n"
-          "User-Agent: ALQASEMY-MT5-EA/15.5\r\n";
+          "X-EA-Version: 16.0\r\n"
+          "User-Agent: ALQASEMY-MT5-EA/16.0\r\n";
 }
 
 // MqlRates timestamps use broker-server time. Serialize them as explicit UTC.
@@ -1991,6 +1992,20 @@ bool SyncSymbol(string symbol)
    double contract=SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE);
    double swap_long=SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG);
    double swap_short=SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT);
+   int swap_mode=(int)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE);
+   int swap_rollover3days=(int)SymbolInfoInteger(symbol,SYMBOL_SWAP_ROLLOVER3DAYS);
+   double margin_buy=0.0, margin_sell=0.0, margin_per_lot=0.0;
+   MqlTick margin_tick;
+   bool margin_buy_known=false, margin_sell_known=false;
+   if(SymbolInfoTick(symbol,margin_tick))
+   {
+      margin_buy_known=OrderCalcMargin(ORDER_TYPE_BUY,symbol,1.0,margin_tick.ask,margin_buy);
+      margin_sell_known=OrderCalcMargin(ORDER_TYPE_SELL,symbol,1.0,margin_tick.bid,margin_sell);
+      if(margin_buy_known && margin_sell_known) margin_per_lot=MathMax(margin_buy,margin_sell);
+      else if(margin_buy_known) margin_per_lot=margin_buy;
+      else if(margin_sell_known) margin_per_lot=margin_sell;
+   }
+   bool margin_known=(margin_per_lot>0.0);
    string account_currency=AccountInfoString(ACCOUNT_CURRENCY);
    string profit_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT);
    string margin_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN);
@@ -2009,14 +2024,20 @@ bool SyncSymbol(string symbol)
       "\"margin_currency\":\"%s\",\"calculation_mode\":%d,\"spread_points\":%d,"
       "\"volume_min\":%.8f,\"volume_max\":%.8f,\"volume_step\":%.8f,"
       "\"stops_level_points\":%d,\"freeze_level_points\":%d,"
-      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f}",
+      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f,"
+      "\"swap_mode\":%d,\"swap_rollover3days\":%d,\"server_timezone\":\"%s\","
+      "\"margin_per_lot\":%.8f,\"margin_known\":%s,"
+      "\"commission_per_lot\":0,\"commission_known\":false,"
+      "\"commission_source\":\"UNAVAILABLE_FROM_SYMBOL_INFO\"}",
       (long)AccountInfoInteger(ACCOUNT_LOGIN),
       EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
       EscapeJson(exact_symbol),EscapeJson(exact_symbol),digits,point,tick_size,tick_value,
       tick_value_loss,tick_value_profit,EscapeJson(account_currency),
       EscapeJson(profit_currency),EscapeJson(margin_currency),calculation_mode,spread_points,
-      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short
+      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short,
+      swap_mode,swap_rollover3days,EscapeJson(BrokerServerTimeZone),
+      margin_per_lot,(margin_known ? "true" : "false")
    );
 
    string out;

@@ -276,8 +276,15 @@ class SymbolSpecSync(BaseModel):
     tick_value_profit: Optional[float] = Field(default=None, ge=0)
     tick_value_loss: Optional[float] = Field(default=None, ge=0)
     commission_per_lot: float = Field(default=0, ge=0)
+    commission_known: bool = False
+    commission_source: Optional[str] = Field(default=None, max_length=64)
     swap_long: float = 0
     swap_short: float = 0
+    swap_mode: Optional[int] = Field(default=None, ge=0, le=7)
+    swap_rollover3days: Optional[int] = Field(default=None, ge=0, le=6)
+    server_timezone: Optional[str] = Field(default=None, max_length=64)
+    margin_per_lot: float = Field(default=0, ge=0)
+    margin_known: bool = False
 
     # ✅ إضافة stops_level_points — مطلوب لتحقق EA من المسافات الدنيا
     stops_level_points: int = Field(default=0, ge=0)

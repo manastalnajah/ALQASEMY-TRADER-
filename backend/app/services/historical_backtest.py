@@ -358,6 +358,17 @@ async def run_symbol_historical_report(
     if contract.broker_key != broker_key or contract.server_key != server_key:
         raise ValueError("account UUID does not match requested broker/server profile")
     specs = asdict(contract)
+    if not contract.commission_known:
+        raise ValueError("historical research blocked: broker round-turn commission is unknown")
+    if not contract.margin_known or contract.margin_per_lot <= 0:
+        raise ValueError("historical research blocked: broker margin-per-lot specification is unknown")
+    if contract.swap_long != 0 or contract.swap_short != 0:
+        if contract.swap_mode not in (0, 3):
+            raise ValueError(f"historical research blocked: unsupported MT5 swap mode {contract.swap_mode}")
+        if not contract.server_timezone:
+            raise ValueError("historical research blocked: IANA broker server_timezone is not configured")
+        if contract.swap_rollover3days is None:
+            raise ValueError("historical research blocked: triple-swap weekday is unknown")
     m5 = validate_closed_bars(rows["M5"], "M5")
     if len(m5) < train_size + test_size + 2:
         raise ValueError(f"not enough M5 bars for requested walk-forward: {len(m5)}")
@@ -387,6 +398,13 @@ async def run_symbol_historical_report(
         account_id=account_id, account_currency=str(specs.get("account_currency") or ""),
         commission_profile_known=bool(specs.get("commission_known")),
         contract_size=float(specs["contract_size"] or 0),
+        point=float(specs["point"]),
+        swap_mode=specs.get("swap_mode"),
+        swap_rollover3days=specs.get("swap_rollover3days"),
+        server_timezone=str(specs.get("server_timezone") or ""),
+        margin_per_lot=float(specs.get("margin_per_lot") or 0.0),
+        margin_known=bool(specs.get("margin_known")),
+        min_margin_level_pct=100.0,
         profit_currency=str(specs.get("profit_currency") or ""),
         margin_currency=str(specs.get("margin_currency") or ""),
         swap_long=float(specs.get("swap_long") or 0),
@@ -464,7 +482,9 @@ async def run_symbol_historical_report(
             "Complete historical BID/ASK OHLC is used for executable-side fills; if quote-side data is absent, spread_price is an explicit fallback assumption.",
             "BID/ASK OHLC is bar-level data, not tick-by-tick execution replay.",
             "Current symbol_specs are used for the selected historical period.",
-            "Swap/financing is not modeled by the OHLC backtester.",
+            "Swap is modeled only for MT5 points (mode 0) and deposit-currency (mode 3) contracts using configured IANA server timezone; other modes are rejected.",
+            "Margin uses the latest MT5 OrderCalcMargin per-lot snapshot and is not historically revalued; margin-call/stop-out liquidation is not fully simulated.",
+            "Commission must be explicitly confirmed; zero is not assumed when the broker profile is unknown.",
             "Walk-forward folds are chronological out-of-sample slices; no parameter optimizer is run.",
         ],
     }

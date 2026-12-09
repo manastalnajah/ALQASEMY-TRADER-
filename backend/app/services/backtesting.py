@@ -32,6 +32,13 @@ class BacktestConfig:
     margin_currency: str = ""
     swap_long: float = 0.0
     swap_short: float = 0.0
+    point: float = 0.0
+    swap_mode: int | None = None
+    swap_rollover3days: int | None = None
+    server_timezone: str = ""
+    margin_per_lot: float = 0.0
+    margin_known: bool = False
+    min_margin_level_pct: float = 0.0
 
 @dataclass(frozen=True)
 class BacktestResult:
@@ -53,6 +60,21 @@ def _validate(c):
         raise ValueError("invalid execution configuration")
     if not (0 < c.daily_loss_limit_pct <= 100) or not (0 < c.max_drawdown_pct <= 100):
         raise ValueError("daily loss and maximum drawdown limits must be in (0, 100]")
+    if c.margin_known and (not isfinite(c.margin_per_lot) or c.margin_per_lot <= 0):
+        raise ValueError("known margin profile requires positive margin_per_lot")
+    if c.min_margin_level_pct < 0:
+        raise ValueError("min_margin_level_pct cannot be negative")
+    if c.swap_long != 0 or c.swap_short != 0:
+        if c.swap_mode not in (0, 3):
+            raise ValueError("non-zero swap requires supported MT5 swap mode 0 or 3")
+        if not c.server_timezone:
+            raise ValueError("non-zero swap requires IANA broker server_timezone")
+        if c.swap_mode == 0 and c.point <= 0:
+            raise ValueError("points-based swap requires broker point size")
+        if c.swap_mode == 3 and not c.account_currency:
+            raise ValueError("deposit-currency swap requires account currency")
+        if c.swap_rollover3days is None or not 0 <= c.swap_rollover3days <= 6:
+            raise ValueError("valid MT5 triple-swap weekday is required")
 
 _QUOTE_FIELDS = (
     "bid_open", "bid_high", "bid_low", "bid_close",
@@ -96,7 +118,7 @@ def _bars(bars):
 
 def _volume(equity, distance, c):
     cash=equity*c.risk_pct/100
-    loss=(distance/c.tick_size)*c.tick_value
+    loss=(distance/c.tick_size)*c.tick_value + c.commission_per_lot_round_turn
     if not _valid(loss): return 0.0
     raw=min(cash/loss,c.volume_max,c.max_volume)
     v=floor((raw+1e-12)/c.volume_step)*c.volume_step
@@ -118,6 +140,35 @@ def _metrics(trades, curve, initial, final):
       "largest_win":max(wins) if wins else 0.0,"largest_loss":min(losses) if losses else 0.0,
       "return_pct":(final/initial-1)*100}
 
+def _utc_datetime(value):
+    from datetime import datetime
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("backtest candle timestamps must be timezone-aware UTC")
+    return parsed
+
+def _swap_per_lot(c, direction):
+    value = c.swap_long if direction == "BUY" else c.swap_short
+    if c.swap_mode == 0:
+        return value * c.point / c.tick_size * c.tick_value
+    if c.swap_mode == 3:
+        return value
+    if value == 0:
+        return 0.0
+    raise ValueError(f"unsupported MT5 swap mode: {c.swap_mode}")
+
+def _rollover_events(previous_utc, current_utc, timezone_name):
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo(timezone_name)
+    day = previous_utc.astimezone(zone).date()
+    end_day = current_utc.astimezone(zone).date()
+    events = []
+    while day < end_day:
+        events.append(day)
+        day += timedelta(days=1)
+    return events
+
 def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], config: BacktestConfig|None=None) -> BacktestResult:
     """signals[i] is known after bar i closes; entry occurs at bar i+1 open.
     Each signal needs direction, stop_distance and target_distance in price units.
@@ -128,9 +179,23 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     pos=None; half=c.spread/2
     day_key=None; day_start_equity=equity; high_water_equity=equity
     daily_halted=False; max_drawdown_halted=False; daily_halt_days=0
+    margin_used=0.0; max_margin_used=0.0; min_margin_level=float("inf")
+    previous_utc = None
     for i,b in enumerate(bars):
         stamp=str(b.get("time",i))
-        current_day = stamp[:10] if len(stamp) >= 10 and stamp[4:5] == "-" else "UNKNOWN"
+        bar_utc = _utc_datetime(stamp) if ("T" in stamp or stamp.endswith("Z")) else None
+        if pos is not None and bar_utc is not None and previous_utc is not None and c.swap_mode is not None:
+            if c.swap_long != 0 or c.swap_short != 0:
+                for rollover_day in _rollover_events(previous_utc, bar_utc, c.server_timezone):
+                    multiplier = 3.0 if ((rollover_day.weekday() + 1) % 7) == c.swap_rollover3days else 1.0
+                    charge = _swap_per_lot(c, pos["direction"]) * pos["volume"] * multiplier
+                    pos["swap"] = pos.get("swap", 0.0) + charge
+                    equity += charge
+        if c.server_timezone and bar_utc is not None:
+            from zoneinfo import ZoneInfo
+            current_day = bar_utc.astimezone(ZoneInfo(c.server_timezone)).date().isoformat()
+        else:
+            current_day = stamp[:10] if len(stamp) >= 10 and stamp[4:5] == "-" else "UNKNOWN"
         if current_day != day_key:
             day_key=current_day
             day_start_equity=equity
@@ -162,9 +227,11 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                 move=fill-pos["entry"] if side=="BUY" else pos["entry"]-fill
                 gross=move/c.tick_size*c.tick_value*pos["volume"]
                 commission=c.commission_per_lot_round_turn*pos["volume"]
-                net=gross-commission; equity+=net
+                swap=float(pos.get("swap", 0.0))
+                net=gross-commission+swap; equity+=net
                 trades.append({**pos,"exit_time":stamp,"exit_price":fill,"exit_reason":reason,
-                  "gross_pnl":gross,"commission":commission,"net_pnl":net,"equity_after":equity})
+                  "gross_pnl":gross,"commission":commission,"swap":swap,"net_pnl":net,"equity_after":equity})
+                margin_used=max(0.0, margin_used-float(pos.get("margin_used", 0.0)))
                 high_water_equity=max(high_water_equity,equity)
                 daily_loss_pct=max(0.0, (day_start_equity-equity)/day_start_equity*100.0) if day_start_equity > 0 else 100.0
                 drawdown_pct=max(0.0, (high_water_equity-equity)/high_water_equity*100.0) if high_water_equity > 0 else 100.0
@@ -189,10 +256,20 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                     sl=entry-sd if direction=="BUY" else entry+sd
                     tp=entry+td if direction=="BUY" else entry-td
                     vol=_volume(equity,sd,c)
-                    if vol>0 and min(entry,sl,tp)>0:
+                    required_margin = c.margin_per_lot * vol if c.margin_known else 0.0
+                    margin_ok = True
+                    if c.margin_known and c.min_margin_level_pct > 0 and required_margin > 0:
+                        margin_level = equity / required_margin * 100.0
+                        min_margin_level = min(min_margin_level, margin_level)
+                        margin_ok = margin_level >= c.min_margin_level_pct
+                    if vol>0 and min(entry,sl,tp)>0 and margin_ok:
                         pos={"direction":direction,"signal_time":stamp,"entry_time":str(nb.get("time",i+1)),
-                             "entry":entry,"sl":sl,"tp":tp,"volume":vol}
+                             "entry":entry,"sl":sl,"tp":tp,"volume":vol,"swap":0.0,
+                             "margin_used":required_margin}
+                        margin_used += required_margin
+                        max_margin_used = max(max_margin_used, margin_used)
         curve.append({"time":stamp,"equity":equity})
+        previous_utc = bar_utc if bar_utc is not None else previous_utc
     metrics=_metrics(trades,curve,c.initial_balance,equity)
     metrics.update({
       "symbol": c.symbol,
@@ -207,7 +284,14 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
       "margin_currency": c.margin_currency,
       "swap_long": c.swap_long,
       "swap_short": c.swap_short,
-      "swap_modelled": False,
+      "swap_mode": c.swap_mode,
+      "swap_rollover3days": c.swap_rollover3days,
+      "server_timezone": c.server_timezone,
+      "swap_modelled": bool(c.swap_mode in (0, 3) and c.server_timezone) if (c.swap_long != 0 or c.swap_short != 0) else True,
+      "margin_known": c.margin_known,
+      "margin_per_lot": c.margin_per_lot if c.margin_known else None,
+      "max_margin_used": max_margin_used,
+      "minimum_observed_margin_level_pct": None if min_margin_level == float("inf") else min_margin_level,
       "daily_loss_halt_days": daily_halt_days,
       "max_drawdown_halted": max_drawdown_halted,
       "daily_loss_limit_pct": c.daily_loss_limit_pct,
