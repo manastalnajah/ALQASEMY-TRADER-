@@ -17,9 +17,9 @@ from app.services.portfolio_construction import construct_account_portfolio
 
 
 def _market_windows(last_m5_time):
-    h1_start = last_m5_time - timedelta(hours=60)
-    m15_start = last_m5_time - timedelta(minutes=900)
-    m5_start = last_m5_time - timedelta(minutes=300)
+    h1_start = last_m5_time - timedelta(hours=59)
+    m15_start = last_m5_time - timedelta(minutes=885)
+    m5_start = last_m5_time - timedelta(minutes=295)
 
     def rows(start, count, minutes, step):
         result = []
