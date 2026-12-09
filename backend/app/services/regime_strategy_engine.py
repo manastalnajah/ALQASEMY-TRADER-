@@ -493,23 +493,6 @@ class ResearchPromotionGate:
         )
 
 
-class PortfolioConstructor:
-    """Converts approved independent alpha candidates into net target directions."""
-
-    def construct(self, signals: Sequence[StrategySignal]) -> dict[str, Any]:
-        if not signals:
-            return {"approved": False, "targets": {}, "reason": "no_approved_alpha"}
-        by_symbol: dict[str, list[StrategySignal]] = {}
-        for signal in signals:
-            by_symbol.setdefault(signal.identity.symbol, []).append(signal)
-        targets = {}
-        for symbol, items in by_symbol.items():
-            if len({s.direction for s in items}) != 1:
-                return {"approved": False, "targets": {}, "reason": f"cross_strategy_conflict:{symbol}"}
-            targets[symbol] = {"direction": items[0].direction.value,
-                               "strategy_ids": tuple(s.strategy_id for s in items),
-                               "confidence": sum(s.confidence for s in items) / len(items)}
-        return {"approved": True, "targets": targets, "reason": "net_targets_constructed"}
 
 
 class StrategyEngine:
@@ -521,7 +504,6 @@ class StrategyEngine:
         self.selector = StrategySelector()
         self.arbitrator = SignalArbitrator()
         self.promotion_gate = ResearchPromotionGate()
-        self.portfolio = PortfolioConstructor()
 
     def evaluate(self, market: Mapping[str, Any], snapshot_id: str, candle_time: str) -> EngineDecision:
         identity = MarketIdentity.from_market(market, snapshot_id, candle_time)
