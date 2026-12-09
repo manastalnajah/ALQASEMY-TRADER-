@@ -27,7 +27,7 @@ from app.services.regime_strategy_engine import StrategyRegistry
 _TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
 
 # Keep these windows aligned with strategy_evaluator.py's live closed-bar queries.
-LIVE_M5_CANDLE_LIMIT = 250
+LIVE_M5_CANDLE_LIMIT = 500
 LIVE_M15_CANDLE_LIMIT = 100
 LIVE_H1_CANDLE_LIMIT = 100
 
