@@ -85,7 +85,10 @@ def calculate_rsi(prices: list, period: int = 14) -> float:
 # ==================================================
 # 🛠️ الدالة الرئيسية - الخنق المعماري وإدارة الطوارئ
 # ==================================================
-async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strategy_name: str, market_data: dict):
+async def evaluate_and_execute_strategy(
+    db: AsyncSession, account_id: str, strategy_name: str, market_data: dict,
+    *, execute: bool = True,
+):
     symbol = str(market_data.get("symbol") or "").upper()
     timeframe = str(market_data.get("timeframe") or getattr(config, "timeframe", "M5")).upper()
     candle_key = str(market_data.get("candle_key") or market_data.get("open_time") or "")
@@ -239,6 +242,22 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
         # Persist canonical strategy/version/regime attribution in the existing
         # strategy_name field; signal_key continues to bind the closed-candle snapshot.
         executed_strategy = f"{selected_strategy_id}@{selected_strategy_version}|regime={regime_name}"
+        selected_candidate = (decision.get("strategy_candidates") or {}).get(selected_strategy_id) or {}
+
+        if not execute:
+            return {
+                "status": "candidate",
+                "decision": final_decision,
+                "strategy_id": selected_strategy_id,
+                "strategy_version": selected_strategy_version,
+                "regime": regime_name,
+                "confidence": float(selected_candidate.get("confidence") or 0.0),
+                "entry_reference": float(selected_candidate.get("entry_reference") or 0.0),
+                "invalidation_reference": float(selected_candidate.get("invalidation_reference") or 0.0),
+                "target_reference": float(selected_candidate.get("target_reference") or 0.0),
+                "snapshot_id": snapshot_id,
+                "candle_time": candle_time,
+            }
 
         # A generated alpha is not a live-trading approval. Resolve an immutable,
         # account/feed/symbol/version-scoped approval from persisted OOS research.
