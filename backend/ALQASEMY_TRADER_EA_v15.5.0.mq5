@@ -50,8 +50,9 @@ input group "=== BACKEND CONNECTION ==="
 input string BackendURL              = "https://alqasemy-trader.onrender.com";
 input string EAToken                 = "SET_MT5_API_KEY_IN_EA_INPUT";
 input string EAId                    = "MT5-ALQASEMY-01";
-input int    PollSeconds             = 3;
-input int    SyncIntervalSeconds     = 3;
+input int    PollSeconds             = 10;
+input int    SyncIntervalSeconds     = 10;
+input int    PositionMgmtPollSeconds = 5;
 input int    HttpTimeoutMs           = 5000;
 input bool   BackendSendsUTC         = true;
 input bool   WarnIfSyncScopeWide     = true;
@@ -264,6 +265,7 @@ ENUM_SYNC_STEP sync_step      = SYNC_IDLE;
 datetime last_heartbeat_time  = 0;
 datetime last_quote_sync_time = 0;
 datetime last_management      = 0;
+datetime g_last_closed_sync[3][3]; // EUR,GBP,XAU x direction,confirmation,entry
 ulong    last_manage_ms       = 0;
 ulong    last_diag_ms         = 0;
 
@@ -342,6 +344,8 @@ bool SyncPendingOrders();
 bool SyncSymbol(string symbol);
 bool SyncHistoryDeals();
 bool SyncHeartbeatAndAccount();
+void SyncNewClosedCandles();
+bool SyncOneClosedCandle(string symbol, ENUM_TIMEFRAMES timeframe);
 bool SyncMarketQuotes();
 bool PerformInitialSync();
 
@@ -2021,8 +2025,73 @@ bool SyncSymbol(string symbol)
       for(int p=0;p<t;p++) if(timeframes[p]==timeframes[t]) { already=true; break; }
       if(already) continue;
       if(!SyncTimeframe(symbol,timeframes[t])) return false;
+      int symbol_slot = (Canonical(symbol)=="EURUSD") ? 0 :
+                        (Canonical(symbol)=="GBPUSD") ? 1 : 2;
+      int timeframe_slot = (timeframes[t]==DirectionTimeframe) ? 0 :
+                           (timeframes[t]==ConfirmationTimeframe) ? 1 : 2;
+      datetime latest_closed = iTime(symbol,timeframes[t],1);
+      if(latest_closed > 0) g_last_closed_sync[symbol_slot][timeframe_slot] = latest_closed;
    }
    return true;
+}
+
+// Live candle path: send one new closed bar only; never poll the backend watermark.
+bool SyncOneClosedCandle(string symbol, ENUM_TIMEFRAMES timeframe)
+{
+   int symbol_slot = (Canonical(symbol)=="EURUSD") ? 0 :
+                     (Canonical(symbol)=="GBPUSD") ? 1 : 2;
+   int timeframe_slot = (timeframe==DirectionTimeframe) ? 0 :
+                        (timeframe==ConfirmationTimeframe) ? 1 : 2;
+   datetime latest_closed = iTime(symbol,timeframe,1);
+   if(latest_closed <= 0) return false;
+   if(latest_closed <= g_last_closed_sync[symbol_slot][timeframe_slot]) return true;
+
+   MqlRates rates[];
+   ArraySetAsSeries(rates,true);
+   if(CopyRates(symbol,timeframe,1,1,rates)!=1 || ArraySize(rates)!=1) return false;
+
+   int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   string item=StringFormat(
+      "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"open_time\":\"%s\","
+      "\"open\":%s,\"high\":%s,\"low\":%s,\"close\":%s,\"volume\":%I64d,\"is_closed\":true}",
+      EscapeJson(Canonical(symbol)),EscapeJson(TimeframeName(timeframe)),IsoTime(rates[0].time),
+      DoubleToString(rates[0].open,digits),DoubleToString(rates[0].high,digits),
+      DoubleToString(rates[0].low,digits),DoubleToString(rates[0].close,digits),
+      (long)rates[0].tick_volume
+   );
+   string body=StringFormat(
+      "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
+      "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
+      EscapeJson(AccountInfoString(ACCOUNT_SERVER)),EscapeJson(Canonical(symbol)),
+      EscapeJson(TimeframeName(timeframe)),item,EscapeJson(EAId)
+   );
+   string out;
+   if(!Http("POST","/api/v1/mt5/candles/sync",body,out)) return false;
+   g_last_closed_sync[symbol_slot][timeframe_slot]=rates[0].time;
+   return true;
+}
+
+void SyncNewClosedCandles()
+{
+   string symbols[3];
+   int count=0;
+   if(IsConfiguredSymbolEnabled("EURUSD")) symbols[count++]=SymbolEUR;
+   if(IsConfiguredSymbolEnabled("GBPUSD")) symbols[count++]=SymbolGBP;
+   if(IsConfiguredSymbolEnabled("XAUUSD")) symbols[count++]=SymbolXAU;
+   ENUM_TIMEFRAMES tfs[3]={DirectionTimeframe,ConfirmationTimeframe,EntryTimeframe};
+   for(int s=0;s<count;s++)
+   {
+      if(!SymbolSelect(symbols[s],true)) continue;
+      for(int t=0;t<3;t++)
+      {
+         bool duplicate=false;
+         for(int p=0;p<t;p++) if(tfs[p]==tfs[t]) { duplicate=true; break; }
+         if(duplicate) continue;
+         if(!SyncOneClosedCandle(symbols[s],tfs[t]))
+            LogWarn(StringFormat("Incremental candle sync failed: %s %s",Canonical(symbols[s]),TimeframeName(tfs[t])));
+      }
+   }
 }
 
 //====================================================================
@@ -3261,17 +3330,11 @@ void RunSyncStep()
       case SYNC_PENDING:
          if(!SyncPendingOrders()) { LogError("Pending-order snapshot sync failed; pausing backend commands"); backend_ready = false; }
          break;
+      // Specs and historical candles are bootstrapped once in PerformInitialSync().
+      // Live candle sync is event-driven by the latest closed broker bar.
       case SYNC_SYMBOL_EUR:
-         if(IsConfiguredSymbolEnabled("EURUSD") && !SyncSymbol(SymbolEUR))
-         { LogError("EURUSD market-data/spec sync failed; pausing backend commands"); backend_ready = false; }
-         break;
       case SYNC_SYMBOL_XAU:
-         if(IsConfiguredSymbolEnabled("XAUUSD") && !SyncSymbol(SymbolXAU))
-         { LogError("XAUUSD market-data/spec sync failed; pausing backend commands"); backend_ready = false; }
-         break;
       case SYNC_SYMBOL_GBP:
-         if(IsConfiguredSymbolEnabled("GBPUSD") && !SyncSymbol(SymbolGBP))
-         { LogError("GBPUSD market-data/spec sync failed; pausing backend commands"); backend_ready = false; }
          break;
       case SYNC_HISTORY:
          if(!SyncHistoryDeals()) LogWarn("Trade history sync failed; retrying on next sync cycle");
@@ -3412,6 +3475,8 @@ void OnTimer()
       return;
    }
 
+   SyncNewClosedCandles();
+
    if(now - last_quote_sync_time >= 5)
    {
       if(!SyncMarketQuotes())
@@ -3431,11 +3496,16 @@ void OnTimer()
       }
    }
 
-   if(now - last_poll >= PollSeconds)
+   if(now - last_poll >= MathMax(5,PollSeconds))
    {
       last_poll = now;
-      Poll();                      // ✅ فتح صفقات جديدة
-      PollPositionCommands();      // ✅ جديد: إدارة صفقات مفتوحة
+      Poll();
+   }
+
+   if(EnablePositionMgmtPoll && now - last_mgmt_poll >= MathMax(3,PositionMgmtPollSeconds))
+   {
+      last_mgmt_poll = now;
+      PollPositionCommands();
    }
 
    ulong now_ms = GetTickCount64();
