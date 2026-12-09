@@ -659,6 +659,15 @@ string TimeframeName(ENUM_TIMEFRAMES timeframe)
    return tf;
 }
 
+datetime ParseBrokerLocalIsoTime(string value)
+{
+   if(StringLen(value) < 19) return 0;
+   string v=StringSubstr(value,0,19);
+   StringReplace(v,"-",".");
+   StringReplace(v,"T"," ");
+   return StringToTime(v);
+}
+
 datetime ParseIsoTime(string value)
 {
    if(StringLen(value) < 19) return 0;
@@ -1867,10 +1876,16 @@ datetime BackendLastCandleTime(string symbol, ENUM_TIMEFRAMES timeframe)
    if(!Http("GET",
             "/api/v1/mt5/candles/status?symbol=" + Canonical(symbol) +
             "&timeframe=" + TimeframeName(timeframe) +
-            "&feed_key=" + UrlEncodeQuery(BrokerFeedKey()),
+            "&feed_key=" + UrlEncodeQuery(BrokerFeedKey()) +
+            "&server_timezone=" + UrlEncodeQuery(BrokerServerTimeZone),
             "", response))
       return 0;
 
+   if(BrokerServerTimeZone != "")
+   {
+      string broker_local = JStr(response, "last_open_time_server");
+      if(broker_local != "") return ParseBrokerLocalIsoTime(broker_local);
+   }
    string last = JStr(response, "last_open_time");
    if(last == "") return 0;
    return ParseIsoTime(last);

@@ -492,6 +492,7 @@ async def check_candles_status(
     symbol: str,
     timeframe: str,
     feed_key: str = Query(min_length=1,max_length=192),
+    server_timezone: Optional[str] = Query(default=None, max_length=64),
     x_mt5_key: Optional[str] = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -510,10 +511,20 @@ async def check_candles_status(
         latest_observed = row["latest_observed"] if row else None
         latest_closed = row["latest_closed"] if row else None
 
+        last_open_time_server = ""
+        if latest_closed and server_timezone:
+            try:
+                from zoneinfo import ZoneInfo
+                last_open_time_server = latest_closed.astimezone(
+                    ZoneInfo(server_timezone)
+                ).replace(tzinfo=None).isoformat()
+            except Exception as exc:
+                raise HTTPException(422, f"Invalid broker server timezone: {exc}")
         return {
             "symbol": symbol,
             "timeframe": timeframe,
             "feed_key": feed_key,
+            "last_open_time_server": last_open_time_server,
             "count": total,
             "latest_candle": str(latest_observed) if latest_observed else None,
             "latest_observed_open_time": (
