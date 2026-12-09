@@ -155,7 +155,7 @@ def test_account_portfolio_respects_existing_position_capacity():
         max_new_positions=0,
     )
     assert result["approved"] is False
-    assert result["rejected"][0]["reason"] == "account_position_capacity_exhausted"
+    assert result["rejected"][0]["reason"] == "portfolio_capacity_exceeded_without_calibrated_allocator"
 
 
 def test_existing_unknown_position_risk_blocks_all_new_candidates():
