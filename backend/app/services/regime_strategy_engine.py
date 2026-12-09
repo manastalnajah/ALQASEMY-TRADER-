@@ -412,7 +412,7 @@ class MeanReversionStrategy:
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
         max_spread = _finite(market.get("max_spread_points")) or 0.0
-        if point <= 0 or spread <= 0 or max_spread <= 0 or spread > max_spread:
+        if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
             return None
         # Require a rejection candle and a return toward the range, not a blind fade.
         if z <= -1.8 and rsi <= 35 and close > open_ and close > previous and low < fair - deviation:
