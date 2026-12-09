@@ -29,6 +29,7 @@ from app.services.historical_backtest import (
     validate_closed_bars,
 )
 from app.services.portfolio_research import build_portfolio_research_report
+from app.services.regime_strategy_engine import StrategyRegistry
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 
 
@@ -213,6 +214,7 @@ def run_local_symbol_report(
     )
     full = run_backtest(bars, signals, cfg)
     strategy_reports = {}
+    registry = StrategyRegistry()
     for strategy_id, all_strategy_signals in strategy_signals_all.items():
         strategy_signals = [all_strategy_signals[index] for index in selected_indices]
         strategy_full = run_backtest(bars, strategy_signals, cfg)
@@ -229,7 +231,9 @@ def run_local_symbol_report(
                 "metrics": result.metrics, "trade_count": len(result.trades),
             })
         strategy_reports[strategy_id] = {
-            "strategy_version": next((s.get("strategy_version") for s in strategy_signals if s), None),
+            "strategy_version": (
+                registry.get(strategy_id).spec.version if registry.get(strategy_id) else "unknown"
+            ),
             "full_period": {"metrics": strategy_full.metrics,
                             "trades": list(strategy_full.trades),
                             "equity_curve": list(strategy_full.equity_curve)},
