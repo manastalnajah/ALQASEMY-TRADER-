@@ -218,6 +218,27 @@ def _efficiency_ratio(values: Sequence[float], period: int = 20) -> float | None
     return abs(window[-1] - window[0]) / path if path > 1e-15 else 0.0
 
 
+def _has_rejection_candle(open_: float, high: float, low: float, close: float,
+                          direction: str) -> bool:
+    """Require a meaningful rejection wick and a close near the candle extreme."""
+    values = (open_, high, low, close)
+    if not all(math.isfinite(float(value)) for value in values):
+        return False
+    candle_range = high - low
+    body = abs(close - open_)
+    if candle_range <= 1e-12 or body <= 1e-12:
+        return False
+    if direction == "BUY":
+        lower_wick = min(open_, close) - low
+        close_location = (close - low) / candle_range
+        return lower_wick >= max(body * 0.8, candle_range * 0.15) and close_location >= 0.65
+    if direction == "SELL":
+        upper_wick = high - max(open_, close)
+        close_location = (close - low) / candle_range
+        return upper_wick >= max(body * 0.8, candle_range * 0.15) and close_location <= 0.35
+    return False
+
+
 class MarketRegimeClassifier:
     """Classifies each symbol/feed snapshot independently; no shared global regime."""
 
@@ -315,9 +336,9 @@ class MarketRegimeClassifier:
 
 
 class TrendFollowingStrategy:
-    """H1 directional regime + M15 structure break + completed M5 pullback resumption."""
+    """H1/M15 aligned trend + M5 EMA pullback rejection; completed candles only."""
 
-    spec = StrategySpec("trend_following", "2.0.0", "trend",
+    spec = StrategySpec("trend_following", "2.1.0", "trend",
                         frozenset({Regime.TRENDING}), ("H1", "M15", "M5"),
                         frozenset({"long", "short", "market_entry", "atr_protection"}))
 
@@ -328,61 +349,81 @@ class TrendFollowingStrategy:
             return None
         hclose, m15close, m5close = (_series(x, "close") for x in (h1, m15, m5))
         atr = _atr(m5)
-        ema20, ema50 = _ema(hclose, 20), _ema(hclose, 50)
-        if min(len(hclose), len(m15close), len(m5close)) < 60 or not atr or atr <= 0 or None in (ema20, ema50):
+        h1_ema20, h1_ema50 = _ema(hclose, 20), _ema(hclose, 50)
+        m15_ema20, m15_ema50 = _ema(m15close, 20), _ema(m15close, 50)
+        m5_ema20 = _ema(m5close, 20)
+        if (min(len(hclose), len(m15close), len(m5close)) < 60 or not atr or atr <= 0
+                or None in (h1_ema20, h1_ema50, m15_ema20, m15_ema50, m5_ema20)):
             return None
-        # Use completed candles only. Exclude the trigger candle from swing bounds.
-        highs = [_finite(c.get("high")) for c in m15[-21:-1]]
-        lows = [_finite(c.get("low")) for c in m15[-21:-1]]
-        m5_highs = [_finite(c.get("high")) for c in m5[-8:-1]]
+
         m5_lows = [_finite(c.get("low")) for c in m5[-8:-1]]
-        if any(x is None for x in highs + lows + m5_highs + m5_lows):
+        m5_highs = [_finite(c.get("high")) for c in m5[-8:-1]]
+        if any(value is None for value in m5_lows + m5_highs):
             return None
         last, previous = m5[-1], m5[-2]
         close, open_, high, low = (_finite(last.get(k)) for k in ("close", "open", "high", "low"))
         prev_close = _finite(previous.get("close"))
         if None in (close, open_, high, low, prev_close):
             return None
+
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
         max_spread = _finite(market.get("max_spread_points")) or 0.0
         if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
             return None
-        up = ema20 > ema50 and hclose[-1] > ema20
-        down = ema20 < ema50 and hclose[-1] < ema20
-        swing_high, swing_low = max(highs), min(lows)
+
+        h1_up = h1_ema20 > h1_ema50 and hclose[-1] > h1_ema20 and hclose[-1] > hclose[-4]
+        h1_down = h1_ema20 < h1_ema50 and hclose[-1] < h1_ema20 and hclose[-1] < hclose[-4]
+        m15_up = m15_ema20 > m15_ema50 and m15close[-1] > m15_ema20 and m15close[-1] > m15close[-2]
+        m15_down = m15_ema20 < m15_ema50 and m15close[-1] < m15_ema20 and m15close[-1] < m15close[-2]
+
         pullback_low, pullback_high = min(m5_lows), max(m5_highs)
-        bullish_resume = close > open_ and close > prev_close and close > pullback_high
-        bearish_resume = close < open_ and close < prev_close and close < pullback_low
-        if (up and m15close[-1] > swing_high and bullish_resume
-                and ema20 - 0.75 * atr <= low <= ema20 + atr):
+        bullish_resume = (
+            close > prev_close and close > m5_ema20
+            and m5_ema20 - 0.75 * atr <= low <= m5_ema20 + 0.15 * atr
+            and _has_rejection_candle(open_, high, low, close, "BUY")
+        )
+        bearish_resume = (
+            close < prev_close and close < m5_ema20
+            and m5_ema20 - 0.15 * atr <= high <= m5_ema20 + 0.75 * atr
+            and _has_rejection_candle(open_, high, low, close, "SELL")
+        )
+
+        if h1_up and m15_up and bullish_resume:
             entry = _finite(market.get("ask")) or close
             stop = min(pullback_low, entry - 1.5 * atr)
             target = entry + max(2.0 * (entry - stop), 2.5 * atr)
             direction = Direction.BUY
-        elif (down and m15close[-1] < swing_low and bearish_resume
-                and ema20 - atr <= high <= ema20 + 0.75 * atr):
+        elif h1_down and m15_down and bearish_resume:
             entry = _finite(market.get("bid")) or close
             stop = max(pullback_high, entry + 1.5 * atr)
             target = entry - max(2.0 * (stop - entry), 2.5 * atr)
             direction = Direction.SELL
         else:
             return None
+
         risk = abs(entry - stop)
-        if risk <= max(point * 2, spread * point) or (direction is Direction.BUY and target <= entry) or (direction is Direction.SELL and target >= entry):
+        if (risk <= max(point * 2, spread * point)
+                or (direction is Direction.BUY and target <= entry)
+                or (direction is Direction.SELL and target >= entry)):
             return None
-        return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction, 0.72,
-                              "H1 trend + M15 structural continuation + M5 completed resumption",
-                              regime.regime, entry, stop, target, direction.value,
-                              {"atr_m5": atr, "h1_ema20": ema20, "h1_ema50": ema50,
-                               "m15_swing_high": swing_high, "m15_swing_low": swing_low,
-                               "spread_points": spread})
+        return StrategySignal(
+            self.spec.strategy_id, self.spec.version, identity, direction, 0.74,
+            "H1/M15 aligned trend + M5 EMA20 pullback rejection and resumption",
+            regime.regime, entry, stop, target, direction.value,
+            {
+                "atr_m5": atr, "h1_ema20": h1_ema20, "h1_ema50": h1_ema50,
+                "m15_ema20": m15_ema20, "m15_ema50": m15_ema50,
+                "m5_ema20": m5_ema20, "pullback_low": pullback_low,
+                "pullback_high": pullback_high, "spread_points": spread,
+            },
+        )
 
 
 class MeanReversionStrategy:
-    """Range-only deviation/rejection strategy; never trades trend or transition regimes."""
+    """Range-only deviation strategy requiring an explicit completed-candle rejection."""
 
-    spec = StrategySpec("mean_reversion", "2.0.0", "mean_reversion",
+    spec = StrategySpec("mean_reversion", "2.1.0", "mean_reversion",
                         frozenset({Regime.RANGING}), ("H1", "M15", "M5"),
                         frozenset({"long", "short", "limit_reference", "mean_target", "atr_protection"}))
 
@@ -414,28 +455,42 @@ class MeanReversionStrategy:
         max_spread = _finite(market.get("max_spread_points")) or 0.0
         if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
             return None
-        # Require a rejection candle and a return toward the range, not a blind fade.
-        if z <= -1.8 and rsi <= 35 and close > open_ and close > previous and low < fair - deviation:
+
+        bullish_rejection = _has_rejection_candle(open_, high, low, close, "BUY")
+        bearish_rejection = _has_rejection_candle(open_, high, low, close, "SELL")
+        if z <= -1.8 and rsi <= 35 and close > open_ and close > previous and bullish_rejection and low < fair - deviation:
             entry = _finite(market.get("ask")) or close
             stop = min(low - 0.35 * atr, entry - 1.25 * atr)
             target = fair
             direction = Direction.BUY
-        elif z >= 1.8 and rsi >= 65 and close < open_ and close < previous and high > fair + deviation:
+        elif z >= 1.8 and rsi >= 65 and close < open_ and close < previous and bearish_rejection and high > fair + deviation:
             entry = _finite(market.get("bid")) or close
             stop = max(high + 0.35 * atr, entry + 1.25 * atr)
             target = fair
             direction = Direction.SELL
         else:
             return None
+
         risk = abs(entry - stop)
         reward = abs(target - entry)
         if risk <= max(point * 2, spread * point) or reward / risk < 1.25:
             return None
-        return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction, 0.68,
-                              "Range-only statistical stretch with RSI and completed rejection confirmation",
-                              regime.regime, entry, stop, target, direction.value,
-                              {"z_score": z, "rsi_m5": rsi, "range_mean": fair,
-                               "range_std": deviation, "atr_m5": atr, "spread_points": spread})
+        candle_range = max(high - low, 1e-12)
+        wick_ratio = (
+            (min(open_, close) - low) / candle_range
+            if direction is Direction.BUY else
+            (high - max(open_, close)) / candle_range
+        )
+        return StrategySignal(
+            self.spec.strategy_id, self.spec.version, identity, direction, 0.70,
+            "Range-only statistical stretch with RSI and confirmed rejection wick",
+            regime.regime, entry, stop, target, direction.value,
+            {
+                "z_score": z, "rsi_m5": rsi, "range_mean": fair,
+                "range_std": deviation, "atr_m5": atr,
+                "rejection_wick_ratio": wick_ratio, "spread_points": spread,
+            },
+        )
 
 
 class StrategyRegistry:
