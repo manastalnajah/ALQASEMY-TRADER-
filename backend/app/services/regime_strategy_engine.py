@@ -283,7 +283,10 @@ class MarketRegimeClassifier:
         volatility = mean(returns) if returns else 0.0
         base_vol = mean([abs(h1[i] / h1[i - 1] - 1.0)
                          for i in range(1, max(2, len(h1) - 20))]) if len(h1) > 22 else 0.0
-        vol_ratio = volatility / base_vol if base_vol > 1e-12 else 1.0
+        vol_ratio = (
+            volatility / base_vol if base_vol > 1e-12
+            else (10.0 if volatility > 1e-12 else 1.0)
+        )
         er_h1, er_m15 = _efficiency_ratio(h1), _efficiency_ratio(m15)
         ema_fast, ema_slow = _ema(h1, 20), _ema(h1, 50)
         if None in (er_h1, er_m15, ema_fast, ema_slow):
@@ -351,12 +354,14 @@ class TrendFollowingStrategy:
         pullback_low, pullback_high = min(m5_lows), max(m5_highs)
         bullish_resume = close > open_ and close > prev_close and close > pullback_high
         bearish_resume = close < open_ and close < prev_close and close < pullback_low
-        if up and m15close[-1] > swing_high and bullish_resume and low <= ema20 + atr:
+        if (up and m15close[-1] > swing_high and bullish_resume
+                and ema20 - 0.75 * atr <= low <= ema20 + atr):
             entry = _finite(market.get("ask")) or close
             stop = min(pullback_low, entry - 1.5 * atr)
             target = entry + max(2.0 * (entry - stop), 2.5 * atr)
             direction = Direction.BUY
-        elif down and m15close[-1] < swing_low and bearish_resume and high >= ema20 - atr:
+        elif (down and m15close[-1] < swing_low and bearish_resume
+                and ema20 - atr <= high <= ema20 + 0.75 * atr):
             entry = _finite(market.get("bid")) or close
             stop = max(pullback_high, entry + 1.5 * atr)
             target = entry - max(2.0 * (stop - entry), 2.5 * atr)
