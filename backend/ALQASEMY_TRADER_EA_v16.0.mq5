@@ -1,9 +1,9 @@
 //+------------------------------------------------------------------+
-//|            ALQASEMY_TRADER_EA_v15.5.mq5                          |
+//|            ALQASEMY_TRADER_EA_v16.0.mq5                          |
 //|   Institutional Position Lifecycle + Adaptive Protection         |
 //|   Backend-Compatible Edition (V2 API)                            |
 //|                                                                  |
-//|   Changelog v15.4 → v15.5:                                       |
+//|   Changelog v15.5 → v16.0:                                       |
 //|   - Poll() sends account_number in /commands URL                 |
 //|   - SyncPositions() sends identifier, magic, current_price,      |
 //|     open_time                                                    |
@@ -3548,5 +3548,5 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
    }
 }
 //+------------------------------------------------------------------+
-//| END OF ALQASEMY TRADER EA v15.5                                  |
+//| END OF ALQASEMY TRADER EA v16.0                                  |
 //+------------------------------------------------------------------+
