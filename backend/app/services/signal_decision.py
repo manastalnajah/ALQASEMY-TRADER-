@@ -114,13 +114,29 @@ def evaluate_signal_decision(
     strategy_candidates = {}
     strategy_votes = {}
     for evaluation in decision.evaluations:
+        signal = evaluation.signal
         strategy_votes[evaluation.spec.strategy_id] = {
             "status": evaluation.status,
             "reason": evaluation.reason,
             "version": evaluation.spec.version,
             "family": evaluation.spec.family,
             "regime": assessment.regime.value,
+            "decision": signal.direction.value if signal else "HOLD",
+            "signal": signal.direction.value if signal else "HOLD",
+            "confidence": signal.confidence if signal else 0.0,
+            "candidate_available": signal is not None,
         }
+
+    for candidate_signal, candidate_score in candidates:
+        candidate_vote = strategy_votes.setdefault(candidate_signal.strategy_id, {})
+        candidate_vote.update({
+            "status": "candidate",
+            "decision": candidate_signal.direction.value,
+            "signal": candidate_signal.direction.value,
+            "confidence": candidate_signal.confidence,
+            "candidate_available": True,
+            "candidate_score": round(candidate_score, 4),
+        })
 
     if selected is not None:
         strategy_candidates[selected.strategy_id] = {
