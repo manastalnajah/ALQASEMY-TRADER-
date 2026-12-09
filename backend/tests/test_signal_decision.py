@@ -148,6 +148,9 @@ def test_weighted_selector_selects_clear_higher_scored_opposite_candidate(monkey
     assert result["selected_strategy"] == "trend_following"
     assert result["selection_policy"]["candidate_scores"][0]["score"] == 89.0
     assert result["strategy_votes"]["mean_reversion"]["decision"] == "SELL"
+    assert set(result["strategy_candidates"]) == {"trend_following", "mean_reversion"}
+    assert result["strategy_candidates"]["trend_following"]["selected_for_portfolio"] is True
+    assert result["strategy_candidates"]["mean_reversion"]["selected_for_portfolio"] is False
 
 
 def test_candidate_quality_score_is_bounded_and_uses_observable_evidence():
