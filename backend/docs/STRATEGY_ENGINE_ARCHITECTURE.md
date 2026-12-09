@@ -1,6 +1,6 @@
 # Strategy Engine Architecture Decision
 
-Status: **APPROVED — architecture baseline; implementation migration in progress**
+Status: **APPROVED — regime-aware core implemented on the repair branch; portfolio/research integration and validation remain incomplete**
 
 Branch: `fix/integration-contracts`
 Scope: ALQASEMY-TRADER backend and its MT5 execution contract.
@@ -51,10 +51,10 @@ Broker/feed market data
    - No model may read a candle that was not closed at the decision time.
 
 2. **Market Regime Classifier**
-   - Output one of: `TRENDING_UP`, `TRENDING_DOWN`, `RANGING`, `HIGH_VOLATILITY`, `TRANSITION`, `UNKNOWN`.
+   - Output one of: `TRENDING`, `RANGING`, `HIGH_VOLATILITY`, `TRANSITION`, `UNKNOWN`. Direction is resolved by the selected alpha model.
    - Return confidence, evidence, timestamp, classifier version, and data-quality state.
    - Use multiple independent characteristics (trend persistence/structure, directional strength, realized volatility and volatility shock); do not classify from Hurst or a single indicator alone.
-   - Use hysteresis / persistence to reduce regime flapping. A regime change must be observable and auditable.
+   - Use per-feed, per-symbol persistence / hysteresis to reduce regime flapping. A trend/range classification requires two distinct closed M5 snapshots; repeated worker polls of the same candle do not advance persistence. High-volatility and invalid-data states fail closed immediately.
    - `HIGH_VOLATILITY`, `TRANSITION`, and `UNKNOWN` default to no new entries unless a specifically validated strategy capability explicitly supports that regime.
 
 3. **Strategy Registry**
@@ -66,8 +66,7 @@ Broker/feed market data
 4. **Strategy Selector**
    - Select candidates from registry metadata using the regime classification and instrument/feed capabilities.
    - Do not select by a static global list alone.
-   - Initial production candidate: one Trend Following system for EURUSD and GBPUSD, subject to validation.
-   - Mean Reversion remains registered but disabled until its own independent validation is complete.
+   - Registered alpha models: Trend Following (trend regime) and Mean Reversion (range regime). Both are independently evaluated for diagnostics; only the regime-selected family may enter arbitration. Neither is approved for live trading.
    - Do not enable the legacy RSI reversal, Smart Limits, scalping, or test MA crossover merely to increase strategy count.
 
 5. **Alpha / strategy models**
@@ -170,9 +169,29 @@ The above is a source inspection, not a claim that all of these paths have been 
 - Include costs and stress scenarios; assess sample size, stability, drawdown, exposure overlap, and regime attribution.
 - Only promote models meeting documented acceptance criteria. Until then, use demo/shadow mode.
 
-## 6. Operational safety and current status
+## 6. Implementation status on fix/integration-contracts
 
-- This document approves the target architecture; it does not certify profitability or live readiness.
+The following code changes are present on the repair branch:
+
+- `backend/app/services/regime_strategy_engine.py`: typed market identity, regime assessment, canonical strategy specifications, independent alpha evaluation, regime selector, signal arbitration, promotion gate, and portfolio target-construction contract.
+- The regime classifier uses H1/M15/M5 closed-candle windows, directional efficiency, EMA separation and volatility expansion. It is isolated by feed + symbol, validates timeframe timestamp alignment, and applies two-distinct-candle persistence for trend/range states.
+- `TrendFollowingStrategy` is a complete rule-based alpha candidate: H1 direction/quality, M15 structural continuation, M5 completed pullback/resumption, spread guard, and ATR/structure invalidation and target references.
+- `MeanReversionStrategy` is a separate range-only alpha candidate: M15 distribution stretch, M5 RSI/rejection confirmation, spread guard, ATR invalidation, mean target, and minimum reward/risk geometry. It cannot run in a trend regime.
+- `signal_decision.py` now routes the live evaluator through the new regime engine instead of the legacy five-layer plus unanimous named-strategy vote.
+- `strategy_manager.py` now exposes only canonical IDs. Legacy Golden/RSI/Smart Limits/Scalping/MA aliases are retired from the active registry and cannot generate duplicate votes.
+- `strategy_evaluator.py` retains central ATR protection, contract-based lot sizing, risk checks, command creation and execution; strategy-provided invalidation/target references are diagnostic only and are not copied into the broker SL/TP fields. Canonical strategy ID, version and regime are included in the existing strategy attribution field.
+
+### Explicitly incomplete (do not treat as production-ready)
+
+- The regime classifier currently uses deterministic thresholds and process-local persistence. It has not been calibrated or validated across historical feeds; persistence state is not yet durable across process restarts.
+- The current portfolio constructor defines a target-intent contract, but the worker/evaluator has not yet been refactored into an account-wide, multi-symbol portfolio batch. Correlated exposure allocation and portfolio-level risk budgeting are not yet wired into order admission.
+- Standalone strategy performance reports, combined portfolio reports, walk-forward fold generation, and research artifact persistence are not yet connected to the historical backtest pipeline.
+- The promotion gate requires a versioned, symbol/feed-specific research record with out-of-sample, walk-forward, transaction-cost, drawdown, stability and portfolio-review evidence. The live worker does not currently provide such a record; therefore the new engine fails closed and cannot approve live entries.
+- No test suite, backtest, workflow, deployment, or MT5 execution has been run as part of this code change. Syntax/runtime compatibility and profitability remain unverified.
+
+## 7. Operational safety and current status
+
+- This document records the architecture and the implementation boundary; it does not certify profitability or live readiness.
 - The migration must not alter `main` or any backup branch.
 - The implementation branch is `fix/integration-contracts`.
 - No test suite, historical backtest, workflow, deployment, data download, or MT5 execution is authorized by this architecture decision alone.
