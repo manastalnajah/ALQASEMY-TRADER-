@@ -73,3 +73,8 @@ A candidate must not be promoted based on in-sample profit alone. Require adequa
 ## Change boundary
 
 Only `fix/integration-contracts` is modified. `main`, `backup/pre-repair-2026-12-05`, Render deployment, and MT5 account execution are untouched.
+
+
+## 2025 execution request
+
+The repository's tagged cost-stress workflow is requested for EURUSD and GBPUSD, calendar 2025, with observed Dukascopy BID/ASK OHLC, assumed USD 7 round-turn commission, 0.2-pip slippage per side, and explicitly unmodeled swap/margin. The generated report must remain classified as illustrative and not broker-verified. Per-strategy outputs are expected for all five registered candidates; the three new families are the focus of this rebuild.
