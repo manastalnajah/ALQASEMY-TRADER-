@@ -354,12 +354,19 @@ async def run_symbol_historical_report(
     m5 = validate_closed_bars(rows["M5"], "M5")
     if len(m5) < train_size + test_size + 2:
         raise ValueError(f"not enough M5 bars for requested walk-forward: {len(m5)}")
-    signals = build_consensus_signals(
+    strategy_matrix = build_consensus_signals(
         rows["M5"], rows["M15"], rows["H1"], symbol,
         float(costs["spread_price"]), point=float(specs["point"]), feed_key=feed_key,
-        broker_key=broker_key, server_key=server_key,
+        broker_key=broker_key, server_key=server_key, return_strategy_signals=True,
     )
     bars = _as_candles(m5)
+    # Exactly one regime-selected alpha may enter the symbol-level portfolio.
+    # If two alpha families ever emit on the same candle, fail closed.
+    signals = []
+    for index in range(len(bars)):
+        candidates = [items[index] for items in strategy_matrix.values()
+                      if index < len(items) and items[index] is not None]
+        signals.append(candidates[0] if len(candidates) == 1 else None)
     cfg = BacktestConfig(
         initial_balance=initial_balance, risk_pct=risk_pct,
         tick_size=float(specs["tick_size"]), tick_value=float(specs.get("tick_value_loss") or specs["tick_value"]),
@@ -379,6 +386,36 @@ async def run_symbol_historical_report(
         swap_short=float(specs.get("swap_short") or 0),
     )
     full = run_backtest(bars, signals, cfg)
+    strategy_reports = {}
+    for strategy_id, strategy_signals in strategy_matrix.items():
+        strategy_full = run_backtest(bars, strategy_signals, cfg)
+        strategy_folds = []
+        for fold in walk_forward_splits(len(bars), train_size, test_size):
+            lo, hi = fold["test_start"], fold["test_end"]
+            fold_result = run_backtest(
+                bars[lo:hi], strategy_signals[lo:hi],
+                BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance}),
+            )
+            strategy_folds.append({
+                **fold,
+                "test_start_time": bars[lo]["open_time"],
+                "test_end_time": bars[hi - 1]["open_time"],
+                "metrics": fold_result.metrics,
+                "trade_count": len(fold_result.trades),
+            })
+        version = next((s.get("strategy_version") for s in strategy_signals if s), None)
+        strategy_reports[strategy_id] = {
+            "strategy_version": version,
+            "full_period": {
+                "metrics": strategy_full.metrics,
+                "trades": list(strategy_full.trades),
+                "equity_curve": list(strategy_full.equity_curve),
+            },
+            "walk_forward": {
+                "fold_count": len(strategy_folds),
+                "folds": strategy_folds,
+            },
+        }
     folds = []
     for fold in walk_forward_splits(len(bars), train_size, test_size):
         lo, hi = fold["test_start"], fold["test_end"]
@@ -406,6 +443,7 @@ async def run_symbol_historical_report(
             "daily_loss_limit_pct": daily_loss_limit_pct,
             "max_drawdown_pct": max_drawdown_pct,
         },
+        "strategy_reports": strategy_reports,
         "full_period": {"metrics": full.metrics, "trades": list(full.trades),
                         "equity_curve": list(full.equity_curve)},
         "walk_forward": {"fold_count": len(folds), "folds": folds},
