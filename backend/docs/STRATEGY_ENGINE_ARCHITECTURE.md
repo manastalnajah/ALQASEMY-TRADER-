@@ -1,6 +1,6 @@
 # Strategy Engine Architecture Decision
 
-Status: **APPROVED — regime-aware core implemented on the repair branch; portfolio/research integration and validation remain incomplete**
+Status: **IMPLEMENTED ON REPAIR BRANCH — static integration complete; automated validation and historical evidence pending**
 
 Branch: `fix/integration-contracts`
 Scope: ALQASEMY-TRADER backend and its MT5 execution contract.
@@ -181,18 +181,19 @@ The following code changes are present on the repair branch:
 - `strategy_manager.py` now exposes only canonical IDs. Legacy Golden/RSI/Smart Limits/Scalping/MA aliases are retired from the active registry and cannot generate duplicate votes.
 - `strategy_evaluator.py` retains central ATR protection, contract-based lot sizing, risk checks, command creation and execution; strategy-provided invalidation/target references are diagnostic only and are not copied into the broker SL/TP fields. Canonical strategy ID, version and regime are included in the existing strategy attribution field.
 
-### Explicitly incomplete (do not treat as production-ready)
+### Remaining validation and promotion blockers
 
-- The regime classifier currently uses deterministic thresholds and process-local persistence. It has not been calibrated or validated across historical feeds; persistence state is not yet durable across process restarts.
-- The current portfolio constructor defines a target-intent contract, but the worker/evaluator has not yet been refactored into an account-wide, multi-symbol portfolio batch. Correlated exposure allocation and portfolio-level risk budgeting are not yet wired into order admission.
-- Standalone strategy performance reports, combined portfolio reports, walk-forward fold generation, and research artifact persistence are not yet connected to the historical backtest pipeline.
-- The promotion gate requires a versioned, symbol/feed-specific research record with out-of-sample, walk-forward, transaction-cost, drawdown, stability and portfolio-review evidence. The live worker does not currently provide such a record; therefore the new engine fails closed and cannot approve live entries.
-- No test suite, backtest, workflow, deployment, or MT5 execution has been run as part of this code change. Syntax/runtime compatibility and profitability remain unverified.
+- The classifier uses deterministic thresholds and process-local hysteresis. It still needs parameter calibration across multiple historical periods and durable state if multiple worker processes are ever enabled.
+- The account-wide portfolio gate is connected to the worker and includes currently open stop risk, FX currency concentration, commission-aware candidate risk and position capacity. It is a deterministic admission layer, not a full intraday margin/portfolio optimizer. Portfolio-level margin, swap, currency conversion and tail-dependence stress remain outside the current simulator.
+- Per-strategy reports and combined portfolio reports are now connected to both historical runners, and the database artifact store is wired. These reports have not yet been generated on the current engine version.
+- Swap/financing is not yet modelled by the OHLC backtester. As a result, strategy artifacts are saved as `completed`, never auto-marked `passed`; the promotion trigger additionally requires financing-cost and broker-cost-profile evidence. Live entries remain blocked until a reviewed, valid approval exists.
+- The repository-only runner uses paired Dukascopy BID/ASK bars; the database runner uses the selected feed's closed candles and explicit cost assumptions. Neither is tick-level MT5 replay, and historical contract specifications may not represent historical broker changes.
+- MetaEditor compilation, EX5 installation, MT5 demo execution, and profitability validation have not been performed.
 
 ## 7. Operational safety and current status
 
 - This document records the architecture and the implementation boundary; it does not certify profitability or live readiness.
 - The migration must not alter `main` or any backup branch.
 - The implementation branch is `fix/integration-contracts`.
-- No test suite, historical backtest, workflow, deployment, data download, or MT5 execution is authorized by this architecture decision alone.
+- Backend validation is run through the push-triggered CI workflow only after the current code set is committed; annual historical replay and Render probes remain separate operations and are not triggered by ordinary commits.
 - Until migration and validation are complete, do not describe the target engine as fully implemented or production-ready.
