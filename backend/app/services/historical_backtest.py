@@ -439,8 +439,12 @@ async def run_symbol_historical_report(
         })
     return {
         "symbol": symbol, "timeframe": "M5", "feed_key": feed_key,
-        "period": {"start": m5.iloc[0]["open_time"].isoformat(),
-                   "end": m5.iloc[-1]["open_time"].isoformat()},
+        "period": {
+            "start": m5.iloc[0]["open_time"].isoformat(),
+            "end": end.isoformat(),
+            "last_bar_open": m5.iloc[-1]["open_time"].isoformat(),
+            "end_exclusive": end.isoformat(),
+        },
         "data": {"m5_bars": len(m5), "m15_bars": len(rows["M15"]),
                  "h1_bars": len(rows["H1"]), "source": data_source},
         "broker_identity": {"broker_key": broker_key, "server_key": server_key},
