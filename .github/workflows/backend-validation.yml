@@ -180,7 +180,7 @@ jobs:
           retention-days: 90
 
   historical-rejection-diagnostic:
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-historical-2025]')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_historical) || github.event_name == 'schedule' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[run-historical-2025]') || contains(github.event.head_commit.message, '[run-strategy-diagnostics-2025]'))) }}
     needs: backend-tests
     name: Rejection diagnostics ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
@@ -217,7 +217,7 @@ jobs:
             --symbols "$SYMBOL" \
             --start "${YEAR}-01-01T00:00:00Z" \
             --end "${NEXT_YEAR}-01-01T00:00:00Z" \
-            --output-dir reports/local_historical_backtests \
+            --output-dir ../reports/local_historical_backtests \
             --summary-only
       - name: Upload yearly rejection summary and per-candle CSV
         uses: actions/upload-artifact@v4
