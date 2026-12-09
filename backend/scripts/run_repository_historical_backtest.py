@@ -221,6 +221,10 @@ def run_local_symbol_report(
         commission_per_lot_round_turn=profile["commission_per_lot_round_turn"],
         daily_loss_limit_pct=daily_loss_limit_pct,
         max_drawdown_pct=max_drawdown_pct,
+        symbol=symbol,
+        broker_key=broker_key,
+        server_key=server_key,
+        feed_key=feed_key,
     )
     full = run_backtest(bars, signals, cfg)
     strategy_reports = {}
