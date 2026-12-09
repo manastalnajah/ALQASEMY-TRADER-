@@ -170,7 +170,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
 
     monkeypatch.setattr(historical_backtest, "QuantAnalyzer", FakeQuantAnalyzer)
     monkeypatch.setattr(historical_backtest, "MarketStructureEngine", FakeStructureEngine)
-    monkeypatch.setattr(signal_decision, "evaluate_signal_decision", fake_decision)
+    monkeypatch.setattr(historical_backtest, "evaluate_signal_decision", fake_decision)
 
     matrix = build_consensus_signals(
         m5, m15, h1, "EURUSD",
