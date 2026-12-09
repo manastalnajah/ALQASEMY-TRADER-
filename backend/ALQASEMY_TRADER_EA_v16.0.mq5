@@ -2044,7 +2044,11 @@ bool SyncSymbol(string symbol)
       else if(margin_buy_known) margin_per_lot=margin_buy;
       else if(margin_sell_known) margin_per_lot=margin_sell;
    }
-   bool margin_known=(margin_per_lot>0.0);
+   // Do not label a one-sided estimate as a complete contract margin.
+   // If either calculation fails, keep margin unknown so historical research
+   // remains blocked rather than understating the opposite-side requirement.
+   bool margin_known=(margin_buy_known && margin_sell_known && margin_per_lot>0.0);
+   if(!margin_known) margin_per_lot=0.0;
    string account_currency=AccountInfoString(ACCOUNT_CURRENCY);
    string profit_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT);
    string margin_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN);
