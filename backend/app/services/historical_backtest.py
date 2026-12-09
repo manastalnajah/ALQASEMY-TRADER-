@@ -191,7 +191,10 @@ def build_consensus_signals(
     m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
     h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
     signals = [None] * len(m5)
-    strategy_signal_matrix: dict[str, list] = {}
+    strategy_signal_matrix: dict[str, list] = {
+        "trend_following": [None] * len(m5),
+        "mean_reversion": [None] * len(m5),
+    }
     for i in range(len(m5)):
         current = m5.iloc[i]
         decision_time = current["close_time"]
@@ -254,7 +257,9 @@ def build_consensus_signals(
             target_distance = target_ref - entry_ref if direction == "BUY" else entry_ref - target_ref
             if stop_distance <= 0 or target_distance <= 0:
                 continue
-            matrix = strategy_signal_matrix.setdefault(strategy_id, [None] * len(m5))
+            matrix = strategy_signal_matrix.get(strategy_id)
+            if matrix is None:
+                continue
             matrix[i] = {
                 "direction": direction,
                 "stop_distance": stop_distance,
