@@ -155,11 +155,14 @@ def evaluate_signal_decision(
     # Collect each strategy's own candidate independently. This is essential
     # for per-strategy historical runs; portfolio arbitration happens afterward.
     seen_candidates = set()
-    for evaluation in decision.evaluations:
-        signal = evaluation.signal
-        if signal is not None and signal.strategy_id in enabled:
-            candidates.append((signal, _candidate_score(signal, assessment, market_data)))
-            seen_candidates.add(signal.strategy_id)
+    # Stable-regime evaluations are retained independently. Transition candidates
+    # come only from the explicit evidence-gated transition evaluator below.
+    if assessment.regime is not Regime.TRANSITION:
+        for evaluation in decision.evaluations:
+            signal = evaluation.signal
+            if signal is not None and signal.strategy_id in enabled:
+                candidates.append((signal, _candidate_score(signal, assessment, market_data)))
+                seen_candidates.add(signal.strategy_id)
 
     if assessment.regime is Regime.TRANSITION:
         for item in _transition_candidates(market_data, assessment, enabled):
