@@ -81,3 +81,7 @@ The repository's tagged cost-stress workflow is requested for EURUSD and GBPUSD,
 
 
 Validation workflow: rerun the backend suite and the tagged 2025 EURUSD/GBPUSD cost-stress matrix after the transition-arbitration and registry test updates. Reports remain illustrative, with BID/ASK execution, assumed commission/slippage, and no modeled swap or margin.
+
+## Runtime default after the 2025 cost-stress review
+
+The default `ENABLED_STRATEGIES` value is now restricted to `trend_following,mean_reversion`. ORB, Previous Session Floor Fade, and Liquidity Sweep Fade remain registered and available for isolated research/backtests, but are not admitted to the default runtime candidate set. A deployment that explicitly overrides `ENABLED_STRATEGIES` can still opt them in; therefore verify the Render environment value before any future deployment. This code change does not promote any strategy and does not authorize live execution. The persisted research-promotion gate and all risk/execution checks remain mandatory.
