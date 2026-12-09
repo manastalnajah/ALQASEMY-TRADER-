@@ -267,6 +267,8 @@ def build_consensus_signals(
                 "strategy_id": strategy_id,
                 "strategy_version": candidate.get("strategy_version"),
                 "confidence": candidate.get("confidence"),
+                "candidate_score": candidate.get("candidate_score"),
+                "selected_for_portfolio": bool(candidate.get("selected_for_portfolio", False)),
                 "consensus_snapshot": snapshot,
                 "decision_reason": candidate.get("reason") or decision["reason"],
                 "regime": candidate.get("regime"),
