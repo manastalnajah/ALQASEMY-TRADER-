@@ -96,7 +96,7 @@ def test_ea_no_longer_repeats_specs_and_historical_sync_in_periodic_state_machin
 
     ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v16.0.mq5"
     source = ea_path.read_text(encoding="utf-8")
-    start = source.index("void RunSyncStep()")
+    start = source.index("void RunSyncStep()\\n{")
     end = source.index("// LIFECYCLE", start)
     state_machine = source[start:end]
 
