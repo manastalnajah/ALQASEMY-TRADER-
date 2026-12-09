@@ -71,10 +71,10 @@ def test_orb_emits_only_after_utc_opening_range_break_and_uses_quote_side(symbol
 @pytest.mark.parametrize("symbol", ["EURUSD", "GBPUSD"])
 def test_floor_fade_requires_prior_utc_day_and_reclaim(symbol):
     start = datetime(2025, 6, 1, 0, 0, tzinfo=timezone.utc)
-    bars = [_bar(start + timedelta(minutes=5*i), high=1.1010, low=1.0990,
+    bars = [_bar(start + timedelta(minutes=5*i), high=1.1015, low=1.0990,
                  open_=1.1000, close=1.1000) for i in range(288)]
     stamp = start + timedelta(days=1)
-    bars.append(_bar(stamp, high=1.09965, low=1.09895, open_=1.09910, close=1.09950))
+    bars.append(_bar(stamp, high=1.09965, low=1.09880, open_=1.09910, close=1.09950))
     market = _market(symbol, stamp)
     market.update({"bid": 1.09945, "ask": 1.09955})
     identity = _identity(symbol, stamp)
