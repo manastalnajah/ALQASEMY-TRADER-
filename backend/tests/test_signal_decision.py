@@ -95,3 +95,66 @@ def test_strategy_attribution_contains_feed_snapshot_and_regime(monkeypatch):
     assert result["regime"]["identity"]["server_key"] == "demo-server"
     assert result["regime"]["identity"]["feed_key"] == "demo-feed"
     assert result["regime"]["identity"]["snapshot_id"] == "snapshot-1"
+
+
+def _transition_fixture(monkeypatch, scores):
+    from dataclasses import replace
+
+    base = _decision(candidate=True)
+    transition = replace(
+        base.regime, regime=Regime.TRANSITION, confidence=0.48,
+        reason="mixed_market_structure",
+        evidence={"efficiency_h1": 0.28, "efficiency_m15": 0.26,
+                  "trend_gap": 0.0008, "volatility_ratio": 1.1},
+    )
+    transition_decision = replace(
+        base, approved=False, direction="HOLD",
+        reason="no_unambiguous_strategy_signal", regime=transition, selected=None,
+    )
+    monkeypatch.setattr(
+        signal_decision._engine, "evaluate",
+        lambda market, snapshot_id, candle_time: transition_decision,
+    )
+    trend = replace(base.selected, strategy_id="trend_following", direction=Direction.BUY)
+    mean_reversion = replace(
+        base.selected, strategy_id="mean_reversion", direction=Direction.SELL,
+        evidence={"z_score": 2.1, "rsi_m5": 70.0, "spread_points": 12.0},
+    )
+    monkeypatch.setattr(
+        signal_decision, "_transition_candidates",
+        lambda market, assessment: [(trend, scores[0]), (mean_reversion, scores[1])],
+    )
+    return signal_decision.evaluate_signal_decision(
+        {"symbol": "EURUSD", "max_spread_points": 350.0}, {}, {},
+        "snapshot-1", "2025-12-01T10:00:00+00:00",
+    )
+
+
+def test_weighted_selector_rejects_near_tied_opposite_candidates(monkeypatch):
+    result = _transition_fixture(monkeypatch, (82.0, 77.0))
+
+    assert result["approved"] is False
+    assert result["direction"] == "HOLD"
+    assert result["selection_policy"]["arbitration"] == (
+        "opposite_candidates_with_insufficient_score_margin"
+    )
+
+
+def test_weighted_selector_selects_clear_higher_scored_opposite_candidate(monkeypatch):
+    result = _transition_fixture(monkeypatch, (89.0, 70.0))
+
+    assert result["approved"] is True
+    assert result["direction"] == "BUY"
+    assert result["selected_strategy"] == "trend_following"
+    assert result["selection_policy"]["candidate_scores"][0]["score"] == 89.0
+    assert result["strategy_votes"]["mean_reversion"]["decision"] == "SELL"
+
+
+def test_candidate_quality_score_is_bounded_and_uses_observable_evidence():
+    signal = _decision(candidate=True).selected
+    assessment = _decision(candidate=True).regime
+    score = signal_decision._candidate_score(
+        signal, assessment, {"max_spread_points": 350.0}
+    )
+
+    assert 0.0 <= score <= 100.0
