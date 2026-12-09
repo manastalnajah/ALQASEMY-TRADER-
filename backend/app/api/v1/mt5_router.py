@@ -412,9 +412,23 @@ async def process_candles_background_task(
                 if candle.open_time.tzinfo is None:
                     if not req.server_timezone:
                         raise ValueError("naive broker-local candle timestamp requires server_timezone")
-                    candle.open_time = candle.open_time.replace(
-                        tzinfo=ZoneInfo(req.server_timezone)
-                    ).astimezone(timezone.utc)
+                    # Reject ambiguous/non-existent wall times around DST
+                    # transitions instead of silently choosing one UTC instant.
+                    zone = ZoneInfo(req.server_timezone)
+                    local_time = candle.open_time
+                    candidates = {
+                        local_time.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+                        for fold in (0, 1)
+                    }
+                    roundtrips = {
+                        instant.astimezone(zone).replace(tzinfo=None)
+                        for instant in candidates
+                    }
+                    if local_time not in roundtrips or len(candidates) > 1:
+                        raise ValueError(
+                            f"ambiguous or nonexistent broker-local candle timestamp: {local_time.isoformat()}"
+                        )
+                    candle.open_time = next(iter(candidates))
                 else:
                     candle.open_time = candle.open_time.astimezone(timezone.utc)
             previous_latest_time=None
@@ -452,13 +466,14 @@ async def process_candles_background_task(
                     await run_strategy_in_background(
                         req.symbol,req.timeframe,latest,account_id,broker_key,server_key,feed_key,ea_id)
         except Exception as exc:
-            await db.rollback(); logger.exception("Background candles sync failed: %s",exc)
+            await db.rollback()
+            logger.exception("Candles sync failed: %s", exc)
+            raise
 
 
 @router.post("/candles/sync")
 async def sync_candles(
     req: schemas.CandlesSyncRequest,
-    background_tasks: BackgroundTasks,
     x_mt5_key: Optional[str] = Header(default=None),
 ):
     _authorize(x_mt5_key)
@@ -473,13 +488,39 @@ async def sync_candles(
             SELECT id FROM trading_accounts WHERE broker_key=:bk AND server_key=:sk
               AND account_number=:n AND ea_id=:ea LIMIT 1
         """),{"bk":bk,"sk":sk,"n":req.account_number,"ea":req.ea_id})).mappings().first()
-    if not account: raise HTTPException(409,"Sync exact broker/server/account before candles")
-    background_tasks.add_task(process_candles_background_task,req,str(account["id"]),bk,sk,feed_key,req.ea_id)
+    if not account:
+        raise HTTPException(409, "Sync exact broker/server/account before candles")
 
+    # A normalized timestamp is only trustworthy when the timezone exactly
+    # matches the account/symbol contract previously synchronized by the EA.
+    if req.server_timezone:
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(req.server_timezone)
+        except Exception as exc:
+            raise HTTPException(422, f"Invalid IANA server_timezone: {exc}") from exc
+        async with AsyncSessionLocal() as session:
+            contract_timezone = (await session.execute(text("""
+                SELECT server_timezone FROM account_symbol_valuations
+                WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
+            """), {"account_id": str(account["id"]), "symbol": req.symbol})).scalar_one_or_none()
+        if not contract_timezone or str(contract_timezone).strip() != req.server_timezone:
+            raise HTTPException(
+                409,
+                "Candle server_timezone does not match the synchronized broker contract; sync symbol specs first",
+            )
+
+    # Commit before acknowledging. The EA immediately reads the closed-candle
+    # watermark after POST; a background task caused a race where accepted
+    # candles were not yet visible and the EA stopped recovery prematurely.
+    await process_candles_background_task(
+        req, str(account["id"]), bk, sk, feed_key, req.ea_id
+    )
     return {
         "status": "success",
         "count": len(req.candles),
-        "message": "processing in background chunks",
+        "data_source": "MT5_TZ_NORMALIZED" if req.server_timezone else "MT5_LEGACY_OFFSET",
+        "persisted": True,
     }
 
 
