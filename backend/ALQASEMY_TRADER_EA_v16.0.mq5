@@ -1988,8 +1988,22 @@ bool SyncTimeframe(string symbol, ENUM_TIMEFRAMES timeframe)
 
       string out;
       if(!Http("POST", "/api/v1/mt5/candles/sync", body, out)) return false;
-      if(BackendLastCandleTime(symbol, timeframe) <= last_backend_time) break;
+      datetime persisted_time = BackendLastCandleTime(symbol, timeframe);
+      if(persisted_time <= last_backend_time) break;
       rounds++;
+   }
+
+   // Do not mark initial sync successful if the bounded recovery loop stopped
+   // before reaching the latest fully closed broker candle.
+   datetime expected_latest = iTime(symbol, timeframe, 1);
+   datetime persisted_latest = BackendLastCandleTime(symbol, timeframe);
+   if(expected_latest > 0 && persisted_latest < expected_latest)
+   {
+      LogWarn(StringFormat("CANDLE_SYNC_INCOMPLETE %s %s persisted=%s expected=%s",
+                           Canonical(symbol), TimeframeName(timeframe),
+                           persisted_latest > 0 ? IsoTime(persisted_latest) : "none",
+                           IsoTime(expected_latest)));
+      return false;
    }
    return true;
 }
