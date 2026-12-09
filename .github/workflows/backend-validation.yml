@@ -207,10 +207,7 @@ jobs:
       - name: Replay shared live gate and attribute every rejection
         env:
           PYTHONPATH: .
-          ENABLED_STRATEGIES: golden_setup
-          ALLOW_GOLDEN_SETUP: "true"
-          ALLOW_SMART_LIMITS: "false"
-          ALLOW_SCALPING: "false"
+          ENABLED_STRATEGIES: trend_following,mean_reversion
           SYMBOL: ${{ matrix.symbol }}
           YEAR: ${{ matrix.year }}
         run: |
