@@ -261,20 +261,24 @@ class MarketRegimeClassifier:
             assessment.evidence, assessment.reason, self.VERSION, assessment.classified_at,
         )
 
+    def _unknown(self, identity: MarketIdentity, reason: str) -> RegimeAssessment:
+        self._regime_state.pop((identity.feed_key, identity.symbol), None)
+        return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, reason, self.VERSION)
+
     def classify(self, identity: MarketIdentity, candles_h1: Sequence[Mapping[str, Any]],
                  candles_m15: Sequence[Mapping[str, Any]], candles_m5: Sequence[Mapping[str, Any]]) -> RegimeAssessment:
         if not identity.valid():
-            return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "incomplete_market_identity")
+            return self._unknown(identity, "incomplete_market_identity")
         if min(len(candles_h1), len(candles_m15), len(candles_m5)) < 60:
-            return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "insufficient_closed_candles")
+            return self._unknown(identity, "insufficient_closed_candles")
         if not _timeframes_synchronized(identity, candles_h1, candles_m15, candles_m5):
-            return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "timeframe_snapshot_mismatch_or_stale")
+            return self._unknown(identity, "timeframe_snapshot_mismatch_or_stale")
         h1 = _series(candles_h1, "close")
         m15 = _series(candles_m15, "close")
         m5 = _series(candles_m5, "close")
         atr = _atr(candles_h1)
         if min(len(h1), len(m15), len(m5)) < 60 or not atr or atr <= 0:
-            return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "invalid_or_incomplete_price_series")
+            return self._unknown(identity, "invalid_or_incomplete_price_series")
         returns = [abs(h1[i] / h1[i - 1] - 1.0) for i in range(max(1, len(h1) - 20), len(h1))]
         volatility = mean(returns) if returns else 0.0
         base_vol = mean([abs(h1[i] / h1[i - 1] - 1.0)
@@ -283,7 +287,7 @@ class MarketRegimeClassifier:
         er_h1, er_m15 = _efficiency_ratio(h1), _efficiency_ratio(m15)
         ema_fast, ema_slow = _ema(h1, 20), _ema(h1, 50)
         if None in (er_h1, er_m15, ema_fast, ema_slow):
-            return RegimeAssessment(identity, Regime.UNKNOWN, 0.0, {}, "regime_features_unavailable")
+            return self._unknown(identity, "regime_features_unavailable")
         trend_gap = abs(ema_fast - ema_slow) / max(abs(h1[-1]), 1e-12)
         evidence = {"efficiency_h1": er_h1, "efficiency_m15": er_m15,
                     "volatility_ratio": vol_ratio, "trend_gap": trend_gap,
@@ -292,7 +296,7 @@ class MarketRegimeClassifier:
             self._regime_state.pop((identity.feed_key, identity.symbol), None)
             return RegimeAssessment(identity, Regime.HIGH_VOLATILITY,
                                     min(0.99, 0.65 + (vol_ratio - 2.5) * 0.1),
-                                    evidence, "realized_volatility_expansion")
+                                    evidence, "realized_volatility_expansion", self.VERSION)
         trend_score = (0.45 * er_h1 + 0.30 * er_m15 +
                        0.25 * min(1.0, trend_gap / 0.002))
         if er_h1 >= 0.34 and er_m15 >= 0.28 and trend_gap >= 0.00035:
