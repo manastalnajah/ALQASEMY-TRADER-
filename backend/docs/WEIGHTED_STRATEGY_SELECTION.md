@@ -24,16 +24,24 @@ separate evidence gates:
 
 ## Candidate arbitration
 
-Candidates are ranked independently. A disagreement is not an automatic veto:
-the higher-scored candidate can be selected when its lead is at least 8 points.
-Opposing candidates with a smaller margin remain ambiguous and are rejected.
-Same-direction candidates are ranked by quality. The selected strategy, score,
-confidence, arbitration reason, and candidate count are returned for diagnostics.
+Candidates are ranked independently. A provisional minimum score of 65/100 is
+required before portfolio selection; this is an experimental floor, not a
+calibrated institutional threshold. A disagreement is not an automatic veto:
+the higher-scored eligible candidate can be selected when its lead is at least
+8 points. Opposing candidates with a smaller margin remain ambiguous and are
+rejected. Same-direction candidates are ranked by quality.
+
+All raw strategy candidates are preserved separately for per-strategy research,
+including candidates below the floor and candidates not selected for the combined
+portfolio. The portfolio replay uses only the candidate explicitly marked as
+selected by the shared selector. Runtime `ENABLED_STRATEGIES` is honored, so a
+disabled playbook cannot produce an actionable candidate.
 
 The score is a provisional selection heuristic, not a probability of profit,
 not an expected-return estimate, and not a parameter calibrated by historical
-optimization. The transition thresholds and score margin require subsequent
-out-of-sample calibration; they must not be described as proven profitable.
+optimization. The transition thresholds, 65-point floor, and 8-point score
+margin require subsequent out-of-sample calibration; they must not be described
+as proven profitable.
 
 ## Safety boundaries intentionally unchanged
 
@@ -47,8 +55,8 @@ authorized.
 ## Validation status
 
 The 0–100 score is a heuristic, not a probability of profit or calibrated expected
-return. Strategy confidence values remain provisional. No historical PnL backtest,
-GitHub Actions workflow, Render deployment,
-or production database migration was run as part of this change. Those are
-intentionally pending; the financial PnL runner remains blocked until the
-broker cost and financing contract is complete and verified.
+return. Strategy confidence values remain provisional. An illustrative cost-stress
+workflow can be triggered separately; it uses assumed commission/slippage and
+explicitly omits swap and margin, so its PnL is not broker-verified and cannot
+establish institutional readiness. A broker-complete PnL evaluation still requires
+verified contract, commission, slippage, swap/financing, and margin evidence.
