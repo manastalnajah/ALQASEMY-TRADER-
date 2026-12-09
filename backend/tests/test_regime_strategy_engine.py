@@ -141,9 +141,9 @@ def test_account_portfolio_limits_shared_currency_risk_before_execution():
         max_currency_exposure_pct=0.75,
         max_new_positions=2,
     )
-    assert [item["market_data"]["symbol"] for item in result["accepted"]] == ["EURUSD"]
-    assert result["rejected"][0]["reason"] == "currency_concentration_limit"
-    assert result["total_planned_risk_pct"] <= 1.5
+    assert result["approved"] is False
+    assert result["accepted"] == []
+    assert result["reason"] == "currency_concentration_limit"
 
 
 def test_account_portfolio_respects_existing_position_capacity():
@@ -176,3 +176,24 @@ def test_account_portfolio_recognizes_broker_suffix_fx_symbols():
 
     assert _currency_pair("EURUSD.a") == ("EUR", "USD")
     assert _currency_pair("mGBPUSD") == ("GBP", "USD")
+
+
+def test_account_portfolio_admits_single_candidate_within_risk_limits():
+    candidate = {
+        "direction": "BUY",
+        "confidence": 0.9,
+        "entry_reference": 1.1,
+        "risk_stop_reference": 1.099,
+        "market_data": {
+            "symbol": "EURUSD", "equity": 10000, "balance": 10000,
+            "tick_size": 0.00001, "tick_value": 1.0,
+            "volume_min": 0.01, "volume_max": 100, "volume_step": 0.01,
+        },
+    }
+    result = construct_account_portfolio(
+        [candidate], risk_per_trade_pct=0.5, max_portfolio_risk_pct=1.5,
+        max_currency_exposure_pct=1.0, max_new_positions=1,
+    )
+    assert result["approved"] is True
+    assert len(result["accepted"]) == 1
+    assert result["total_planned_risk_pct"] <= 0.5
