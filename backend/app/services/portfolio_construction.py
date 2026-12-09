@@ -1,0 +1,109 @@
+"""Account-wide candidate selection before per-symbol execution."""
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Mapping, Sequence
+
+from app.services.contract_risk import calculate_volume_by_risk
+
+
+def _currency_pair(symbol: str) -> tuple[str, str] | None:
+    code = "".join(ch for ch in str(symbol).upper() if ch.isalpha())
+    return (code[:3], code[3:6]) if len(code) == 6 else None
+
+
+def construct_account_portfolio(
+    candidates: Sequence[Mapping[str, Any]], *,
+    risk_per_trade_pct: float,
+    max_portfolio_risk_pct: float,
+    max_currency_exposure_pct: float,
+) -> dict[str, Any]:
+    """Admit a deterministic, risk-bounded set of distinct-symbol candidates.
+
+    FX base/quote exposure is accumulated by currency. Non-FX symbols still
+    consume total account risk but do not receive fabricated currency labels.
+    """
+    if not candidates:
+        return {"approved": False, "accepted": [], "rejected": [], "reason": "no_candidates"}
+    if min(risk_per_trade_pct, max_portfolio_risk_pct, max_currency_exposure_pct) <= 0:
+        return {"approved": False, "accepted": [], "rejected": list(candidates),
+                "reason": "invalid_portfolio_risk_limits"}
+
+    unique: dict[str, Mapping[str, Any]] = {}
+    rejected = []
+    for candidate in candidates:
+        market = candidate.get("market_data") or {}
+        symbol = str(market.get("symbol") or "").upper()
+        if not symbol or symbol in unique:
+            rejected.append({"symbol": symbol, "reason": "duplicate_or_missing_symbol"})
+            continue
+        unique[symbol] = candidate
+
+    ranked = sorted(unique.values(), key=lambda item: (
+        -float(item.get("confidence") or 0.0),
+        str((item.get("market_data") or {}).get("symbol") or ""),
+    ))
+    accepted = []
+    currency_risk: dict[str, float] = defaultdict(float)
+    total_risk_pct = 0.0
+
+    for candidate in ranked:
+        market = candidate.get("market_data") or {}
+        symbol = str(market.get("symbol") or "").upper()
+        direction = str(candidate.get("direction") or "").upper()
+        entry = float(candidate.get("entry_reference") or 0.0)
+        stop = float(candidate.get("invalidation_reference") or 0.0)
+        equity = float(market.get("equity") or market.get("balance") or 0.0)
+        tick_size = float(market.get("tick_size") or 0.0)
+        tick_value = float(market.get("tick_value_loss") or market.get("tick_value") or 0.0)
+        volume = calculate_volume_by_risk(
+            balance=equity, risk_pct=risk_per_trade_pct, entry=entry,
+            stop_loss=stop, tick_size=tick_size, tick_value=tick_value,
+            volume_min=float(market.get("volume_min") or 0.0),
+            volume_max=float(market.get("volume_max") or 0.0),
+            volume_step=float(market.get("volume_step") or 0.0),
+            max_volume=float(market.get("max_symbol_exposure_lots") or market.get("volume_max") or 0.0),
+        )
+        if direction not in {"BUY", "SELL"} or equity <= 0 or volume <= 0:
+            rejected.append({"symbol": symbol, "reason": "candidate_contract_or_risk_sizing_invalid"})
+            continue
+        cash_risk = abs(entry - stop) / tick_size * tick_value * volume
+        risk_pct = cash_risk / equity * 100.0
+        if total_risk_pct + risk_pct > max_portfolio_risk_pct + 1e-9:
+            rejected.append({"symbol": symbol, "reason": "account_portfolio_risk_budget_exceeded",
+                             "planned_risk_pct": risk_pct})
+            continue
+
+        pair = _currency_pair(symbol)
+        proposed = {}
+        if pair:
+            base, quote = pair
+            sign = 1.0 if direction == "BUY" else -1.0
+            proposed[base] = sign * risk_pct
+            proposed[quote] = -sign * risk_pct
+        breached = next((currency for currency, amount in proposed.items()
+                         if abs(currency_risk[currency] + amount) > max_currency_exposure_pct + 1e-9), None)
+        if breached:
+            rejected.append({"symbol": symbol, "reason": "currency_concentration_limit",
+                             "currency": breached})
+            continue
+
+        total_risk_pct += risk_pct
+        for currency, amount in proposed.items():
+            currency_risk[currency] += amount
+        accepted.append({
+            **dict(candidate),
+            "estimated_lot": volume,
+            "estimated_risk_cash": cash_risk,
+            "estimated_risk_pct": risk_pct,
+            "currency_exposure_after": dict(currency_risk),
+        })
+
+    return {
+        "approved": bool(accepted),
+        "accepted": accepted,
+        "rejected": rejected,
+        "total_planned_risk_pct": total_risk_pct,
+        "currency_exposure_pct": dict(currency_risk),
+        "reason": "account_portfolio_candidates_selected" if accepted else "all_candidates_rejected",
+    }
