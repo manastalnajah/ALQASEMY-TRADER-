@@ -164,7 +164,21 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
                     "target_reference": 1.103,
                     "regime": "TRENDING",
                     "reason": "test",
-                }
+                    "selected_for_portfolio": True,
+                    "candidate_score": 88.0,
+                },
+                "mean_reversion": {
+                    "strategy_version": "2.0.0",
+                    "direction": "SELL",
+                    "confidence": 0.7,
+                    "entry_reference": 1.101,
+                    "invalidation_reference": 1.102,
+                    "target_reference": 1.099,
+                    "regime": "RANGING",
+                    "reason": "independent test candidate",
+                    "selected_for_portfolio": False,
+                    "candidate_score": 70.0,
+                },
             },
         }
 
@@ -179,12 +193,14 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
         server_key="demo-server", return_strategy_signals=True,
     )
     assert set(matrix) == {"trend_following", "mean_reversion"}
-    assert all(item is None for item in matrix["mean_reversion"])
-    emitted = [item for item in matrix["trend_following"] if item is not None]
-    assert emitted
-    assert all(item["strategy_version"] == "2.0.0" for item in emitted)
-    assert all(item["stop_distance"] == pytest.approx(0.001) for item in emitted)
-    assert all(item["target_distance"] == pytest.approx(0.002) for item in emitted)
+    trend_emitted = [item for item in matrix["trend_following"] if item is not None]
+    range_emitted = [item for item in matrix["mean_reversion"] if item is not None]
+    assert trend_emitted and range_emitted
+    assert all(item["strategy_version"] == "2.0.0" for item in trend_emitted + range_emitted)
+    assert all(item["stop_distance"] == pytest.approx(0.001) for item in trend_emitted + range_emitted)
+    assert all(item["target_distance"] == pytest.approx(0.002) for item in trend_emitted + range_emitted)
+    assert all(item["selected_for_portfolio"] is True for item in trend_emitted)
+    assert all(item["selected_for_portfolio"] is False for item in range_emitted)
 
 
 def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():
