@@ -77,7 +77,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "sell_signals": sell,
             "no_signal_or_veto": no_signal,
             "signal_rate_pct": (buy + sell) / len(selected) * 100 if selected else 0.0,
-            "policy": "regime, structure and entry must agree; momentum/quant may abstain but cannot oppose; every enabled named strategy must agree",
+            "policy": "regime-selected strategy playbook emits an independent candidate; strategy disagreement is not a veto; hard data, volatility and risk controls remain separate",
             "strategy_gate": {
                 "implementation": "shared_live_evaluate_signal_decision",
                 "enabled_strategies": list(enabled_strategy_names(live_settings)),
