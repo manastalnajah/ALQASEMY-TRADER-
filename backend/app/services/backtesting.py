@@ -184,13 +184,6 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     for i,b in enumerate(bars):
         stamp=str(b.get("time",i))
         bar_utc = _utc_datetime(stamp) if ("T" in stamp or stamp.endswith("Z")) else None
-        if pos is not None and bar_utc is not None and previous_utc is not None and c.swap_mode is not None:
-            if c.swap_long != 0 or c.swap_short != 0:
-                for rollover_day in _rollover_events(previous_utc, bar_utc, c.server_timezone):
-                    multiplier = 3.0 if ((rollover_day.weekday() + 1) % 7) == c.swap_rollover3days else 1.0
-                    charge = _swap_per_lot(c, pos["direction"]) * pos["volume"] * multiplier
-                    pos["swap"] = pos.get("swap", 0.0) + charge
-                    equity += charge
         if c.server_timezone and bar_utc is not None:
             from zoneinfo import ZoneInfo
             current_day = bar_utc.astimezone(ZoneInfo(c.server_timezone)).date().isoformat()
@@ -200,6 +193,13 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
             day_key=current_day
             day_start_equity=equity
             daily_halted=False
+        if pos is not None and bar_utc is not None and previous_utc is not None and c.swap_mode is not None:
+            if c.swap_long != 0 or c.swap_short != 0:
+                for rollover_day in _rollover_events(previous_utc, bar_utc, c.server_timezone):
+                    multiplier = 3.0 if ((rollover_day.weekday() + 1) % 7) == c.swap_rollover3days else 1.0
+                    charge = _swap_per_lot(c, pos["direction"]) * pos["volume"] * multiplier
+                    pos["swap"] = pos.get("swap", 0.0) + charge
+                    equity += charge
         if pos is not None:
             if has_bid_ask:
                 if pos["direction"]=="BUY":
