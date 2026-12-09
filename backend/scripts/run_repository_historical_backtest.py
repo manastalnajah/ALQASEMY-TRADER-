@@ -159,7 +159,9 @@ def run_local_symbol_report(
     m5_all = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     if len(m5_all) < 2:
         raise ValueError(f"not enough complete M5 bars for {symbol}")
-    signals_all = build_consensus_signals(
+    broker_key, server_key = "dukascopy", "repository"
+    feed_key = f"dukascopy:repository:{symbol.lower()}"
+    strategy_signals_all = build_consensus_signals(
         frames["M5"].to_dict("records"),
         frames["M15"].to_dict("records"),
         frames["H1"].to_dict("records"),
@@ -169,7 +171,14 @@ def run_local_symbol_report(
         max_spread_points=max_spread_points,
         strategy_manager=live_strategy_manager,
         settings=live_settings,
+        feed_key=feed_key, broker_key=broker_key, server_key=server_key,
+        return_strategy_signals=True,
     )
+    signals_all = [None] * len(frames["M5"])
+    for index in range(len(signals_all)):
+        candidates = [values[index] for values in strategy_signals_all.values()
+                      if index < len(values) and values[index] is not None]
+        signals_all[index] = candidates[0] if len(candidates) == 1 else None
 
     start_stamp = pd.Timestamp(start)
     selected_mask = (m5_all["open_time"] >= start_stamp) & (m5_all["open_time"] < end_stamp)
@@ -202,6 +211,29 @@ def run_local_symbol_report(
         max_drawdown_pct=max_drawdown_pct,
     )
     full = run_backtest(bars, signals, cfg)
+    strategy_reports = {}
+    for strategy_id, all_strategy_signals in strategy_signals_all.items():
+        strategy_signals = [all_strategy_signals[index] for index in selected_indices]
+        strategy_full = run_backtest(bars, strategy_signals, cfg)
+        strategy_folds = []
+        for fold in walk_forward_splits(len(bars), train_size, test_size):
+            lo, hi = fold["test_start"], fold["test_end"]
+            result = run_backtest(
+                bars[lo:hi], strategy_signals[lo:hi],
+                BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance}),
+            )
+            strategy_folds.append({
+                **fold, "test_start_time": bars[lo]["time"],
+                "test_end_time": bars[hi - 1]["time"],
+                "metrics": result.metrics, "trade_count": len(result.trades),
+            })
+        strategy_reports[strategy_id] = {
+            "strategy_version": next((s.get("strategy_version") for s in strategy_signals if s), None),
+            "full_period": {"metrics": strategy_full.metrics,
+                            "trades": list(strategy_full.trades),
+                            "equity_curve": list(strategy_full.equity_curve)},
+            "walk_forward": {"fold_count": len(strategy_folds), "folds": strategy_folds},
+        }
     folds = []
     for fold in walk_forward_splits(len(bars), train_size, test_size):
         lo, hi = fold["test_start"], fold["test_end"]
@@ -222,10 +254,10 @@ def run_local_symbol_report(
         "symbol": symbol,
         "decision_timeframe": "M5",
         "strategy_gate": {
-            "implementation": "shared_live_evaluate_signal_decision",
+            "implementation": "regime_selected_canonical_alpha_models",
             "enabled_strategies": list(enabled_strategy_names(live_settings)),
-            "approval_policy": "three_core_layers_agree_optional_momentum_quant_non_conflicting_and_all_enabled_named_strategies_agree",
-            "live_strategy_manager": "backend.app.strategies.strategy_manager.manager",
+            "selection_policy": "trend_following_only_in_trending; mean_reversion_only_in_ranging; high_volatility_transition_unknown_veto",
+            "portfolio_identity": {"broker_key": broker_key, "server_key": server_key, "feed_key": feed_key},
         },
         "period": {
             "start": m5.iloc[0]["open_time"].isoformat(),
@@ -259,6 +291,7 @@ def run_local_symbol_report(
             "daily_loss_limit_pct": daily_loss_limit_pct,
             "max_drawdown_pct": max_drawdown_pct,
         },
+        "strategy_reports": strategy_reports,
         "full_period": {
             "metrics": full.metrics,
             "trades": list(full.trades),
