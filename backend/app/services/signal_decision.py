@@ -17,6 +17,7 @@ from app.services.regime_strategy_engine import (
 from app.services.regime_strategy_engine import StrategyEngine
 
 _engine = StrategyEngine()
+MIN_CANDIDATE_SCORE = 65.0
 
 
 def enabled_strategy_names(settings: Any = None) -> tuple[str, ...]:
@@ -147,11 +148,15 @@ def evaluate_signal_decision(
     if assessment.regime is Regime.TRANSITION:
         candidates.extend(_transition_candidates(market_data, assessment, enabled))
 
-    # A strategy disagreement is not a blanket veto. Rank independent candidates;
-    # only near-equal opposite-direction candidates remain ambiguous.
+    # Keep raw candidates for independent research reports, but require a
+    # provisional quality floor before a candidate can reach portfolio selection.
+    raw_candidates = list(candidates)
+    candidates = [item for item in candidates if item[1] >= MIN_CANDIDATE_SCORE]
     candidates.sort(key=lambda item: item[1], reverse=True)
     selected = candidates[0][0] if candidates else None
     arbitration = "single_or_top_weighted_candidate"
+    if raw_candidates and not candidates:
+        arbitration = "all_candidates_below_minimum_quality_score"
     if len(candidates) > 1:
         first, second = candidates[0], candidates[1]
         if first[0].direction != second[0].direction and first[1] - second[1] < 8.0:
@@ -181,7 +186,7 @@ def evaluate_signal_decision(
             "enabled": is_enabled,
         }
 
-    for candidate_signal, candidate_score in candidates:
+    for candidate_signal, candidate_score in raw_candidates:
         candidate_vote = strategy_votes.setdefault(candidate_signal.strategy_id, {})
         candidate_vote.update({
             "status": "candidate",
@@ -194,7 +199,7 @@ def evaluate_signal_decision(
 
     # Preserve every valid strategy candidate for independent strategy reports.
     # The portfolio-level selection below remains a separate, single chosen signal.
-    for candidate_signal, candidate_score in candidates:
+    for candidate_signal, candidate_score in raw_candidates:
         strategy_candidates[candidate_signal.strategy_id] = {
             "strategy_version": candidate_signal.strategy_version,
             "direction": candidate_signal.direction.value,
@@ -206,6 +211,7 @@ def evaluate_signal_decision(
             "reason": candidate_signal.reason,
             "evidence": dict(candidate_signal.evidence),
             "candidate_score": round(candidate_score, 4),
+            "selection_eligible": candidate_score >= MIN_CANDIDATE_SCORE,
             "selected_for_portfolio": bool(selected is not None and candidate_signal.strategy_id == selected.strategy_id),
             "candidate_only": True,
         }
@@ -269,7 +275,9 @@ def evaluate_signal_decision(
         "selection_policy": {
             "name": "weighted_independent_strategy_selection",
             "version": "1.0.0",
-            "candidate_count": len(candidates),
+            "candidate_count": len(raw_candidates),
+            "eligible_candidate_count": len(candidates),
+            "minimum_candidate_score": MIN_CANDIDATE_SCORE,
             "arbitration": arbitration,
             "candidate_scores": [
                 {"strategy_id": signal.strategy_id, "direction": signal.direction.value,
