@@ -20,7 +20,11 @@ _engine = StrategyEngine()
 
 
 def enabled_strategy_names(settings: Any = None) -> tuple[str, ...]:
-    return ("trend_following", "mean_reversion")
+    if settings is None:
+        from app.config import config as settings
+    configured = getattr(settings, "enabled_strategies", ("trend_following", "mean_reversion"))
+    allowed = {spec.strategy_id for spec in _engine.registry.specs()}
+    return tuple(sorted({str(name).strip().lower() for name in configured} & allowed))
 
 
 def _clamp01(value: float) -> float:
@@ -69,7 +73,8 @@ def _candidate_score(signal: StrategySignal, assessment: RegimeAssessment,
     return round(max(0.0, min(100.0, score)), 4)
 
 
-def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
+def _transition_candidates(market_data: dict, assessment: RegimeAssessment,
+                           enabled: set[str] | None = None):
     """Evaluate both playbooks independently in mixed regimes using evidence gates.
 
     This is deliberately not a blanket regime override: each family has its own
@@ -92,7 +97,7 @@ def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
 
     # Transition-to-trend: directional efficiency and EMA separation must both
     # be present; a merely rising/falling market is not sufficient.
-    if er_h1 >= 0.25 and er_m15 >= 0.22 and trend_gap >= 0.00020:
+    if (enabled is None or "trend_following" in enabled) and er_h1 >= 0.25 and er_m15 >= 0.22 and trend_gap >= 0.00020:
         strategy = _engine.registry.get("trend_following")
         trend_assessment = replace(
             assessment, regime=Regime.TRENDING,
@@ -105,7 +110,7 @@ def _transition_candidates(market_data: dict, assessment: RegimeAssessment):
 
     # Transition-to-range: both timeframes must show subdued directional
     # efficiency and the trend gap must remain compressed.
-    if er_h1 <= 0.30 and er_m15 <= 0.30 and trend_gap <= 0.0015:
+    if (enabled is None or "mean_reversion" in enabled) and er_h1 <= 0.30 and er_m15 <= 0.30 and trend_gap <= 0.0015:
         strategy = _engine.registry.get("mean_reversion")
         range_assessment = replace(
             assessment, regime=Regime.RANGING,
@@ -132,14 +137,15 @@ def evaluate_signal_decision(
     """Select the strongest eligible strategy candidate without unanimous voting."""
     decision = _engine.evaluate(market_data, snapshot_id, candle_time)
     assessment = decision.regime
+    enabled = set(enabled_strategy_names(settings))
     candidates: list[tuple[StrategySignal, float]] = []
 
-    if decision.selected is not None:
+    if decision.selected is not None and decision.selected.strategy_id in enabled:
         # Normal stable-regime selection remains the preferred path.
         candidates.append((decision.selected, _candidate_score(decision.selected, assessment, market_data)))
 
     if assessment.regime is Regime.TRANSITION:
-        candidates.extend(_transition_candidates(market_data, assessment))
+        candidates.extend(_transition_candidates(market_data, assessment, enabled))
 
     # A strategy disagreement is not a blanket veto. Rank independent candidates;
     # only near-equal opposite-direction candidates remain ambiguous.
@@ -161,8 +167,9 @@ def evaluate_signal_decision(
     strategy_votes = {}
     for evaluation in decision.evaluations:
         signal = evaluation.signal
+        is_enabled = evaluation.spec.strategy_id in enabled
         strategy_votes[evaluation.spec.strategy_id] = {
-            "status": evaluation.status,
+            "status": evaluation.status if is_enabled else "disabled_by_configuration",
             "reason": evaluation.reason,
             "version": evaluation.spec.version,
             "family": evaluation.spec.family,
@@ -170,7 +177,8 @@ def evaluate_signal_decision(
             "decision": signal.direction.value if signal else "HOLD",
             "signal": signal.direction.value if signal else "HOLD",
             "confidence": signal.confidence if signal else 0.0,
-            "candidate_available": signal is not None,
+            "candidate_available": bool(signal is not None and is_enabled),
+            "enabled": is_enabled,
         }
 
     for candidate_signal, candidate_score in candidates:
@@ -230,7 +238,7 @@ def evaluate_signal_decision(
     consensus = SimpleNamespace(
         approved=approved, direction=direction, reason=reason, snapshot_id=snapshot_id,
     )
-    active = tuple(e.spec.strategy_id for e in decision.evaluations)
+    active = tuple(sorted(enabled))
     return {
         "approved": approved,
         "direction": direction,
