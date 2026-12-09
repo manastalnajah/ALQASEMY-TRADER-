@@ -149,6 +149,7 @@ def build_consensus_signals(
     atr_sl_multiplier: float | None = None, reward_risk: float | None = None,
     *, strategy_manager=None, settings=None, feed_key: str = "legacy",
     broker_key: str = "", server_key: str = "",
+    return_strategy_signals: bool = False,
 ):
     """Generate signals through the exact fail-closed gate used by live evaluation.
 
@@ -189,6 +190,7 @@ def build_consensus_signals(
     m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
     h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
     signals = [None] * len(m5)
+    strategy_signal_matrix: dict[str, list] = {}
     for i in range(len(m5)):
         current = m5.iloc[i]
         decision_time = current["close_time"]
@@ -215,6 +217,9 @@ def build_consensus_signals(
         )
         market = {
             "symbol": symbol,
+            "broker_key": broker_key,
+            "server_key": server_key,
+            "feed_key": feed_key,
             "timeframe": "M5",
             "candles": candles_m5,
             "candles_m15": candles_m15,
@@ -227,20 +232,37 @@ def build_consensus_signals(
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=settings,
         )
-        if not decision["approved"]:
+        candidates = decision.get("strategy_candidates") or {}
+        for strategy_id, candidate in candidates.items():
+            direction = str(candidate.get("direction") or "").upper()
+            entry_ref = float(candidate.get("entry_reference") or 0.0)
+            stop_ref = float(candidate.get("invalidation_reference") or 0.0)
+            target_ref = float(candidate.get("target_reference") or 0.0)
+            if direction not in {"BUY", "SELL"} or min(entry_ref, stop_ref, target_ref) <= 0:
+                continue
+            stop_distance = entry_ref - stop_ref if direction == "BUY" else stop_ref - entry_ref
+            target_distance = target_ref - entry_ref if direction == "BUY" else entry_ref - target_ref
+            if stop_distance <= 0 or target_distance <= 0:
+                continue
+            matrix = strategy_signal_matrix.setdefault(strategy_id, [None] * len(m5))
+            matrix[i] = {
+                "direction": direction,
+                "stop_distance": stop_distance,
+                "target_distance": target_distance,
+                "strategy_id": strategy_id,
+                "strategy_version": candidate.get("strategy_version"),
+                "confidence": candidate.get("confidence"),
+                "consensus_snapshot": snapshot,
+                "decision_reason": candidate.get("reason") or decision["reason"],
+                "regime": candidate.get("regime"),
+            }
+        if not decision["approved"] or not decision.get("selected_strategy"):
             continue
-        atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
-        if pd.isna(atr) or atr <= 0:
-            continue
-        distance = atr * atr_sl_multiplier
-        signals[i] = {
-            "direction": decision["direction"],
-            "stop_distance": distance,
-            "target_distance": distance * reward_risk,
-            "consensus_snapshot": snapshot,
-            "decision_reason": decision["reason"],
-            "active_strategies": list(decision["active_strategies"]),
-        }
+        selected = strategy_signal_matrix.get(decision["selected_strategy"], [None] * len(m5))[i]
+        if selected is not None:
+            signals[i] = {**selected, "active_strategies": [decision["selected_strategy"]]}
+    if return_strategy_signals:
+        return strategy_signal_matrix
     return signals
 
 
