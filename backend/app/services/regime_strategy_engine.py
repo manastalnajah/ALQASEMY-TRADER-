@@ -483,7 +483,7 @@ class ResearchPromotionGate:
 
     REQUIRED_TRUE = ("walk_forward_passed", "out_of_sample_passed",
                      "transaction_costs_included", "drawdown_within_limit",
-                     "stability_passed", "portfolio_review_passed")
+                     "stability_passed", "portfolio_review_passed", "portfolio_approved")
 
     def evaluate(self, signal: StrategySignal, market: Mapping[str, Any]) -> PromotionDecision:
         records = market.get("strategy_promotions")
@@ -500,6 +500,10 @@ class ResearchPromotionGate:
             return PromotionDecision(False, "promotion_feed_mismatch")
         if not record.get("artifact_id"):
             return PromotionDecision(False, "missing_research_artifact")
+        if record.get("portfolio_snapshot_id") != signal.identity.snapshot_id:
+            return PromotionDecision(False, "portfolio_snapshot_mismatch")
+        if not record.get("portfolio_artifact_id"):
+            return PromotionDecision(False, "missing_portfolio_research_artifact")
         if any(record.get(key) is not True for key in self.REQUIRED_TRUE):
             return PromotionDecision(False, "research_evidence_incomplete")
         valid_until = record.get("valid_until")
