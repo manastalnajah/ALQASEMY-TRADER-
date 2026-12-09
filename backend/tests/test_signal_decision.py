@@ -186,3 +186,18 @@ def test_disabled_strategy_is_not_actionable_even_if_engine_reports_signal(monke
 def test_enabled_strategy_names_respects_runtime_configuration():
     settings = SimpleNamespace(enabled_strategies=("trend_following", "legacy_alias"))
     assert signal_decision.enabled_strategy_names(settings) == ("trend_following",)
+
+
+
+def test_quality_floor_rejects_weak_candidate_but_keeps_it_for_research(monkeypatch):
+    result = _transition_fixture(monkeypatch, (64.0, 60.0))
+
+    assert result["approved"] is False
+    assert result["reason"] == "all_candidates_below_minimum_quality_score"
+    assert result["selection_policy"]["minimum_candidate_score"] == 65.0
+    assert result["selection_policy"]["candidate_count"] == 2
+    assert result["selection_policy"]["eligible_candidate_count"] == 0
+    assert all(
+        item["selection_eligible"] is False
+        for item in result["strategy_candidates"].values()
+    )
