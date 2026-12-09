@@ -95,7 +95,7 @@ CREATE OR REPLACE FUNCTION enforce_strategy_promotion_evidence()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
-AS $
+AS $$
 DECLARE
     sr strategy_research_runs%ROWTYPE;
     pr portfolio_research_runs%ROWTYPE;
@@ -172,7 +172,7 @@ REVOKE ALL PRIVILEGES ON TABLE
     strategy_promotion_approvals
 FROM PUBLIC;
 
-DO $
+DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
         EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE strategy_research_runs, portfolio_research_runs, strategy_promotion_approvals FROM anon';
@@ -181,4 +181,4 @@ BEGIN
         EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE strategy_research_runs, portfolio_research_runs, strategy_promotion_approvals FROM authenticated';
     END IF;
 END;
-$;
+$$;
