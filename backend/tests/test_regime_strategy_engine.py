@@ -211,5 +211,44 @@ def test_rejection_candle_requires_wick_rejection_and_close_near_extreme():
 
 def test_strategy_versions_advance_for_rejection_confirmed_entries():
     specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
-    assert specs["trend_following"].version == "2.1.0"
+    assert specs["trend_following"].version == "3.0.0"
     assert specs["mean_reversion"].version == "2.1.0"
+
+
+
+def test_trend_following_v3_rejects_incomplete_market_windows():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    identity = _identity(stamp)
+    regime = RegimeAssessment(identity, Regime.TRENDING, 0.9, {}, "test")
+    strategy = TrendFollowingStrategy()
+    h1, m15, m5 = _market_windows(stamp)
+
+    assert strategy.evaluate(identity, regime, {
+        "point": 0.00001, "spread_points": 10, "max_spread_points": 350,
+    }, h1[:20], m15, m5) is None
+
+
+def test_trend_following_v3_rejects_spread_above_configured_limit():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    identity = _identity(stamp)
+    regime = RegimeAssessment(identity, Regime.TRENDING, 0.9, {}, "test")
+    strategy = TrendFollowingStrategy()
+    h1, m15, m5 = _market_windows(stamp)
+
+    assert strategy.evaluate(identity, regime, {
+        "point": 0.00001, "spread_points": 400, "max_spread_points": 350,
+    }, h1, m15, m5) is None
+
+
+def test_trend_following_v3_requires_trending_regime_not_range_or_unknown():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    identity = _identity(stamp)
+    strategy = TrendFollowingStrategy()
+    h1, m15, m5 = _market_windows(stamp)
+
+    for regime_name in (Regime.RANGING, Regime.TRANSITION, Regime.UNKNOWN,
+                        Regime.HIGH_VOLATILITY):
+        regime = RegimeAssessment(identity, regime_name, 0.95, {}, "test")
+        assert strategy.evaluate(identity, regime, {
+            "point": 0.00001, "spread_points": 10, "max_spread_points": 350,
+        }, h1, m15, m5) is None
