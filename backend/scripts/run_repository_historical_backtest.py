@@ -28,6 +28,7 @@ from app.services.historical_backtest import (
     build_consensus_signals,
     validate_closed_bars,
 )
+from app.services.portfolio_research import build_portfolio_research_report
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 
 
@@ -353,6 +354,7 @@ def main() -> int:
     profiles = _load_profile(args.profile_json, args.symbols)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     failures = []
+    symbol_reports = {}
     for symbol in args.symbols:
         try:
             report = run_local_symbol_report(
@@ -376,6 +378,7 @@ def main() -> int:
                 json.dumps(_json_safe(report), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+            symbol_reports[symbol] = report
             print(f"[OK] {symbol}: {destination}")
             print(json.dumps(_json_safe(report["full_period"]["metrics"]), ensure_ascii=False))
         except Exception as exc:
@@ -385,6 +388,17 @@ def main() -> int:
         for symbol, reason in failures:
             print(f"[REPORT ERROR] {symbol}: {reason}")
         return 1
+    if len(symbol_reports) > 1:
+        portfolio = build_portfolio_research_report(symbol_reports, args.initial_balance)
+        portfolio_path = args.output_dir / (
+            f"PORTFOLIO_M5_LOCAL_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
+        )
+        portfolio_path.write_text(
+            json.dumps(_json_safe(portfolio), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"[OK] PORTFOLIO: {portfolio_path}")
+        print(json.dumps(_json_safe(portfolio["portfolio_metrics"]), ensure_ascii=False))
     return 0
 
 
