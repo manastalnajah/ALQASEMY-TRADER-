@@ -72,3 +72,58 @@ def test_ea_resends_bars_after_closed_watermark_for_false_to_true_transition():
     assert "latest CLOSED candle" in source
     assert "shift + 1" in source
     assert 'is_closed ? "true" : "false"' in source
+
+
+def test_ea_live_candle_sync_is_closed_bar_driven_without_status_polling():
+    from pathlib import Path
+
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    source = ea_path.read_text(encoding="utf-8")
+    start = source.index("bool SyncOneClosedCandle(string symbol", source.index("bool SyncOneClosedCandle(string symbol") + 1)
+    end = source.index("void SyncNewClosedCandles()", start)
+    live_sync = source[start:end]
+
+    assert "iTime(symbol,timeframe,1)" in live_sync
+    assert "CopyRates(symbol,timeframe,1,1,rates)" in live_sync
+    assert '"is_closed\\\\":true' in live_sync or '"is_closed\\":true' in live_sync
+    assert '"/api/v1/mt5/candles/sync"' in live_sync
+    assert "BackendLastCandleTime" not in live_sync
+
+
+def test_ea_no_longer_repeats_specs_and_historical_sync_in_periodic_state_machine():
+    from pathlib import Path
+
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    source = ea_path.read_text(encoding="utf-8")
+    start = source.index("void RunSyncStep()")
+    end = source.index("// LIFECYCLE", start)
+    state_machine = source[start:end]
+
+    assert "SyncSymbol(SymbolEUR)" not in state_machine
+    assert "SyncSymbol(SymbolGBP)" not in state_machine
+    assert "SyncSymbol(SymbolXAU)" not in state_machine
+    assert "SyncSpecs" not in state_machine
+
+
+def test_ea_polling_intervals_are_separated_and_throttled():
+    from pathlib import Path
+
+    ea_path = Path(__file__).resolve().parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5"
+    source = ea_path.read_text(encoding="utf-8")
+
+    assert "PollSeconds             = 10" in source
+    assert "SyncIntervalSeconds     = 10" in source
+    assert "PositionMgmtPollSeconds = 5" in source
+    assert "QuoteSyncSeconds         = 8" in source
+    assert "HistorySyncSeconds       = 900" in source
+    assert "if(now - last_poll >= MathMax(5,PollSeconds))" in source
+    assert "if(EnablePositionMgmtPoll && now - last_mgmt_poll >= MathMax(3,PositionMgmtPollSeconds))" in source
+
+
+def test_candle_upsert_skips_identical_repeated_payloads():
+    import inspect
+    from app.api.v1 import mt5_router
+
+    source = inspect.getsource(mt5_router.process_candles_background_task)
+    assert "IS DISTINCT FROM" in source
+    assert "candles.is_closed" in source
