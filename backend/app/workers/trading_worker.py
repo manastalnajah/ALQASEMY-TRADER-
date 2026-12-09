@@ -78,6 +78,45 @@ async def _load_candles(
     return list(reversed(rows))
 
 
+async def _existing_portfolio_risk(db: AsyncSession, account_id: str, equity: float):
+    """Value current open-position stop risk in the account currency."""
+    rows = (await db.execute(text("""
+        SELECT symbol, position_type, volume, open_price, sl
+        FROM open_positions
+        WHERE account_id = CAST(:account_id AS UUID)
+    """), {"account_id": account_id})).mappings().all()
+    exposures = []
+    unknown = False
+    for row in rows:
+        symbol = str(row["symbol"] or "").upper()
+        side_value = str(row["position_type"] or "").upper()
+        direction = "BUY" if side_value in {"0", "BUY"} else (
+            "SELL" if side_value in {"1", "SELL"} else ""
+        )
+        entry, stop, volume = (
+            float(row["open_price"] or 0),
+            float(row["sl"] or 0),
+            float(row["volume"] or 0),
+        )
+        if not symbol or not direction or entry <= 0 or stop <= 0 or volume <= 0 or equity <= 0:
+            unknown = True
+            continue
+        try:
+            spec = await load_contract_spec(db, symbol, account_id=account_id)
+            tick_size = float(spec.tick_size)
+            tick_value = float(spec.tick_value_loss or spec.tick_value)
+            if tick_size <= 0 or tick_value <= 0:
+                raise ValueError("invalid position valuation")
+            risk_cash = abs(entry - stop) / tick_size * tick_value * volume
+            exposures.append({
+                "symbol": symbol, "direction": direction,
+                "risk_pct": risk_cash / equity * 100.0,
+            })
+        except (ValueError, TypeError, ArithmeticError):
+            unknown = True
+    return exposures, unknown
+
+
 def _ma_context(
     candles,
     fast_period: int = 10,
@@ -434,12 +473,17 @@ async def run_cycle():
                       AND status IN ('pending', 'processing')
                 """), {"account_id": account_id})).scalar() or 0)
                 capacity = max(0, int(config.max_open_positions) - open_count - pending_count)
+                existing_exposures, existing_risk_unknown = await _existing_portfolio_risk(
+                    db, account_id, float(account.get("equity") or account.get("balance") or 0.0)
+                )
                 portfolio = construct_account_portfolio(
                     candidates,
                     risk_per_trade_pct=float(config.risk_per_trade_pct),
                     max_portfolio_risk_pct=float(config.max_portfolio_risk_pct),
                     max_currency_exposure_pct=float(config.max_currency_exposure_pct),
                     max_new_positions=capacity,
+                    existing_positions=existing_exposures,
+                    existing_risk_unknown=existing_risk_unknown,
                 )
                 system_logger.info(
                     "ACCOUNT PORTFOLIO [%s] accepted=%s rejected=%s risk=%.3f%% currencies=%s",
