@@ -39,6 +39,9 @@ async def persist_symbol_research_reports(
                 and costs.get("commission_per_lot_round_turn") is not None
             ),
             "financing_costs_modelled": False,
+            "broker_cost_profile_known": bool(
+                (report.get("contract_specs") or {}).get("commission_known")
+            ),
             "drawdown_within_limit": False,
             "stability_passed": False,
             "portfolio_review_passed": False,
