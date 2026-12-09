@@ -174,9 +174,9 @@ def evaluate_signal_decision(
             "version": evaluation.spec.version,
             "family": evaluation.spec.family,
             "regime": assessment.regime.value,
-            "decision": signal.direction.value if signal else "HOLD",
-            "signal": signal.direction.value if signal else "HOLD",
-            "confidence": signal.confidence if signal else 0.0,
+            "decision": signal.direction.value if signal and is_enabled else "HOLD",
+            "signal": signal.direction.value if signal and is_enabled else "HOLD",
+            "confidence": signal.confidence if signal and is_enabled else 0.0,
             "candidate_available": bool(signal is not None and is_enabled),
             "enabled": is_enabled,
         }
