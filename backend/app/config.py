@@ -54,6 +54,9 @@ class TradingConfig:
     max_open_positions: int = _int("MAX_OPEN_POSITIONS", 1)
     max_pending_orders: int = _int("MAX_PENDING_ORDERS", 1)
     max_symbol_exposure_lots: float = _float("MAX_SYMBOL_EXPOSURE_LOTS", 1.0)
+    # Aggregate risk budget for all new candidates admitted in one account cycle.
+    max_portfolio_risk_pct: float = _float("MAX_PORTFOLIO_RISK_PCT", 1.5)
+    max_currency_exposure_pct: float = _float("MAX_CURRENCY_EXPOSURE_PCT", 1.0)
 
     max_daily_loss_pct: float = _float("MAX_DAILY_LOSS_PCT", 3.0)
     max_drawdown_pct: float = _float("MAX_DRAWDOWN_PCT", 10.0)
