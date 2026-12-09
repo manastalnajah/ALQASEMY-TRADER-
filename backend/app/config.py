@@ -21,7 +21,7 @@ def _int(name: str, default: int) -> int:
 
 @dataclass(frozen=True)
 class TradingConfig:
-    symbols: tuple[str, ...] = tuple(s.strip().upper() for s in os.getenv("TRADING_SYMBOLS", "EURUSD,GBPUSD,XAUUSD").split(",") if s.strip())
+    symbols: tuple[str, ...] = tuple(s.strip().upper() for s in os.getenv("TRADING_SYMBOLS", "EURUSD,GBPUSD").split(",") if s.strip())
 
     # Multi-timeframe roles.
     direction_timeframe: str = os.getenv("DIRECTION_TIMEFRAME", "H1").upper()
