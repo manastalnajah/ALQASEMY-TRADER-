@@ -139,10 +139,10 @@ def test_invalid_capital_protection_thresholds_are_rejected():
 
 def test_deposit_currency_swap_is_charged_once_and_triple_rollover_applies():
     bars = [
-        {"time":"2026-01-05T20:00:00Z","open":100,"high":101,"low":99,"close":100},
-        {"time":"2026-01-05T21:00:00Z","open":100,"high":101,"low":99,"close":100},
-        {"time":"2026-01-06T00:00:00Z","open":100,"high":101,"low":99,"close":100},
-        {"time":"2026-01-06T01:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-05T20:00:00Z","open":100,"high":101,"low":99.5,"close":100},
+        {"time":"2026-01-05T21:00:00Z","open":100,"high":101,"low":99.5,"close":100},
+        {"time":"2026-01-06T00:00:00Z","open":100,"high":101,"low":99.5,"close":100},
+        {"time":"2026-01-06T01:00:00Z","open":100,"high":101,"low":99.5,"close":100},
     ]
     signals = [{"direction":"BUY","stop_distance":1,"target_distance":20},None,None,None]
     result = run_backtest(
