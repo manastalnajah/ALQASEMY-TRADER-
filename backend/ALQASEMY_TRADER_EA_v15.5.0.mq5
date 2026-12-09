@@ -53,6 +53,8 @@ input string EAId                    = "MT5-ALQASEMY-01";
 input int    PollSeconds             = 10;
 input int    SyncIntervalSeconds     = 10;
 input int    PositionMgmtPollSeconds = 5;
+input int    QuoteSyncSeconds         = 8;   // Keep quote age below the backend's 15s freshness gate
+input int    HistorySyncSeconds       = 900; // Trade history is not a high-frequency feed
 input int    HttpTimeoutMs           = 5000;
 input bool   BackendSendsUTC         = true;
 input bool   WarnIfSyncScopeWide     = true;
@@ -265,6 +267,7 @@ ENUM_SYNC_STEP sync_step      = SYNC_IDLE;
 datetime last_heartbeat_time  = 0;
 datetime last_quote_sync_time = 0;
 datetime last_management      = 0;
+datetime last_history_sync     = 0;
 datetime g_last_closed_sync[3][3]; // EUR,GBP,XAU x direction,confirmation,entry
 ulong    last_manage_ms       = 0;
 ulong    last_diag_ms         = 0;
@@ -3337,7 +3340,7 @@ void RunSyncStep()
       case SYNC_SYMBOL_GBP:
          break;
       case SYNC_HISTORY:
-         if(!SyncHistoryDeals()) LogWarn("Trade history sync failed; retrying on next sync cycle");
+         // Trade history is synchronized on its own 15-minute cadence below.
          break;
 
       case SYNC_WRAP:
@@ -3477,7 +3480,13 @@ void OnTimer()
 
    SyncNewClosedCandles();
 
-   if(now - last_quote_sync_time >= 5)
+   if(now - last_history_sync >= MathMax(300,HistorySyncSeconds))
+   {
+      if(!SyncHistoryDeals()) LogWarn("Trade history sync failed; will retry on next history interval");
+      last_history_sync = now;
+   }
+
+   if(now - last_quote_sync_time >= MathMax(5,QuoteSyncSeconds))
    {
       if(!SyncMarketQuotes())
          LogWarn("Live quote sync failed or no fresh symbol ticks; backend entry gate will remain closed");
