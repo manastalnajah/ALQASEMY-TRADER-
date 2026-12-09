@@ -139,6 +139,7 @@ def _as_candles(frame):
             value = row.get(key)
             if value is not None and not pd.isna(value):
                 item[key] = float(value)
+        item["time"] = item["open_time"]
         candles.append(item)
     return candles
 
