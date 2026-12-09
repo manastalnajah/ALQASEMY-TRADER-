@@ -229,12 +229,12 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  historical-metaquotes-pnl-baseline:
-    # Deliberately disabled: the repository runner still omits verified commission,
-    # slippage and historical swap/financing inputs from its PnL simulation.
-    if: false
+  historical-cost-stress-pnl:
+    # Runs only when explicitly requested by a tagged push. This is an illustrative
+    # cost sensitivity, not a broker-verified or institutionally complete PnL result.
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[run-cost-stress-2025]') }}
     needs: backend-tests
-    name: Broker-profile PnL ${{ matrix.symbol }} ${{ matrix.year }}
+    name: Illustrative cost-stress PnL ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -256,7 +256,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Create isolated MetaQuotes-Demo ${{ matrix.symbol }} baseline profile
+      - name: Create illustrative cost-stress profile (not broker-verified)
         env:
           SYMBOL: ${{ matrix.symbol }}
         shell: bash
@@ -272,9 +272,10 @@ jobs:
             "account_currency": "USD",
             "leverage": 100,
             "symbol_spec_source": "5-digit USD-quoted FX baseline; verify against current MT5 SYMBOL_TRADE_TICK_VALUE before demo acceptance",
-            "execution_cost_scenario": "observed variable BID/ASK spread; zero commission and zero slippage baseline only",
+            "execution_cost_scenario": "observed BID/ASK OHLC plus assumed $7 round-turn commission and 0.2 pip slippage per side; excludes swap and margin",
             "symbols": {
               "$SYMBOL": {
+                "scenario_name": "illustrative_cost_stress_7usd_commission_0.2pip_slippage_no_swap_no_margin",
                 "point": 0.00001,
                 "tick_size": 0.00001,
                 "tick_value_per_lot": 1.0,
@@ -282,8 +283,8 @@ jobs:
                 "volume_max": 500.0,
                 "volume_step": 0.01,
                 "max_volume": 2.0,
-                "slippage_price_per_side": 0.0,
-                "commission_per_lot_round_turn": 0.0
+                "slippage_price_per_side": 0.00002,
+                "commission_per_lot_round_turn": 7.0
               }
             }
           }
@@ -319,10 +320,23 @@ jobs:
           assert "metrics" in report.get("full_period", {}), "full-period metrics missing"
           print(json.dumps({"symbol": expected, "report": path, "tested_m5_bars": report["data"]["tested_m5_bars"], "walk_forward_folds": report["walk_forward"]["fold_count"], "metrics": report["full_period"]["metrics"]}, ensure_ascii=False))
           PY
-      - name: Upload yearly MetaQuotes-Demo ${{ matrix.symbol }} PnL report
+      - name: Verify incomplete-cost classification
+        run: |
+          python - "${REPORT}" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              report = json.load(stream)
+          model = report.get("execution_cost_model", {})
+          assert model.get("classification") == "illustrative_cost_scenario_not_broker_verified_financial_backtest"
+          assert model.get("swap_financing_modelled") is False
+          assert model.get("margin_modelled") is False
+          assert model.get("commission_verified_with_target_broker") is False
+          print("PASS: report explicitly labels unverified costs and missing swap/margin.")
+          PY
+      - name: Upload illustrative cost-stress ${{ matrix.symbol }} PnL report
         uses: actions/upload-artifact@v4
         with:
-          name: metaquotes-demo-${{ matrix.symbol }}-pnl-${{ matrix.year }}
+          name: illustrative-cost-stress-${{ matrix.symbol }}-pnl-${{ matrix.year }}
           path: backend/reports/local_historical_backtests/${{ matrix.symbol }}_M5_LOCAL_*.json
           if-no-files-found: error
           retention-days: 90
