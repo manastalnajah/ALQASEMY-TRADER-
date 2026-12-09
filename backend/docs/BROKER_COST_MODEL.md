@@ -40,3 +40,20 @@ least three position samples. The persisted amount is the observed absolute
 round-turn cost per lot, with sample count and observation interval. Changes
 to broker pricing require a fresh sample; rebates and tiered schedules are
 not separately modeled.
+
+
+## Candle synchronization contract
+
+Candle ingestion is committed before the API acknowledges the request. Only
+strategy evaluation remains in the background, so the EA's immediate status
+watermark read cannot race an uncommitted candle batch. When an IANA timezone
+is configured, initial and incremental candle payloads both carry broker-local
+wall time plus the same timezone identifier; the API verifies it against the
+account/symbol contract and rejects ambiguous or nonexistent DST wall times.
+The EA also fails initial synchronization if its bounded recovery rounds do
+not reach the latest closed broker candle.
+
+Commission calibration intentionally excludes MT5 reversal (`DEAL_ENTRY_INOUT`)
+observations because a reversal deal can represent both closing and opening
+activity in one transaction; its commission cannot safely be assigned to one
+round turn without a broker-specific allocation rule.
