@@ -57,3 +57,10 @@ Commission calibration intentionally excludes MT5 reversal (`DEAL_ENTRY_INOUT`)
 observations because a reversal deal can represent both closing and opening
 activity in one transaction; its commission cannot safely be assigned to one
 round turn without a broker-specific allocation rule.
+
+
+Each normalized candle now stores its exact `source_timezone` in the database.
+The historical report compares this per-candle provenance across M5/M15/H1
+against the current account/symbol contract and blocks research if they differ.
+Rows normalized before this provenance column existed remain unverified until
+they are resynchronized or reimported under the configured timezone.
