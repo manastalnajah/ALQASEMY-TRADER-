@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import re
 from typing import Any, Mapping, Sequence
 
 from app.services.contract_risk import calculate_volume_by_risk
 
 
 def _currency_pair(symbol: str) -> tuple[str, str] | None:
-    code = "".join(ch for ch in str(symbol).upper() if ch.isalpha())
-    return (code[:3], code[3:6]) if len(code) == 6 else None
+    # Accept common broker suffix/prefix variants such as EURUSD.a or mEURUSD.
+    match = re.search(r"[A-Z]{6}", str(symbol).upper())
+    if not match:
+        return None
+    code = match.group(0)
+    return code[:3], code[3:6]
 
 
 def construct_account_portfolio(
