@@ -17,6 +17,7 @@ def construct_account_portfolio(
     risk_per_trade_pct: float,
     max_portfolio_risk_pct: float,
     max_currency_exposure_pct: float,
+    max_new_positions: int = 1,
 ) -> dict[str, Any]:
     """Admit a deterministic, risk-bounded set of distinct-symbol candidates.
 
@@ -25,7 +26,7 @@ def construct_account_portfolio(
     """
     if not candidates:
         return {"approved": False, "accepted": [], "rejected": [], "reason": "no_candidates"}
-    if min(risk_per_trade_pct, max_portfolio_risk_pct, max_currency_exposure_pct) <= 0:
+    if min(risk_per_trade_pct, max_portfolio_risk_pct, max_currency_exposure_pct) <= 0 or max_new_positions < 0:
         return {"approved": False, "accepted": [], "rejected": list(candidates),
                 "reason": "invalid_portfolio_risk_limits"}
 
@@ -48,6 +49,11 @@ def construct_account_portfolio(
     total_risk_pct = 0.0
 
     for candidate in ranked:
+        if len(accepted) >= max_new_positions:
+            market = candidate.get("market_data") or {}
+            rejected.append({"symbol": str(market.get("symbol") or "").upper(),
+                             "reason": "account_position_capacity_exhausted"})
+            continue
         market = candidate.get("market_data") or {}
         symbol = str(market.get("symbol") or "").upper()
         direction = str(candidate.get("direction") or "").upper()
