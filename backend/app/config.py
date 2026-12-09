@@ -47,7 +47,7 @@ class TradingConfig:
     entry_candle_retention: int = _int("ENTRY_CANDLE_RETENTION", 20000)
     candle_sync_batch_size: int = _int("CANDLE_SYNC_BATCH_SIZE", 1000)
 
-    enabled_strategies: tuple[str, ...] = tuple(s.strip().lower() for s in os.getenv("ENABLED_STRATEGIES", "trend_following,mean_reversion").split(",") if s.strip())
+    enabled_strategies: tuple[str, ...] = tuple(s.strip().lower() for s in os.getenv("ENABLED_STRATEGIES", "trend_following,mean_reversion,orb_breakout,previous_session_floor_fade,liquidity_sweep_fade").split(",") if s.strip())
 
     # Conservative capital-protection defaults; deployments may override via environment.
     risk_per_trade_pct: float = _float("RISK_PER_TRADE_PCT", 0.5)
