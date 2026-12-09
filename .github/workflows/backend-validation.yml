@@ -265,9 +265,9 @@ jobs:
           case "$SYMBOL" in EURUSD|GBPUSD) ;; *) echo "Unsupported symbol: $SYMBOL"; exit 2 ;; esac
           cat > /tmp/metaquotes_demo_profile.json <<JSON
           {
-            "profile_name": "MetaQuotes-Demo",
-            "broker": "MetaQuotes Ltd.",
-            "server": "MetaQuotes-Demo",
+            "profile_name": "Illustrative-cost-stress-not-broker-verified",
+            "broker": "NOT_VERIFIED",
+            "server": "NOT_VERIFIED",
             "account_type": "DEMO",
             "account_currency": "USD",
             "leverage": 100,
@@ -321,8 +321,13 @@ jobs:
           print(json.dumps({"symbol": expected, "report": path, "tested_m5_bars": report["data"]["tested_m5_bars"], "walk_forward_folds": report["walk_forward"]["fold_count"], "metrics": report["full_period"]["metrics"]}, ensure_ascii=False))
           PY
       - name: Verify incomplete-cost classification
+        env:
+          SYMBOL: ${{ matrix.symbol }}
+          YEAR: ${{ matrix.year }}
         run: |
-          python - "${REPORT}" <<'PY'
+          REPORT="reports/local_historical_backtests/${SYMBOL}_M5_LOCAL_${YEAR}0101_$((YEAR + 1))0101.json"
+          test -s "$REPORT"
+          python - "$REPORT" <<'PY'
           import json, sys
           with open(sys.argv[1], encoding="utf-8") as stream:
               report = json.load(stream)
