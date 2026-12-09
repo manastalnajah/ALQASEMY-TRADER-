@@ -232,7 +232,12 @@ async def evaluate_and_execute_strategy(db: AsyncSession, account_id: str, strat
             {},
         )
         execution_order_type = named_consensus.order_type or final_decision
-        executed_strategy = "consensus_v1+" + "+".join(active_names)
+        selected_strategy_id = str(decision.get("selected_strategy") or "unknown_alpha")
+        selected_strategy_version = str(final_result.get("strategy_version") or "unknown")
+        regime_name = str((decision.get("regime") or {}).get("name") or "UNKNOWN")
+        # Persist canonical strategy/version/regime attribution in the existing
+        # strategy_name field; signal_key continues to bind the closed-candle snapshot.
+        executed_strategy = f"{selected_strategy_id}@{selected_strategy_version}|regime={regime_name}"
 
         # ==================================================
         # 🎯 مرحلة بناء الأمر وإرساله
