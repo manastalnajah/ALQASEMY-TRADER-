@@ -206,3 +206,63 @@ def test_h1_bucket_m5_coverage_identifies_missing_m5_bars():
     assert result["observed_m5_bars"] == 10
     assert result["missing_m5_bars"] == 2
     assert result["complete"] is False
+
+
+def test_unified_audit_blocks_pending_broker_profiles_instead_of_marking_review(tmp_path):
+    import json
+
+    module = _load_unified_repair_module()
+    config_dir = tmp_path / "backend" / "config"
+    config_dir.mkdir(parents=True)
+    pending = {
+        "status": "BLOCKED_PENDING_MT5_SYMBOL_SPECIFICATION",
+        "contract": {"broker_symbol": None},
+        "execution_costs": {"spread_price": None},
+        "run_policy": {
+            "allow_quantitative_pnl_backtest": False,
+            "reason": "Awaiting exact target-account MT5 evidence.",
+        },
+    }
+    for symbol in ("eurusd", "gbpusd"):
+        (config_dir / f"historical_broker_profile_{symbol}.pending.json").write_text(
+            json.dumps(pending), encoding="utf-8"
+        )
+
+    report = module.audit(tmp_path)
+    gate = next(x for x in report["results"] if x["id"] == "verified_target_broker_profiles")
+    assert gate["status"] == "BLOCKED"
+    assert "BROKER_PROFILE_REQUIRES_VERIFIED_ACCOUNT_EVIDENCE" in gate["detail"]
+    assert report["counts"]["BLOCKED"] >= 1
+
+
+def test_unified_audit_accepts_only_complete_explicitly_verified_broker_profiles(tmp_path):
+    import json
+
+    module = _load_unified_repair_module()
+    config_dir = tmp_path / "backend" / "config"
+    config_dir.mkdir(parents=True)
+    contract_fields = (
+        "broker_symbol", "digits", "point", "tick_size",
+        "tick_value_per_lot_account_currency", "contract_size",
+        "volume_min", "volume_max", "volume_step",
+        "stops_level_points", "freeze_level_points",
+    )
+    cost_fields = (
+        "spread_price", "spread_source", "slippage_price_per_side",
+        "commission_per_lot_round_turn_account_currency",
+        "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
+    )
+    for symbol in ("eurusd", "gbpusd"):
+        profile = {
+            "status": "VERIFIED",
+            "contract": {key: "verified-value" for key in contract_fields},
+            "execution_costs": {key: "verified-value" for key in cost_fields},
+            "run_policy": {"allow_quantitative_pnl_backtest": True},
+        }
+        (config_dir / f"historical_broker_profile_{symbol}.pending.json").write_text(
+            json.dumps(profile), encoding="utf-8"
+        )
+
+    report = module.audit(tmp_path)
+    gate = next(x for x in report["results"] if x["id"] == "verified_target_broker_profiles")
+    assert gate["status"] == "PASS"
