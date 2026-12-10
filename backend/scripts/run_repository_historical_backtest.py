@@ -229,12 +229,14 @@ def run_local_symbol_report(
     full = run_backtest(bars, signals, cfg)
     strategy_reports = {}
     registry = StrategyRegistry()
+    fold_plan = walk_forward_splits(len(bars), train_size, test_size)
+    calibrations_by_fold = [{} for _ in fold_plan]
     for strategy_id, all_strategy_signals in strategy_signals_all.items():
         strategy_signals = [all_strategy_signals[index] for index in selected_indices]
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
         calibrated_strategy_folds = []
-        for fold in walk_forward_splits(len(bars), train_size, test_size):
+        for fold_index, fold in enumerate(fold_plan):
             train_lo, train_hi = fold["train_start"], fold["train_end"]
             lo, hi = fold["test_start"], fold["test_end"]
             fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
@@ -244,6 +246,7 @@ def run_local_symbol_report(
                 bars[train_lo:train_hi], strategy_signals[train_lo:train_hi], fold_cfg
             )
             calibration = fit_candidate_calibration(train_result.trades, min_samples=8)
+            calibrations_by_fold[fold_index][strategy_id] = calibration
             test_signals = strategy_signals[lo:hi]
             baseline_result = run_backtest(bars[lo:hi], test_signals, fold_cfg)
             calibrated_signals, calibration_stats = apply_candidate_calibration(
@@ -264,6 +267,7 @@ def run_local_symbol_report(
                 "training_trade_count": calibration["training_trade_count"],
                 "calibration": calibration_stats,
                 "calibration_method": calibration["method"],
+                "calibration_cohorts": calibration["buckets"],
             })
         strategy_reports[strategy_id] = {
             "strategy_version": (
@@ -285,18 +289,48 @@ def run_local_symbol_report(
             },
         }
     folds = []
-    for fold in walk_forward_splits(len(bars), train_size, test_size):
+    calibrated_portfolio_folds = []
+    for fold_index, fold in enumerate(fold_plan):
         lo, hi = fold["test_start"], fold["test_end"]
         test_bars = bars[lo:hi]
         test_signals = signals[lo:hi]
         fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
         result = run_backtest(test_bars, test_signals, fold_cfg)
-        folds.append({
+        calibrated_signals = []
+        calibration_rejections = 0
+        calibration_acceptances = 0
+        for signal in test_signals:
+            if signal is None:
+                calibrated_signals.append(None)
+                continue
+            strategy_id = str(signal.get("strategy_id") or "")
+            calibration = calibrations_by_fold[fold_index].get(strategy_id)
+            if calibration is None:
+                calibrated_signals.append(None)
+                calibration_rejections += 1
+                continue
+            filtered, stats = apply_candidate_calibration([signal], calibration)
+            calibrated_signals.append(filtered[0])
+            calibration_acceptances += stats["accepted_signals"]
+            calibration_rejections += stats["rejected_signals"]
+        calibrated_result = run_backtest(test_bars, calibrated_signals, fold_cfg)
+        fold_times = {
             **fold,
             "test_start_time": test_bars[0]["time"],
             "test_end_time": test_bars[-1]["time"],
-            "metrics": result.metrics,
+        }
+        folds.append({
+            **fold_times, "metrics": result.metrics,
             "trade_count": len(result.trades),
+        })
+        calibrated_portfolio_folds.append({
+            **fold_times,
+            "metrics": calibrated_result.metrics,
+            "trade_count": len(calibrated_result.trades),
+            "accepted_signals": calibration_acceptances,
+            "rejected_signals": calibration_rejections,
+            "training_scope": "expanding_past_only_completed_trades",
+            "cohort_dimensions": ["strategy", "direction", "utc_session", "heuristic_score_bucket"],
         })
 
     return {
@@ -359,7 +393,17 @@ def run_local_symbol_report(
             "trades": list(full.trades),
             "equity_curve": list(full.equity_curve),
         },
-        "walk_forward": {"fold_count": len(folds), "folds": folds},
+        "walk_forward": {
+            "fold_count": len(folds), "folds": folds,
+            "empirically_calibrated_portfolio": {
+                "fold_count": len(calibrated_portfolio_folds),
+                "folds": calibrated_portfolio_folds,
+                "training_scope": "expanding_past_only_completed_trades",
+                "cohort_dimensions": ["strategy", "direction", "utc_session", "heuristic_score_bucket"],
+                "minimum_training_samples_per_cohort": 8,
+                "unknown_or_sparse_cohorts": "rejected",
+            },
+        },
         "limitations": [
             "Dukascopy quotes are not the target MT5 broker's tick stream.",
             "BID/ASK OHLC is bar-level data; intrabar tick ordering and exact fills are unknown.",
