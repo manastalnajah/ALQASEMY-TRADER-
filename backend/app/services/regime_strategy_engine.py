@@ -391,9 +391,17 @@ class MarketRegimeClassifier:
         if None in (er_h1, er_m15, ema_fast, ema_slow):
             return self._unknown(identity, "regime_features_unavailable")
         trend_gap = abs(ema_fast - ema_slow) / max(abs(h1[-1]), 1e-12)
+        recent_er = _efficiency_ratio(h1[-11:])
+        prior_er = _efficiency_ratio(h1[-21:-10])
+        momentum_decay = bool(
+            recent_er is not None and prior_er is not None
+            and prior_er >= 0.30 and recent_er < prior_er * 0.55
+        )
         evidence = {"efficiency_h1": er_h1, "efficiency_m15": er_m15,
                     "volatility_ratio": vol_ratio, "trend_gap": trend_gap,
-                    "atr_h1": atr}
+                    "atr_h1": atr, "recent_efficiency_h1": recent_er or 0.0,
+                    "prior_efficiency_h1": prior_er or 0.0,
+                    "trend_momentum_decay": float(momentum_decay)}
         if vol_ratio >= 2.5:
             self._regime_state.pop((identity.feed_key, identity.symbol), None)
             return RegimeAssessment(identity, Regime.HIGH_VOLATILITY,
@@ -402,6 +410,11 @@ class MarketRegimeClassifier:
         trend_score = (0.45 * er_h1 + 0.30 * er_m15 +
                        0.25 * min(1.0, trend_gap / 0.002))
         if er_h1 >= 0.34 and er_m15 >= 0.28 and trend_gap >= 0.00035:
+            if momentum_decay:
+                return self._stabilize(RegimeAssessment(
+                    identity, Regime.TRANSITION, min(0.55, 0.35 + 0.2 * min(er_h1, er_m15)),
+                    evidence, "trend_momentum_decay_after_prior_directional_efficiency", self.VERSION
+                ))
             confidence = min(0.95, 0.55 + trend_score * 0.4)
             return self._stabilize(RegimeAssessment(identity, Regime.TRENDING, confidence,
                                     evidence, "multi_timeframe_directional_efficiency", self.VERSION))
@@ -416,7 +429,7 @@ class MarketRegimeClassifier:
 class TrendFollowingStrategy:
     """Multi-timeframe trend continuation using structure, pullback and breakout confirmation."""
 
-    spec = StrategySpec("trend_following", "3.0.0", "trend",
+    spec = StrategySpec("trend_following", "3.1.0", "trend",
                         frozenset({Regime.TRENDING}), ("H1", "M15", "M5"),
                         frozenset({"long", "short", "market_entry", "atr_protection",
                                    "structure_pullback", "breakout_confirmation"}))
@@ -480,26 +493,30 @@ class TrendFollowingStrategy:
         if not recent or any(v is None for v in recent_lows + recent_highs):
             return None
         pullback_low, pullback_high = min(recent_lows), max(recent_highs)
+        # A valid pullback should return close to value without deeply breaking it.
         touched_long = any(
             (_finite(c.get("low")) is not None)
-            and _finite(c.get("low")) <= m5_fast + 0.25 * atr
-            and _finite(c.get("low")) >= m5_fast - 1.35 * atr
+            and m5_fast - 0.90 * atr <= _finite(c.get("low")) <= m5_fast + 0.12 * atr
             for c in recent
         )
         touched_short = any(
             (_finite(c.get("high")) is not None)
-            and _finite(c.get("high")) >= m5_fast - 0.25 * atr
-            and _finite(c.get("high")) <= m5_fast + 1.35 * atr
+            and m5_fast - 0.12 * atr <= _finite(c.get("high")) <= m5_fast + 0.90 * atr
             for c in recent
         )
 
+        candle_range = max(high - low, 1e-12)
+        body_ratio = abs(close - open_) / candle_range
+        close_location = (close - low) / candle_range
         bullish_trigger = (
-            close > open_ and close > prev_high and close > m5_fast
-            and close - m5_fast <= 1.25 * atr
+            close > open_ and close > prev_high + 0.03 * atr and close > m5_fast
+            and close - m5_fast <= 0.85 * atr
+            and body_ratio >= 0.40 and close_location >= 0.70
         )
         bearish_trigger = (
-            close < open_ and close < prev_low and close < m5_fast
-            and m5_fast - close <= 1.25 * atr
+            close < open_ and close < prev_low - 0.03 * atr and close < m5_fast
+            and m5_fast - close <= 0.85 * atr
+            and body_ratio >= 0.40 and close_location <= 0.30
         )
 
         if long_bias and touched_long and bullish_trigger:
@@ -541,7 +558,11 @@ class TrendFollowingStrategy:
                 "m15_ema50": m15_slow, "m15_ema20_slope": m15_slope,
                 "m5_ema20": m5_fast, "pullback_low": pullback_low,
                 "pullback_high": pullback_high, "spread_points": spread,
-                "entry_trigger": "prior_candle_extreme_break",
+                "entry_trigger": "buffered_prior_extreme_break_with_momentum_close",
+                "trigger_body_ratio": body_ratio,
+                "trigger_close_location": close_location,
+                "max_entry_extension_atr": 0.85,
+                "pullback_band_atr": 0.90,
                 "risk_atr": risk / atr, "planned_reward_risk": 2.0,
             },
         )
