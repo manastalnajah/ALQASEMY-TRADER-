@@ -23,6 +23,7 @@ from app.config import config as live_settings
 from app.strategies.strategy_manager import manager as live_strategy_manager
 from app.services.signal_decision import enabled_strategy_names
 from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
+from app.services.candidate_calibration import fit_candidate_calibration, apply_candidate_calibration
 from app.services.historical_backtest import (
     _as_candles,
     build_consensus_signals,
@@ -232,16 +233,37 @@ def run_local_symbol_report(
         strategy_signals = [all_strategy_signals[index] for index in selected_indices]
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
+        calibrated_strategy_folds = []
         for fold in walk_forward_splits(len(bars), train_size, test_size):
+            train_lo, train_hi = fold["train_start"], fold["train_end"]
             lo, hi = fold["test_start"], fold["test_end"]
-            result = run_backtest(
-                bars[lo:hi], strategy_signals[lo:hi],
-                BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance}),
+            fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
+            # Only trades completed inside the expanding training prefix may fit
+            # empirical direction/session/score cohorts for the later test fold.
+            train_result = run_backtest(
+                bars[train_lo:train_hi], strategy_signals[train_lo:train_hi], fold_cfg
             )
-            strategy_folds.append({
+            calibration = fit_candidate_calibration(train_result.trades, min_samples=8)
+            test_signals = strategy_signals[lo:hi]
+            baseline_result = run_backtest(bars[lo:hi], test_signals, fold_cfg)
+            calibrated_signals, calibration_stats = apply_candidate_calibration(
+                test_signals, calibration
+            )
+            calibrated_result = run_backtest(bars[lo:hi], calibrated_signals, fold_cfg)
+            fold_times = {
                 **fold, "test_start_time": bars[lo]["time"],
                 "test_end_time": bars[hi - 1]["time"],
-                "metrics": result.metrics, "trade_count": len(result.trades),
+            }
+            strategy_folds.append({
+                **fold_times, "metrics": baseline_result.metrics,
+                "trade_count": len(baseline_result.trades),
+            })
+            calibrated_strategy_folds.append({
+                **fold_times, "metrics": calibrated_result.metrics,
+                "trade_count": len(calibrated_result.trades),
+                "training_trade_count": calibration["training_trade_count"],
+                "calibration": calibration_stats,
+                "calibration_method": calibration["method"],
             })
         strategy_reports[strategy_id] = {
             "strategy_version": (
@@ -250,7 +272,17 @@ def run_local_symbol_report(
             "full_period": {"metrics": strategy_full.metrics,
                             "trades": list(strategy_full.trades),
                             "equity_curve": list(strategy_full.equity_curve)},
-            "walk_forward": {"fold_count": len(strategy_folds), "folds": strategy_folds},
+            "walk_forward": {
+                "fold_count": len(strategy_folds), "folds": strategy_folds,
+                "empirically_calibrated_oos": {
+                    "fold_count": len(calibrated_strategy_folds),
+                    "folds": calibrated_strategy_folds,
+                    "training_scope": "expanding_past_only_completed_trades",
+                    "cohort_dimensions": ["direction", "utc_session", "heuristic_score_bucket"],
+                    "minimum_training_samples_per_cohort": 8,
+                    "unknown_or_sparse_cohorts": "rejected",
+                },
+            },
         }
     folds = []
     for fold in walk_forward_splits(len(bars), train_size, test_size):
