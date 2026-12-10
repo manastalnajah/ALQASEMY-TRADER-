@@ -94,8 +94,13 @@ def _h1_atr_input_diagnostics(frame: pd.DataFrame, period: int = 14) -> dict:
         atr_value = _calculate_h1_wilder_atr(frame.to_dict("records"), period)
     except (TypeError, ValueError, ArithmeticError, OverflowError):
         atr_value = None
-    atr_valid = atr_value is not None and np.isfinite(float(atr_value)) and float(atr_value) > 0
-    if atr_valid:
+    atr_valid = (
+        invalid_rows == 0 and atr_value is not None
+        and np.isfinite(float(atr_value)) and float(atr_value) > 0
+    )
+    if invalid_rows > 0:
+        status = "INVALID_OR_INCOMPLETE"
+    elif atr_valid:
         status = "VALID"
     elif len(frame) < period + 1:
         status = "INSUFFICIENT_BARS"

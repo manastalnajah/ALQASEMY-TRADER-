@@ -1,7 +1,8 @@
 import pytest
 
 from scripts.run_unified_repair_validation import validate_diagnostic_summary
-from scripts.diagnose_signal_rejections import _classify_h1_freshness
+from scripts.diagnose_signal_rejections import _classify_h1_freshness, _h1_atr_input_diagnostics
+import pandas as pd
 
 
 def _summary():
@@ -47,3 +48,15 @@ def test_unified_validation_rejects_incomplete_diagnostic_summary(change, expect
 ])
 def test_h1_freshness_diagnostic_explains_only_confirmed_market_gaps(h1_age, m5_gap, expected):
     assert _classify_h1_freshness(h1_age, m5_gap) == expected
+
+
+def test_h1_atr_diagnostics_reject_inconsistent_ohlc_even_if_atr_computes():
+    frame = pd.DataFrame([
+        {"high": 1.1010, "low": 1.1000, "close": 1.1005}
+        for _ in range(4)
+    ])
+    frame.loc[3, "close"] = 1.1020
+    result = _h1_atr_input_diagnostics(frame, period=3)
+    assert result["atr_value"] is None
+    assert result["invalid_ohlc_rows"] == 1
+    assert result["status"] == "INVALID_OR_INCOMPLETE"
