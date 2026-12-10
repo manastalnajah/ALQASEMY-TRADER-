@@ -144,6 +144,43 @@ def _as_candles(frame):
     return candles
 
 
+def build_historical_market_snapshot(
+    symbol: str, current, candles_m5, candles_m15, candles_h1, *,
+    point: float, max_spread_points: float, broker_key: str,
+    server_key: str, feed_key: str, spread_fallback_price: float,
+):
+    """Build the canonical feed identity and closed-candle market snapshot.
+
+    Both the signal replay and rejection diagnostics call this helper so their
+    strategy engine inputs, quote fields, spread units and snapshot IDs cannot drift.
+    """
+    if point <= 0 or spread_fallback_price < 0:
+        raise ValueError("invalid historical quote point or fallback spread")
+    candle_time = current["open_time"].isoformat()
+    snapshot_id = f"{broker_key}|{server_key}|{feed_key}|{symbol}|M5|{candle_time}"
+    bid_open, ask_open = current.get("bid_open"), current.get("ask_open")
+    has_observed_spread = pd.notna(bid_open) and pd.notna(ask_open)
+    observed_spread = float(ask_open) - float(bid_open) if has_observed_spread else spread_fallback_price
+    if observed_spread < 0:
+        raise ValueError("historical ASK quote below BID quote")
+    close = float(current["close"])
+    bid_close = current.get("bid_close")
+    ask_close = current.get("ask_close")
+    half_spread = observed_spread / 2.0
+    market = {
+        "symbol": symbol, "broker_key": broker_key, "server_key": server_key,
+        "feed_key": feed_key, "timeframe": "M5", "point": float(point),
+        "bid": float(bid_close) if pd.notna(bid_close) else close - half_spread,
+        "ask": float(ask_close) if pd.notna(ask_close) else close + half_spread,
+        "candles": candles_m5, "candles_m15": candles_m15,
+        "candles_h1": candles_h1,
+        "spread_points": observed_spread / point,
+        "max_spread_points": float(max_spread_points),
+    }
+    apply_closed_candle_strategy_context(market, candles_m5, point)
+    return market, snapshot_id, candle_time
+
+
 def build_consensus_signals(
     m5_rows, m15_rows, h1_rows, symbol: str,
     spread_price: float, point: float, max_spread_points: float | None = None,
@@ -211,35 +248,12 @@ def build_consensus_signals(
         closes = [float(x) for x in window_m5["close"]]
         quant_report = quant.analyze_single_asset(closes)
         structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
-        candle_time = current["open_time"].isoformat()
-        snapshot = f"{broker_key}|{server_key}|{feed_key}|{symbol}|M5|{candle_time}"
-        spread_points = (
-            (float(current["ask_open"]) - float(current["bid_open"])) / point
-            if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
-            else spread_price / point
+        market, snapshot, candle_time = build_historical_market_snapshot(
+            symbol, current, candles_m5, candles_m15, candles_h1,
+            point=point, max_spread_points=max_spread_points,
+            broker_key=broker_key, server_key=server_key, feed_key=feed_key,
+            spread_fallback_price=spread_price,
         )
-        market = {
-            "symbol": symbol,
-            "broker_key": broker_key,
-            "server_key": server_key,
-            "feed_key": feed_key,
-            "timeframe": "M5",
-            "point": float(point),
-            "bid": (
-                float(current["bid_close"]) if pd.notna(current.get("bid_close"))
-                else float(current["close"]) - spread_price / 2.0
-            ),
-            "ask": (
-                float(current["ask_close"]) if pd.notna(current.get("ask_close"))
-                else float(current["close"]) + spread_price / 2.0
-            ),
-            "candles": candles_m5,
-            "candles_m15": candles_m15,
-            "candles_h1": candles_h1,
-            "spread_points": float(spread_points),
-            "max_spread_points": float(max_spread_points),
-        }
-        apply_closed_candle_strategy_context(market, candles_m5, point)
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=settings,
