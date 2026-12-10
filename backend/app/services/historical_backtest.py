@@ -131,7 +131,7 @@ def _as_candles(frame):
     candles = []
     for row in frame.to_dict("records"):
         item = {
-            key: (value.isoformat() if key == "open_time"
+            key: (value.isoformat() if key in {"open_time", "close_time"}
                   else float(value) if key != "volume" else int(value))
             for key, value in row.items() if key in base_fields
         }
