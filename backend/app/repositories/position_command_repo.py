@@ -10,13 +10,14 @@
 # ============================================================
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import config
 from app.domain.models import (
     PositionManagementCommand,
     PositionManagementState,
@@ -29,6 +30,7 @@ from app.domain.models import (
 
 FINAL_STATUSES = {
     "executed",
+    "partial",
     "failed",
     "cancelled",
     "expired",
@@ -36,20 +38,53 @@ FINAL_STATUSES = {
     "ignored",
 }
 
-# الحالات النشطة (لا يمكن إنشاء أمر جديد للصفقة أثناء وجودها)
-ACTIVE_STATUSES = {"pending", "processing"}
+# execution_unknown remains active: do not issue another management action
+# until the terminal's execution result is reconciled.
+ACTIVE_STATUSES = {"pending", "processing", "execution_unknown"}
 
-# انتقالات مسموحة لأوامر الإدارة
 ALLOWED_TRANSITIONS = {
     "pending":    {"processing", "cancelled", "expired", "ignored"},
-    "processing": {"executed", "failed", "rejected", "ignored"},
+    "processing": {"execution_unknown", "executed", "partial", "failed", "rejected", "ignored"},
+    "execution_unknown": {"executed", "partial", "failed", "rejected", "ignored", "cancelled", "expired"},
     "executed":   set(),
+    "partial":    set(),
     "failed":     set(),
     "cancelled":  set(),
     "expired":    set(),
     "rejected":   set(),
     "ignored":    set(),
 }
+
+
+def position_command_timeout_transition(
+    status: str,
+    created_at: datetime,
+    updated_at: datetime | None,
+    expires_at: datetime | None,
+    now: datetime,
+    pending_ttl: timedelta,
+    processing_lease: timedelta,
+) -> tuple[str, str] | None:
+    """Expire unacknowledged commands; quarantine ambiguous processing commands."""
+    def as_utc(value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    current = as_utc(now)
+    created = as_utc(created_at)
+    updated = as_utc(updated_at or created_at)
+    expiry = as_utc(expires_at) if expires_at is not None else None
+    status = (status or "").lower().strip()
+
+    if status == "pending" and (
+        (expiry is not None and expiry <= current)
+        or created <= current - pending_ttl
+    ):
+        return "expired", "POSITION_COMMAND_EXPIRED_BEFORE_ACK"
+    if status == "processing" and updated <= current - processing_lease:
+        return "execution_unknown", "POSITION_COMMAND_EXECUTION_STATUS_UNKNOWN"
+    return None
 
 
 class PositionCommandRepository:
@@ -223,6 +258,9 @@ class PositionCommandRepository:
         """
         if account_id is None: return []
 
+        await self.expire_stale_commands(
+            older_than_seconds=300, account_id=account_id, ea_id=ea_id
+        )
         safe_limit = min(max(limit, 1), 50)
         now = self._utc_now()
 
@@ -352,34 +390,45 @@ class PositionCommandRepository:
     async def expire_stale_commands(
         self,
         older_than_seconds: int = 300,
+        account_id=None,
+        ea_id: str = "",
     ) -> int:
         """
-        تعليم الأوامر المعلقة المنتهية كـ expired.
-
-        يفيد في تنظيف الأوامر التي لم يسحبها EA.
-        يُستدعى دوريًا عبر مهمة مجدولة.
+        Expire commands never acknowledged; quarantine commands whose execution
+        may have happened but was not reported. Unknown commands stay active and
+        block another management action on the same position.
         """
-        from datetime import timedelta
-
-        cutoff = self._utc_now() - timedelta(seconds=older_than_seconds)
-
+        now = self._utc_now()
+        pending_ttl = timedelta(seconds=max(30, int(older_than_seconds)))
+        processing_lease = timedelta(
+            seconds=max(30, int(config.command_processing_lease_seconds))
+        )
         stmt = (
             select(PositionManagementCommand)
-            .filter(
-                PositionManagementCommand.status == "pending",
-                PositionManagementCommand.created_at < cutoff,
-            )
+            .filter(PositionManagementCommand.status.in_(("pending", "processing")))
+            .order_by(PositionManagementCommand.created_at.asc())
+            .limit(500)
+            .with_for_update(skip_locked=True)
         )
+        if account_id is not None:
+            stmt = stmt.filter(PositionManagementCommand.account_id == account_id)
+        if ea_id:
+            stmt = stmt.filter(PositionManagementCommand.ea_id == ea_id)
+
         result = await self.db.execute(stmt)
-        stale = list(result.scalars().all())
+        changed = 0
+        for cmd in result.scalars().all():
+            transition = position_command_timeout_transition(
+                cmd.status, cmd.created_at, cmd.updated_at, cmd.expires_at,
+                now, pending_ttl, processing_lease,
+            )
+            if transition:
+                cmd.status, cmd.error_message = transition
+                changed += 1
 
-        for cmd in stale:
-            cmd.status = "expired"
-
-        if stale:
+        if changed:
             await self.db.commit()
-
-        return len(stale)
+        return changed
 
     # ============================================================
     # حالة الإدارة - UPSERT

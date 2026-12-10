@@ -1752,6 +1752,15 @@ void ExecutePositionCommand(string command_id, long position_ticket,
    }
 
    ulong identifier = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
+   int deviation_points = PipsToPoints(symbol, MaxDeviationPips);
+   if(deviation_points <= 0)
+   {
+      ReportPositionCommand(command_id, "failed", ticket, 0,
+                            "INVALID_DEVIATION_CONFIGURATION");
+      g_diag_mgmt_failed++;
+      return;
+   }
+   trade.SetDeviationInPoints((ulong)deviation_points);
 
    // ACQUIRE MGMT MUTEX
    if(!AcquireManagementMutex(identifier, 10))
@@ -1814,7 +1823,8 @@ void ExecutePositionCommand(string command_id, long position_ticket,
             bool sent = trade.PositionModify(ticket, final_sl, final_tp);
             retcode   = (int)trade.ResultRetcode();
 
-            if(sent && retcode == TRADE_RETCODE_DONE)
+            if(sent && (retcode == TRADE_RETCODE_DONE ||
+                        retcode == TRADE_RETCODE_NO_CHANGES))
             {
                if(PositionSelectByTicket(ticket))
                {
@@ -1840,13 +1850,29 @@ void ExecutePositionCommand(string command_id, long position_ticket,
    // ==================================================
    else if(action == "CLOSE_POSITION")
    {
+      double volume_before = PositionGetDouble(POSITION_VOLUME);
       bool sent = trade.PositionClose(ticket);
       retcode   = (int)trade.ResultRetcode();
 
-      if(sent && (retcode == TRADE_RETCODE_DONE ||
-                  retcode == TRADE_RETCODE_DONE_PARTIAL))
+      if(sent && retcode == TRADE_RETCODE_DONE)
       {
          status = "executed";
+         executed_vol = trade.ResultVolume();
+         if(executed_vol <= 0) executed_vol = volume_before;
+         g_diag_mgmt_executed++;
+      }
+      else if(retcode == TRADE_RETCODE_DONE_PARTIAL)
+      {
+         status = "partial";
+         executed_vol = trade.ResultVolume();
+         if(executed_vol <= 0)
+         {
+            double remaining = 0.0;
+            if(PositionSelectByTicket(ticket))
+               remaining = PositionGetDouble(POSITION_VOLUME);
+            executed_vol = MathMax(0.0, volume_before - remaining);
+         }
+         error_msg = "CLOSE_PARTIALLY_FILLED";
          g_diag_mgmt_executed++;
       }
       else
@@ -1894,7 +1920,22 @@ void ExecutePositionCommand(string command_id, long position_ticket,
             if(sent && retcode == TRADE_RETCODE_DONE)
             {
                status = "executed";
-               executed_vol = close_volume;
+               executed_vol = trade.ResultVolume();
+               if(executed_vol <= 0) executed_vol = close_volume;
+               g_diag_mgmt_executed++;
+            }
+            else if(retcode == TRADE_RETCODE_DONE_PARTIAL)
+            {
+               status = "partial";
+               executed_vol = trade.ResultVolume();
+               if(executed_vol <= 0)
+               {
+                  double remaining = 0.0;
+                  if(PositionSelectByTicket(ticket))
+                     remaining = PositionGetDouble(POSITION_VOLUME);
+                  executed_vol = MathMax(0.0, current_vol - remaining);
+               }
+               error_msg = "PARTIAL_CLOSE_PARTIALLY_FILLED";
                g_diag_mgmt_executed++;
             }
             else
