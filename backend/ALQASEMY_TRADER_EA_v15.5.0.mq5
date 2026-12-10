@@ -19,6 +19,7 @@
 //|   - Verifies the latest closed candle persisted before success    |
 //|   - Sends swap mode, triple-rollover day and margin estimate      |
 //|   - Aligns terminal risk limits and UTC daily reset with backend  |
+//|   - Normalizes spread and deviation limits in pips across digits |
 //+------------------------------------------------------------------+
 #property strict
 #property version "15.50"
@@ -93,7 +94,7 @@ input int CandleRecoveryRoundsPerSync= 10;
 input group "=== EXECUTION ==="
 input long Magic                     = 2026082801;
 input bool AllowTrading              = true;
-input int  DeviationPoints           = 200;
+input double MaxDeviationPips       = 2.0;
 input int  MinCommandAgeSeconds      = 0;
 input int  MaxCommandAgeSeconds      = 3600;
 input int  MutexTTLSeconds           = 45;
@@ -113,7 +114,7 @@ input double MaxSymbolExposureLots   = 1.00;
 input double MaxDailyLossPct         = 3.00;
 input double MaxDrawdownPct          = 10.00;
 input double MinMarginLevelPct       = 300.0;
-input long   MaxSpreadPoints         = 350;
+input double MaxSpreadPips          = 3.5;
 input double MaxGoldVolume           = 0.05;
 input bool   UseManualRiskFallback   = true;
 
@@ -949,6 +950,15 @@ bool ValidateProtection(string symbol, string side, double entry, double sl, dou
    return true;
 }
 
+int PipsToPoints(string symbol, double pips)
+{
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   if(point <= 0 || !MathIsValidNumber(pips) || pips < 0) return 0;
+   double points_per_pip = (digits == 3 || digits == 5) ? 10.0 : 1.0;
+   return (int)MathMax(0.0, MathRound(pips * points_per_pip));
+}
+
 bool ValidateMarketConditions(string symbol, string &reason)
 {
    reason = "";
@@ -956,9 +966,17 @@ bool ValidateMarketConditions(string symbol, string &reason)
 
    MqlTick tick;
    if(!SymbolInfoTick(symbol, tick)) { reason = "NO_TICK"; return false; }
-
-   long spread = SymbolInfoInteger(symbol, SYMBOL_SPREAD);
-   if(spread > MaxSpreadPoints) { reason = StringFormat("SPREAD_TOO_HIGH:%d", spread); return false; }
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   double pip_size = point * ((digits == 3 || digits == 5) ? 10.0 : 1.0);
+   if(point <= 0 || pip_size <= 0 || tick.ask <= 0 || tick.bid <= 0 || tick.ask < tick.bid)
+   { reason = "INVALID_QUOTE"; return false; }
+   if(!MathIsValidNumber(MaxSpreadPips) || MaxSpreadPips <= 0
+      || !MathIsValidNumber(MaxDeviationPips) || MaxDeviationPips <= 0)
+   { reason = "INVALID_SPREAD_OR_DEVIATION_CONFIGURATION"; return false; }
+   double spread_pips = (tick.ask - tick.bid) / pip_size;
+   if(!MathIsValidNumber(spread_pips) || spread_pips < 0 || spread_pips > MaxSpreadPips)
+   { reason = StringFormat("SPREAD_TOO_HIGH:%.2f_PIPS", spread_pips); return false; }
 
    double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
@@ -1465,7 +1483,7 @@ bool Execute(string command_id, string side, string canonical,
    request.magic        = Magic;
    request.symbol       = symbol;
    request.volume       = volume;
-   request.deviation    = DeviationPoints;
+   request.deviation    = (ulong)PipsToPoints(symbol, MaxDeviationPips);
    request.sl           = sl;
    request.tp           = tp;
    request.comment      = CommandTag(command_id);
@@ -3442,7 +3460,7 @@ void RunSyncStep()
 int OnInit()
 {
    trade.SetExpertMagicNumber(Magic);
-   trade.SetDeviationInPoints(DeviationPoints);
+   trade.SetDeviationInPoints((ulong)PipsToPoints(_Symbol, MaxDeviationPips));
 
    ema_handle = iMA (_Symbol, _Period, 200, 0, MODE_EMA, PRICE_CLOSE);
    if(ema_handle != INVALID_HANDLE) ChartIndicatorAdd(0, 0, ema_handle);

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Mapping
 
 import numpy as np
+import math
 import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,7 @@ from app.services.quant_analyzer import QuantAnalyzer
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
 from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.services.regime_strategy_engine import StrategyRegistry
+from app.services.market_pricing import spread_points_to_pips
 
 
 _TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
@@ -148,6 +150,7 @@ def build_historical_market_snapshot(
     symbol: str, current, candles_m5, candles_m15, candles_h1, *,
     point: float, max_spread_points: float, broker_key: str,
     server_key: str, feed_key: str, spread_fallback_price: float,
+    digits: int | None = None, max_spread_pips: float = 3.5,
 ):
     """Build the canonical feed identity and closed-candle market snapshot.
 
@@ -176,6 +179,8 @@ def build_historical_market_snapshot(
         "candles_h1": candles_h1,
         "spread_points": observed_spread / point,
         "max_spread_points": float(max_spread_points),
+        "spread_pips": spread_points_to_pips(observed_spread / point, point, digits, symbol),
+        "max_spread_pips": float(max_spread_pips),
     }
     apply_closed_candle_strategy_context(market, candles_m5, point)
     return market, snapshot_id, candle_time
@@ -186,7 +191,8 @@ def build_consensus_signals(
     spread_price: float, point: float, max_spread_points: float | None = None,
     atr_sl_multiplier: float | None = None, reward_risk: float | None = None,
     *, strategy_manager=None, settings=None, feed_key: str = "legacy",
-    broker_key: str = "", server_key: str = "",
+    broker_key: str = "", server_key: str = "", digits: int | None = None,
+    max_spread_pips: float | None = None,
     return_strategy_signals: bool = False,
 ):
     """Generate signals through the exact fail-closed gate used by live evaluation.
@@ -204,8 +210,12 @@ def build_consensus_signals(
         strategy_manager = strategy_manager or live_strategy_manager
 
     max_spread_points = (
-        float(getattr(settings, "max_spread_points", 350.0))
+        float(getattr(settings, "max_spread_points", 35.0))
         if max_spread_points is None else float(max_spread_points)
+    )
+    max_spread_pips = (
+        float(getattr(settings, "max_spread_pips", 3.5))
+        if max_spread_pips is None else float(max_spread_pips)
     )
     atr_sl_multiplier = (
         float(getattr(settings, "atr_sl_multiplier", 1.5))
@@ -215,7 +225,7 @@ def build_consensus_signals(
         float(getattr(settings, "reward_risk", 2.0))
         if reward_risk is None else float(reward_risk)
     )
-    if spread_price < 0 or atr_sl_multiplier <= 0 or reward_risk <= 0 or max_spread_points < 0:
+    if spread_price < 0 or atr_sl_multiplier <= 0 or reward_risk <= 0 or max_spread_points < 0 or not math.isfinite(max_spread_pips) or max_spread_pips <= 0:
         raise ValueError("invalid spread or stop configuration")
 
     m5 = validate_closed_bars(m5_rows, "M5")
@@ -252,7 +262,8 @@ def build_consensus_signals(
             symbol, current, candles_m5, candles_m15, candles_h1,
             point=point, max_spread_points=max_spread_points,
             broker_key=broker_key, server_key=server_key, feed_key=feed_key,
-            spread_fallback_price=spread_price,
+            spread_fallback_price=spread_price, digits=digits,
+            max_spread_pips=max_spread_pips,
         )
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
@@ -404,7 +415,10 @@ async def run_symbol_historical_report(
     strategy_matrix = build_consensus_signals(
         rows["M5"], rows["M15"], rows["H1"], symbol,
         float(costs["spread_price"]), point=float(specs["point"]), feed_key=feed_key,
-        broker_key=broker_key, server_key=server_key, return_strategy_signals=True,
+        broker_key=broker_key, server_key=server_key,
+        digits=int(specs.get("digits") or 0),
+        max_spread_pips=float(live_settings.max_spread_pips),
+        return_strategy_signals=True,
     )
     bars = _as_candles(m5)
     # Exactly one regime-selected alpha may enter the symbol-level portfolio.

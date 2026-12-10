@@ -73,8 +73,10 @@ class TradingConfig:
     atr_sl_multiplier: float = _float("ATR_SL_MULTIPLIER", 1.5)
     reward_risk: float = _float("REWARD_RISK", 2.0)
 
-    # Keep the existing spread ceiling until XAUUSD broker-point semantics are verified.
-    max_spread_points: float = _float("MAX_SPREAD_POINTS", 350.0)
+    # FX spread ceiling is normalized by pip, independent of 4/5-digit broker quotes.
+    max_spread_pips: float = _float("MAX_SPREAD_PIPS", 3.5)
+    # Legacy point-unit fallback for older integrations; new live/replay paths use pips.
+    max_spread_points: float = _float("MAX_SPREAD_POINTS", 35.0)
 
     # Golden Setup
     golden_ema_period: int = _int("GOLDEN_EMA_PERIOD", 200)

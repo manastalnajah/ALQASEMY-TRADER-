@@ -26,7 +26,8 @@ def test_ea_v155_local_risk_limits_are_not_looser_than_backend_defaults():
     assert _input_value(ea, "MaxDailyLossPct") <= 3.0
     assert _input_value(ea, "MaxDrawdownPct") <= 10.0
     assert _input_value(ea, "MinMarginLevelPct") >= 300.0
-    assert _input_value(ea, "MaxSpreadPoints") <= 350.0
+    assert _input_value(ea, "MaxSpreadPips") <= 3.5
+    assert _input_value(ea, "MaxDeviationPips") <= 2.0
     assert "risk_per_trade_pct: float = _float(\"RISK_PER_TRADE_PCT\", 0.5)" in config
     assert "max_daily_loss_pct: float = _float(\"MAX_DAILY_LOSS_PCT\", 3.0)" in config
 

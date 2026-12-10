@@ -333,3 +333,32 @@ def test_regime_classifier_identifies_non_finite_close_series_without_compressin
     assert result.regime is Regime.UNKNOWN
     assert result.reason == "invalid_or_incomplete_price_series:h1_close"
 
+
+
+def test_spread_gate_is_normalized_for_four_and_five_digit_brokers():
+    from app.services.regime_strategy_engine import _spread_is_acceptable
+
+    four_digit = {
+        "point": 0.0001, "spread_points": 3, "spread_pips": 3.0,
+        "max_spread_pips": 3.5,
+    }
+    five_digit = {
+        "point": 0.00001, "spread_points": 30, "spread_pips": 3.0,
+        "max_spread_pips": 3.5,
+    }
+    assert _spread_is_acceptable(four_digit) is True
+    assert _spread_is_acceptable(five_digit) is True
+
+    five_digit["spread_pips"] = 4.0
+    assert _spread_is_acceptable(five_digit) is False
+
+
+def test_invalid_normalized_spread_contract_fails_closed():
+    from app.services.regime_strategy_engine import _spread_is_acceptable
+
+    market = {
+        "point": 0.00001, "spread_points": 10,
+        "spread_pips": None, "max_spread_pips": float("nan"),
+        "max_spread_points": 350,
+    }
+    assert _spread_is_acceptable(market) is False

@@ -19,6 +19,7 @@ from app.services.signal_decision import evaluate_signal_decision
 from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.services.contract_risk import calculate_volume_by_risk, build_atr_protection
 from app.services.strategy_research_registry import load_live_strategy_promotion
+from app.services.market_pricing import spread_points_to_pips
 
 quant_analyzer = QuantAnalyzer()
 msce = MarketStructureEngine(quant_analyzer)
@@ -203,7 +204,21 @@ async def evaluate_and_execute_strategy(
 
         market_data["candles_h1"] = candles_h1
         market_data["candles_m15"] = candles_m15
-        market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 350.0))
+        point = _safe_float(market_data.get("point"), 0.0)
+        digits = int(_safe_float(market_data.get("digits"), 0.0))
+        raw_spread_points = market_data.get("spread_points")
+        if raw_spread_points is None and point > 0:
+            bid = _safe_float(market_data.get("bid"), 0.0)
+            ask = _safe_float(market_data.get("ask"), 0.0)
+            raw_spread_points = (ask - bid) / point if ask > 0 and bid > 0 else None
+        if point > 0 and raw_spread_points is not None:
+            market_data["spread_pips"] = spread_points_to_pips(
+                raw_spread_points, point, digits, symbol
+            )
+        else:
+            market_data["spread_pips"] = None
+        market_data["max_spread_pips"] = float(getattr(config, "max_spread_pips", 3.5))
+        market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 35.0))
         snapshot_id = f"{broker_key}|{server_key}|{feed_key}|{symbol}|{timeframe}|{candle_time}"
 
         # Shared fail-closed gate is also used by historical diagnostic replay.

@@ -140,6 +140,33 @@ def _finite(value: Any) -> float | None:
         return None
 
 
+def _spread_is_acceptable(market: Mapping[str, Any]) -> bool:
+    point = _finite(market.get("point"))
+    if point is None or point <= 0:
+        return False
+    spread_pips = _finite(market.get("spread_pips"))
+    max_spread_pips = _finite(market.get("max_spread_pips"))
+    if "max_spread_pips" in market:
+        spread_pips = _finite(market.get("spread_pips"))
+        max_spread_pips = _finite(market.get("max_spread_pips"))
+        # Presence of the normalized contract makes it authoritative. Invalid
+        # or missing pips must fail closed rather than falling back to raw points.
+        return (
+            spread_pips is not None and max_spread_pips is not None
+            and spread_pips >= 0 and max_spread_pips > 0
+            and spread_pips <= max_spread_pips
+        )
+    # Compatibility fallback only; production live and historical paths always
+    # populate normalized pips so 4/5-digit broker formats cannot change the gate.
+    spread_points = _finite(market.get("spread_points"))
+    max_spread_points = _finite(market.get("max_spread_points"))
+    return (
+        spread_points is not None and max_spread_points is not None
+        and spread_points >= 0 and max_spread_points > 0
+        and spread_points <= max_spread_points
+    )
+
+
 def _series(candles: Sequence[Mapping[str, Any]], key: str) -> list[float]:
     values = [_finite(c.get(key)) for c in candles]
     # Never compress a malformed series: doing so would fabricate adjacency.
@@ -420,8 +447,7 @@ class TrendFollowingStrategy:
 
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
-        max_spread = _finite(market.get("max_spread_points")) or 0.0
-        if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
+        if point <= 0 or not _spread_is_acceptable(market):
             return None
 
         last = m5[-1]
@@ -555,8 +581,7 @@ class MeanReversionStrategy:
             return None
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
-        max_spread = _finite(market.get("max_spread_points")) or 0.0
-        if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread:
+        if point <= 0 or not _spread_is_acceptable(market):
             return None
 
         bullish_rejection = _has_rejection_candle(open_, high, low, close, "BUY")
@@ -608,9 +633,8 @@ class OpeningRangeBreakoutStrategy:
             return None
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
-        max_spread = _finite(market.get("max_spread_points")) or 0.0
         atr = _atr(m5)
-        if point <= 0 or spread < 0 or max_spread <= 0 or spread > max_spread or not atr:
+        if point <= 0 or not _spread_is_acceptable(market) or not atr:
             return None
         stamp = _parse_timestamp(m5[-1].get("open_time"))
         if stamp is None:
@@ -677,10 +701,9 @@ class PreviousSessionFloorFadeStrategy:
             return None
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
-        max_spread = _finite(market.get("max_spread_points")) or 0.0
         atr = _atr(m5)
         stamp = _parse_timestamp(m5[-1].get("open_time"))
-        if point <= 0 or not atr or stamp is None or max_spread <= 0 or spread > max_spread:
+        if point <= 0 or not atr or stamp is None or not _spread_is_acceptable(market):
             return None
         prior_day = stamp.date().toordinal() - 1
         prior = [c for c in m5[:-1] if (ts := _parse_timestamp(c.get("open_time")))
@@ -731,9 +754,8 @@ class LiquiditySweepFadeStrategy:
             return None
         point = _finite(market.get("point")) or 0.0
         spread = _finite(market.get("spread_points")) or 0.0
-        max_spread = _finite(market.get("max_spread_points")) or 0.0
         atr = _atr(m5)
-        if point <= 0 or not atr or max_spread <= 0 or spread < 0 or spread > max_spread:
+        if point <= 0 or not atr or not _spread_is_acceptable(market):
             return None
         prior = m5[-21:-1]
         highs = [_finite(x.get("high")) for x in prior]
