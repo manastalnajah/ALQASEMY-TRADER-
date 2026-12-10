@@ -17,8 +17,10 @@ from app.services.portfolio_construction import construct_account_portfolio
 
 
 def _market_windows(last_m5_time):
-    h1_start = last_m5_time - timedelta(hours=59)
-    m15_start = last_m5_time - timedelta(minutes=885)
+    # Higher-timeframe windows end on candles already closed by the M5
+    # decision candle. Their open times are intentionally earlier than M5.
+    h1_start = last_m5_time - timedelta(hours=60)
+    m15_start = last_m5_time - timedelta(minutes=900)
     m5_start = last_m5_time - timedelta(minutes=295)
 
     def rows(start, count, minutes, step):
@@ -27,6 +29,7 @@ def _market_windows(last_m5_time):
             close = 1.10 + index * step
             result.append({
                 "open_time": (start + timedelta(minutes=index * minutes)).isoformat(),
+                "close_time": (start + timedelta(minutes=(index + 1) * minutes)).isoformat(),
                 "open": close - 0.00005,
                 "high": close + 0.00010,
                 "low": close - 0.00010,
@@ -75,6 +78,26 @@ def test_regime_classifier_requires_complete_identity_and_synchronized_closed_ca
     assert stable.regime is Regime.TRENDING
     assert stable.confidence >= 0.60
     assert stable.classifier_version == MarketRegimeClassifier.VERSION
+
+
+def test_timeframe_sync_uses_completed_close_times_not_higher_timeframe_open_times():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+
+    # H1/M15 opened well before the M5 candle, but both closed before its decision.
+    assert h1[-1]["open_time"] < m5[-1]["open_time"]
+    assert m15[-1]["open_time"] < m5[-1]["open_time"]
+    assessment = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
+    assert assessment.reason != "timeframe_snapshot_mismatch_or_stale"
+
+
+def test_timeframe_sync_rejects_higher_timeframe_candle_not_yet_closed():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+    h1[-1]["close_time"] = (stamp + timedelta(minutes=10)).isoformat()
+    assessment = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
+    assert assessment.regime is Regime.UNKNOWN
+    assert assessment.reason == "timeframe_snapshot_mismatch_or_stale"
 
 
 def test_timeframe_snapshot_mismatch_fails_closed():
