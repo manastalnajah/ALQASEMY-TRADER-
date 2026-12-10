@@ -141,7 +141,7 @@ def test_h1_evidence_accepts_explained_reopening_but_keeps_stale_count():
 
 
 def test_h1_evidence_still_blocks_unexplained_or_invalid_stale_data():
-    from scripts.unified_repair import _h1_freshness_evidence
+    _h1_freshness_evidence = _load_unified_repair_module()._h1_freshness_evidence
 
     summary = {
         "h1_staleness_classification_complete": True,
