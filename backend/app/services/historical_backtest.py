@@ -124,6 +124,13 @@ def resolve_historical_data_source(rows_by_timeframe):
     return source_by_timeframe["M5"]
 
 
+def _effective_backtest_volume_cap(broker_max_volume: float, account_symbol_cap: float) -> float:
+    values = (float(broker_max_volume), float(account_symbol_cap))
+    if not all(math.isfinite(value) and value > 0 for value in values):
+        raise ValueError("broker and account volume caps must be positive and finite")
+    return min(values)
+
+
 def _as_candles(frame):
     base_fields = {"open_time", "close_time", "open", "high", "low", "close", "volume"}
     quote_fields = {
@@ -432,7 +439,10 @@ async def run_symbol_historical_report(
         initial_balance=initial_balance, risk_pct=risk_pct,
         tick_size=float(specs["tick_size"]), tick_value=float(specs.get("tick_value_loss") or specs["tick_value"]),
         volume_min=float(specs["volume_min"]), volume_max=float(specs["volume_max"]),
-        volume_step=float(specs["volume_step"]), max_volume=float(specs["volume_max"]),
+        volume_step=float(specs["volume_step"]),
+        max_volume=_effective_backtest_volume_cap(
+            float(specs["volume_max"]), float(live_settings.max_symbol_exposure_lots)
+        ),
         spread=float(costs["spread_price"]), slippage=float(costs["slippage_price"]),
         commission_per_lot_round_turn=float(specs["commission_per_lot"]),
         daily_loss_limit_pct=daily_loss_limit_pct,
@@ -447,7 +457,7 @@ async def run_symbol_historical_report(
         server_timezone=str(specs.get("server_timezone") or ""),
         margin_per_lot=float(specs.get("margin_per_lot") or 0.0),
         margin_known=bool(specs.get("margin_known")),
-        min_margin_level_pct=100.0,
+        min_margin_level_pct=float(live_settings.min_margin_level_pct),
         profit_currency=str(specs.get("profit_currency") or ""),
         margin_currency=str(specs.get("margin_currency") or ""),
         swap_long=float(specs.get("swap_long") or 0),

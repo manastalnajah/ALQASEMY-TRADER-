@@ -116,7 +116,7 @@ input double MaxDrawdownPct          = 10.00;
 input double MinMarginLevelPct       = 300.0;
 input double MaxSpreadPips          = 3.5;
 input double MaxGoldVolume           = 0.05;
-input bool   UseManualRiskFallback   = true;
+input bool   UseManualRiskFallback   = false; // Fail closed if broker profit calculation is unavailable.
 
 //====================================================================
 // INPUTS — LOGGING
@@ -1037,7 +1037,8 @@ void ResetDailyRiskState(bool force)
    {
       GlobalVariableSet(GVDailyKey(),   (double)TimeGMT());
       GlobalVariableSet(GVDailyStart(), equity);
-      GlobalVariableSet(GVHighWater(),  equity);
+      if(!GlobalVariableCheck(GVHighWater()))
+         GlobalVariableSet(GVHighWater(), equity);
       return;
    }
 
@@ -1051,7 +1052,7 @@ void ResetDailyRiskState(bool force)
    {
       GlobalVariableSet(GVDailyKey(),   (double)now_stamp);
       GlobalVariableSet(GVDailyStart(), equity);
-      GlobalVariableSet(GVHighWater(),  equity);
+      // Preserve all-time drawdown high-water across UTC day changes.
    }
 }
 

@@ -17,4 +17,5 @@ def test_backend_command_ttl_matches_ea_history_lookup_window():
     config = (root / "app" / "config.py").read_text(encoding="utf-8")
     ea = (root / "ALQASEMY_TRADER_EA_v15.5.0.mq5").read_text(encoding="utf-8")
     assert "max_command_age_minutes: int = 60" in config
-    assert "MaxCommandAgeSeconds = 3600" in ea
+    command_age_line = next(line for line in ea.splitlines() if "MaxCommandAgeSeconds" in line)
+    assert "3600" in command_age_line
