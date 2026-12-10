@@ -475,13 +475,14 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                         )
                         if not levels_valid:
                             entry_gap_invalidations += 1
-                            previous_utc = bar_utc if bar_utc is not None else previous_utc
-                            continue
-                        stop_distance = abs(entry - stop_price)
+                            stop_price = entry
+                            target_price = entry
+                        else:
+                            stop_distance = abs(entry - stop_price)
                     else:
                         stop_price = entry - stop_distance if direction == "BUY" else entry + stop_distance
                         target_price = entry + target_distance if direction == "BUY" else entry - target_distance
-                    volume = _volume(equity, stop_distance, c)
+                    volume = _volume(equity, stop_distance, c) if stop_price != entry else 0.0
                     required_margin = c.margin_per_lot * volume if c.margin_known else 0.0
                     margin_ok = True
                     total_margin = margin_used + required_margin
