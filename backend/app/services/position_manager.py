@@ -20,6 +20,7 @@
 # ============================================================
 
 import logging
+import math
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -350,6 +351,7 @@ class SmartPositionManager:
             account_id=position.account_id,
             current_profit=profit,
             current_price=max_favorable,
+            position_type=side,
         )
 
         if state is None:
@@ -517,13 +519,20 @@ class SmartPositionManager:
     ) -> Optional[float]:
         """Calculate ATR from closed bars belonging to this exact broker feed."""
         result = await self.db.execute(text("""
-            SELECT high, low, close FROM candles
+            SELECT open_time, high, low, close FROM candles
             WHERE feed_key=:feed_key AND symbol_name=:symbol
               AND timeframe=:timeframe AND is_closed=true
             ORDER BY open_time DESC LIMIT :limit
-        """), {"feed_key":feed_key,"symbol":symbol,"timeframe":timeframe,"limit":period+1})
+        """), {
+            "feed_key": feed_key, "symbol": symbol, "timeframe": timeframe,
+            "limit": period * 3 + 1,
+        })
         bars = list(result.mappings().all())
         bars.reverse()
+        if not bars or not self._atr_data_is_fresh(
+            bars[-1].get("open_time"), timeframe, datetime.now(timezone.utc)
+        ):
+            return None
         return self._calculate_atr_distance(bars, period)
 
     def _check_giveback(
@@ -815,8 +824,28 @@ class SmartPositionManager:
         return entry + distance if side == "BUY" else entry - distance
 
     @staticmethod
+    def _atr_data_is_fresh(latest_open_time, timeframe: str, now: datetime) -> bool:
+        """Require the latest closed ATR bar to be recent for its timeframe."""
+        minutes = {
+            "M1": 1, "M5": 5, "M15": 15, "M30": 30,
+            "H1": 60, "H4": 240, "D1": 1440,
+        }.get(str(timeframe or "").upper())
+        if minutes is None or not isinstance(latest_open_time, datetime):
+            return False
+        if latest_open_time.tzinfo is None or latest_open_time.utcoffset() is None:
+            latest_open_time = latest_open_time.replace(tzinfo=timezone.utc)
+        else:
+            latest_open_time = latest_open_time.astimezone(timezone.utc)
+        if now.tzinfo is None or now.utcoffset() is None:
+            now = now.replace(tzinfo=timezone.utc)
+        else:
+            now = now.astimezone(timezone.utc)
+        latest_close_time = latest_open_time + timedelta(minutes=minutes)
+        return latest_close_time >= now - timedelta(minutes=minutes * 2)
+
+    @staticmethod
     def _calculate_atr_distance(bars: list, period: int) -> Optional[float]:
-        """Simple ATR in price units from chronologically ordered closed bars."""
+        """Wilder ATR in price units from chronologically ordered closed bars."""
         if period <= 0 or len(bars) < period + 1:
             return None
         true_ranges = []
@@ -827,8 +856,10 @@ class SmartPositionManager:
             previous_close = close
         if len(true_ranges) < period:
             return None
-        value = sum(true_ranges[-period:]) / period
-        return value if value > 0 else None
+        value = sum(true_ranges[:period]) / period
+        for true_range in true_ranges[period:]:
+            value = ((period - 1) * value + true_range) / period
+        return value if value > 0 and math.isfinite(value) else None
 
     @staticmethod
     def _most_protective(
