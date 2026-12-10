@@ -1,9 +1,15 @@
-import sys
+import importlib.util
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
 import pytest
+
+
+def _load_unified_repair_module():
+    script = Path(__file__).resolve().parents[2] / "scripts" / "unified_repair.py"
+    spec = importlib.util.spec_from_file_location("unified_repair_module", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 from scripts.run_unified_repair_validation import validate_diagnostic_summary
 from scripts.diagnose_signal_rejections import _H1FreshnessTracker, _classify_h1_freshness, _h1_atr_input_diagnostics
@@ -119,7 +125,7 @@ def test_broker_profile_readiness_blocks_missing_fields_for_both_symbols(tmp_pat
 
 
 def test_h1_evidence_accepts_explained_reopening_but_keeps_stale_count():
-    from scripts.unified_repair import _h1_freshness_evidence
+    _h1_freshness_evidence = _load_unified_repair_module()._h1_freshness_evidence
 
     summary = {
         "h1_staleness_classification_complete": True,
