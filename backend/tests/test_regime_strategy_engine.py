@@ -274,7 +274,7 @@ def test_rejection_candle_requires_wick_rejection_and_close_near_extreme():
 
 def test_strategy_versions_advance_for_rejection_confirmed_entries():
     specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
-    assert specs["trend_following"].version == "3.0.0"
+    assert specs["trend_following"].version == "3.1.0"
     assert specs["mean_reversion"].version == "2.1.0"
 
 
@@ -362,3 +362,21 @@ def test_invalid_normalized_spread_contract_fails_closed():
         "max_spread_points": 350,
     }
     assert _spread_is_acceptable(market) is False
+
+
+
+def test_regime_classifier_marks_directional_efficiency_collapse_as_transition():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+    # Keep the longer-term EMA separation, but remove recent H1 directional
+    # efficiency: the regime must not keep calling this a healthy trend.
+    anchor = h1[-11]["close"]
+    for index, candle in enumerate(h1[-10:]):
+        candle["open"] = anchor
+        candle["high"] = anchor + 0.00002
+        candle["low"] = anchor - 0.00002
+        candle["close"] = anchor + (0.000001 if index % 2 else -0.000001)
+    result = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
+    assert result.regime is Regime.TRANSITION
+    assert result.reason == "trend_momentum_decay_after_prior_directional_efficiency"
+    assert result.evidence["trend_momentum_decay"] == 1.0
