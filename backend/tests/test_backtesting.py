@@ -175,3 +175,65 @@ def test_swap_modelled_requires_complete_rollover_contract():
         cfg(swap_mode=3, server_timezone="UTC", swap_rollover3days=3),
     )
     assert result.metrics["swap_modelled"] is True
+
+
+def test_floating_loss_marks_equity_and_triggers_daily_and_drawdown_halts():
+    bars = [
+        {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":100.5,"low":98.5,"close":99.5},
+        {"time":"2026-01-01T00:10:00Z","open":99.5,"high":101,"low":99,"close":100},
+        {"time":"2026-01-01T00:15:00Z","open":100,"high":101,"low":99.5,"close":100.5},
+    ]
+    signals = [
+        {"direction":"BUY","stop_distance":2,"target_distance":20},
+        {"direction":"BUY","stop_distance":2,"target_distance":20},
+        None,
+        None,
+    ]
+    result = run_backtest(
+        bars, signals,
+        cfg(
+            risk_pct=2, tick_size=0.01, tick_value=1,
+            volume_min=0.01, volume_max=1, volume_step=0.01, max_volume=1,
+            daily_loss_limit_pct=1, max_drawdown_pct=1,
+        ),
+    )
+    assert result.equity_curve[2]["equity"] == pytest.approx(9950.0)
+    assert result.metrics["daily_loss_halt_days"] == 1
+    assert result.metrics["max_drawdown_halted"] is True
+    assert result.metrics["max_drawdown_pct"] >= 1.5
+    assert len(result.trades) == 1
+    assert result.final_balance > result.initial_balance
+
+
+def test_stop_loss_gap_fills_at_worse_executable_open():
+    bars = [
+        {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-01T00:10:00Z","open":95,"high":97,"low":94,"close":96},
+        {"time":"2026-01-01T00:15:00Z","open":96,"high":97,"low":95,"close":96},
+    ]
+    result = run_backtest(
+        bars,
+        [{"direction":"BUY","stop_distance":2,"target_distance":10},None,None,None],
+        cfg(tick_size=1, tick_value=1, volume_min=0.01, volume_max=1,
+            volume_step=0.01, max_volume=1),
+    )
+    trade = result.trades[0]
+    assert trade["exit_reason"] == "stop_loss"
+    assert trade["sl"] == pytest.approx(98.0)
+    assert trade["exit_price"] == pytest.approx(95.0)
+    assert trade["gross_pnl"] == pytest.approx(-5.0)
+
+
+@pytest.mark.parametrize("override", [
+    {"spread": float("nan")},
+    {"slippage": float("inf")},
+    {"commission_per_lot_round_turn": float("nan")},
+    {"daily_loss_limit_pct": float("nan")},
+    {"max_drawdown_pct": float("inf")},
+])
+def test_non_finite_costs_and_risk_limits_are_rejected(override):
+    bars = make_bars([(100,101,99,100), (100,101,99,100)])
+    with pytest.raises(ValueError):
+        run_backtest(bars, [None,None], cfg(**override))

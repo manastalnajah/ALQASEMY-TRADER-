@@ -54,12 +54,27 @@ def _valid(x):
     return isfinite(float(x)) and float(x) > 0
 
 def _validate(c):
-    if not all(_valid(x) for x in (c.initial_balance,c.risk_pct,c.tick_size,c.tick_value,c.volume_min,c.volume_max,c.volume_step,c.max_volume)):
+    if not all(_valid(x) for x in (
+        c.initial_balance, c.risk_pct, c.tick_size, c.tick_value,
+        c.volume_min, c.volume_max, c.volume_step, c.max_volume,
+    )):
         raise ValueError("risk and contract values must be positive and finite")
-    if c.volume_max < c.volume_min or c.spread < 0 or c.slippage < 0 or c.commission_per_lot_round_turn < 0 or c.max_trades <= 0:
-        raise ValueError("invalid execution configuration")
-    if not (0 < c.daily_loss_limit_pct <= 100) or not (0 < c.max_drawdown_pct <= 100):
-        raise ValueError("daily loss and maximum drawdown limits must be in (0, 100]")
+    costs = (
+        c.spread, c.slippage, c.commission_per_lot_round_turn,
+        c.swap_long, c.swap_short, c.min_margin_level_pct,
+    )
+    if (not all(isfinite(float(value)) for value in costs)
+            or c.volume_max < c.volume_min
+            or min(c.spread, c.slippage, c.commission_per_lot_round_turn) < 0
+            or c.max_trades <= 0):
+        raise ValueError("invalid or non-finite execution configuration")
+    if not (0 < c.risk_pct <= 100):
+        raise ValueError("risk_pct must be in (0, 100]")
+    if (not isfinite(float(c.daily_loss_limit_pct))
+            or not isfinite(float(c.max_drawdown_pct))
+            or not (0 < c.daily_loss_limit_pct <= 100)
+            or not (0 < c.max_drawdown_pct <= 100)):
+        raise ValueError("daily loss and maximum drawdown limits must be finite and in (0, 100]")
     if c.margin_known and (not isfinite(c.margin_per_lot) or c.margin_per_lot <= 0):
         raise ValueError("known margin profile requires positive margin_per_lot")
     if c.min_margin_level_pct < 0:
@@ -69,7 +84,12 @@ def _validate(c):
             raise ValueError("non-zero swap requires supported MT5 swap mode 0 or 3")
         if not c.server_timezone:
             raise ValueError("non-zero swap requires IANA broker server_timezone")
-        if c.swap_mode == 0 and c.point <= 0:
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(c.server_timezone)
+        except Exception as exc:
+            raise ValueError("server_timezone must be a valid IANA timezone") from exc
+        if c.swap_mode == 0 and (not isfinite(c.point) or c.point <= 0):
             raise ValueError("points-based swap requires broker point size")
         if c.swap_mode == 3 and not c.account_currency:
             raise ValueError("deposit-currency swap requires account currency")
@@ -141,11 +161,53 @@ def _metrics(trades, curve, initial, final):
       "return_pct":(final/initial-1)*100}
 
 def _utc_datetime(value):
-    from datetime import datetime
+    from datetime import datetime, timezone
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("backtest candle timestamps must be timezone-aware UTC")
-    return parsed
+    return parsed.astimezone(timezone.utc)
+
+
+def _mark_to_market(pos, bar, config, has_bid_ask, half_spread):
+    """Return close, adverse and favorable liquidation PnL including exit costs."""
+    if has_bid_ask:
+        if pos["direction"] == "BUY":
+            close_price = float(bar["bid_close"])
+            adverse_price = float(bar["bid_low"])
+            favorable_price = float(bar["bid_high"])
+        else:
+            close_price = float(bar["ask_close"])
+            adverse_price = float(bar["ask_high"])
+            favorable_price = float(bar["ask_low"])
+    elif pos["direction"] == "BUY":
+        close_price = float(bar["close"]) - half_spread
+        adverse_price = float(bar["low"]) - half_spread
+        favorable_price = float(bar["high"]) - half_spread
+    else:
+        close_price = float(bar["close"]) + half_spread
+        adverse_price = float(bar["high"]) + half_spread
+        favorable_price = float(bar["low"]) + half_spread
+
+    if pos["direction"] == "BUY":
+        close_price -= config.slippage
+        adverse_price -= config.slippage
+        favorable_price -= config.slippage
+        move = lambda price: price - float(pos["entry"])
+    else:
+        close_price += config.slippage
+        adverse_price += config.slippage
+        favorable_price += config.slippage
+        move = lambda price: float(pos["entry"]) - price
+
+    commission = config.commission_per_lot_round_turn * float(pos["volume"])
+    def liquidation_pnl(price):
+        return move(price) / config.tick_size * config.tick_value * float(pos["volume"]) - commission
+
+    return (
+        liquidation_pnl(close_price),
+        liquidation_pnl(adverse_price),
+        liquidation_pnl(favorable_price),
+    )
 
 def _swap_per_lot(c, direction):
     value = c.swap_long if direction == "BUY" else c.swap_short
@@ -171,28 +233,50 @@ def _rollover_events(previous_utc, current_utc, timezone_name):
 
 def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], config: BacktestConfig|None=None) -> BacktestResult:
     """signals[i] is known after bar i closes; entry occurs at bar i+1 open.
-    Each signal needs direction, stop_distance and target_distance in price units.
+
+    Equity and risk cutoffs are marked to executable bid/ask prices each bar.
+    Intrabar adverse excursions trigger sticky daily-loss and drawdown halts.
     """
-    c=config or BacktestConfig(); _validate(c); has_bid_ask = _bars(bars)
-    if len(signals)!=len(bars): raise ValueError("signals length must equal bars length")
-    equity=c.initial_balance; trades=[]; curve=[{"time":str(bars[0].get("time",0)),"equity":equity}]
-    pos=None; half=c.spread/2
-    day_key=None; day_start_equity=equity; high_water_equity=equity
-    daily_halted=False; max_drawdown_halted=False; daily_halt_days=0
-    margin_used=0.0; max_margin_used=0.0; min_margin_level=float("inf")
+    c = config or BacktestConfig()
+    _validate(c)
+    has_bid_ask = _bars(bars)
+    if len(signals) != len(bars):
+        raise ValueError("signals length must equal bars length")
+
+    equity = c.initial_balance
+    trades = []
+    curve = [{"time": str(bars[0].get("time", 0)), "equity": equity}]
+    pos = None
+    half = c.spread / 2.0
+    day_key = None
+    day_start_equity = equity
+    last_marked_equity = equity
+    high_water_equity = equity
+    daily_halted = False
+    max_drawdown_halted = False
+    daily_halt_days = 0
+    max_observed_drawdown_pct = 0.0
+    margin_used = 0.0
+    max_margin_used = 0.0
+    min_margin_level = float("inf")
     previous_utc = None
-    for i,b in enumerate(bars):
-        stamp=str(b.get("time",i))
+
+    for i, bar in enumerate(bars):
+        stamp = str(bar.get("time", i))
         bar_utc = _utc_datetime(stamp) if ("T" in stamp or stamp.endswith("Z")) else None
         if c.server_timezone and bar_utc is not None:
             from zoneinfo import ZoneInfo
             current_day = bar_utc.astimezone(ZoneInfo(c.server_timezone)).date().isoformat()
         else:
-            current_day = stamp[:10] if len(stamp) >= 10 and stamp[4:5] == "-" else "UNKNOWN"
+            current_day = bar_utc.date().isoformat() if bar_utc is not None else (
+                stamp[:10] if len(stamp) >= 10 and stamp[4:5] == "-" else "UNKNOWN"
+            )
+
         if current_day != day_key:
-            day_key=current_day
-            day_start_equity=equity
-            daily_halted=False
+            day_key = current_day
+            day_start_equity = last_marked_equity
+            daily_halted = False
+
         if pos is not None and bar_utc is not None and previous_utc is not None and c.swap_mode is not None:
             if c.swap_long != 0 or c.swap_short != 0:
                 for rollover_day in _rollover_events(previous_utc, bar_utc, c.server_timezone):
@@ -200,117 +284,213 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                     charge = _swap_per_lot(c, pos["direction"]) * pos["volume"] * multiplier
                     pos["swap"] = pos.get("swap", 0.0) + charge
                     equity += charge
-        if pos is not None:
+
+        # A signal created at bar i enters at bar i+1 open. Do not manage or
+        # mark it against the signal bar that preceded its actual entry.
+        if pos is not None and i >= int(pos["entry_bar_index"]):
             if has_bid_ask:
-                if pos["direction"]=="BUY":
-                    stop=float(b["bid_low"]) <= pos["sl"]; target=float(b["bid_high"]) >= pos["tp"]
+                if pos["direction"] == "BUY":
+                    stop = float(bar["bid_low"]) <= pos["sl"]
+                    target = float(bar["bid_high"]) >= pos["tp"]
                 else:
-                    stop=float(b["ask_high"]) >= pos["sl"]; target=float(b["ask_low"]) <= pos["tp"]
-            elif pos["direction"]=="BUY":
-                stop=float(b["low"])-half <= pos["sl"]; target=float(b["high"])-half >= pos["tp"]
+                    stop = float(bar["ask_high"]) >= pos["sl"]
+                    target = float(bar["ask_low"]) <= pos["tp"]
+            elif pos["direction"] == "BUY":
+                stop = float(bar["low"]) - half <= pos["sl"]
+                target = float(bar["high"]) - half >= pos["tp"]
             else:
-                stop=float(b["high"])+half >= pos["sl"]; target=float(b["low"])+half <= pos["tp"]
-            reason=level=None
-            if stop: reason,level="stop_loss",pos["sl"]
-            elif target: reason,level="take_profit",pos["tp"]
-            elif i==len(bars)-1: reason,level="end_of_data",float(b["close"])
+                stop = float(bar["high"]) + half >= pos["sl"]
+                target = float(bar["low"]) + half <= pos["tp"]
+
+            reason = level = None
+            if stop:
+                reason, level = "stop_loss", pos["sl"]
+            elif target:
+                reason, level = "take_profit", pos["tp"]
+            elif i == len(bars) - 1:
+                reason, level = "end_of_data", float(bar["close"])
+
             if reason:
-                side=pos["direction"]
+                side = pos["direction"]
                 if reason == "end_of_data":
                     if has_bid_ask:
-                        fill=float(b["bid_close"])-c.slippage if side=="BUY" else float(b["ask_close"])+c.slippage
+                        fill = (
+                            float(bar["bid_close"]) - c.slippage
+                            if side == "BUY"
+                            else float(bar["ask_close"]) + c.slippage
+                        )
                     else:
-                        fill=level-half-c.slippage if side=="BUY" else level+half+c.slippage
-                else:
-                    # Quote-side OHLC already includes spread; never charge it twice.
-                    fill=level-c.slippage if side=="BUY" else level+c.slippage
-                move=fill-pos["entry"] if side=="BUY" else pos["entry"]-fill
-                gross=move/c.tick_size*c.tick_value*pos["volume"]
-                commission=c.commission_per_lot_round_turn*pos["volume"]
-                swap=float(pos.get("swap", 0.0))
-                net=gross-commission+swap
-                # Swap was posted to equity on each rollover; do not post it twice at close.
-                equity+=gross-commission
-                trades.append({**pos,"exit_time":stamp,"exit_price":fill,"exit_reason":reason,
-                  "gross_pnl":gross,"commission":commission,"swap":swap,"net_pnl":net,"equity_after":equity})
-                margin_used=max(0.0, margin_used-float(pos.get("margin_used", 0.0)))
-                high_water_equity=max(high_water_equity,equity)
-                daily_loss_pct=max(0.0, (day_start_equity-equity)/day_start_equity*100.0) if day_start_equity > 0 else 100.0
-                drawdown_pct=max(0.0, (high_water_equity-equity)/high_water_equity*100.0) if high_water_equity > 0 else 100.0
-                if daily_loss_pct >= c.daily_loss_limit_pct and not daily_halted:
-                    daily_halted=True
-                    daily_halt_days+=1
-                if drawdown_pct >= c.max_drawdown_pct:
-                    max_drawdown_halted=True
-                pos=None
-        if (pos is None and not daily_halted and not max_drawdown_halted
-                and i<len(bars)-1 and signals[i] is not None and len(trades)<c.max_trades):
-            s=signals[i]; direction=str(s.get("direction","")).upper()
-            if direction in ("BUY","SELL"):
-                sd=float(s.get("stop_distance",0)); td=float(s.get("target_distance",0))
-                if _valid(sd) and _valid(td):
-                    nb=bars[i+1]
+                        fill = (
+                            float(bar["close"]) - half - c.slippage
+                            if side == "BUY"
+                            else float(bar["close"]) + half + c.slippage
+                        )
+                elif reason == "stop_loss":
+                    # A stop crossed by an opening gap fills at the worse open,
+                    # not at the stale stop level.
                     if has_bid_ask:
-                        entry=float(nb["ask_open"])+c.slippage if direction=="BUY" else float(nb["bid_open"])-c.slippage
+                        executable_open = float(bar["bid_open"] if side == "BUY" else bar["ask_open"])
                     else:
-                        mid=float(nb["open"])
-                        entry=mid+half+c.slippage if direction=="BUY" else mid-half-c.slippage
-                    sl=entry-sd if direction=="BUY" else entry+sd
-                    tp=entry+td if direction=="BUY" else entry-td
-                    vol=_volume(equity,sd,c)
-                    required_margin = c.margin_per_lot * vol if c.margin_known else 0.0
+                        executable_open = float(bar["open"]) - half if side == "BUY" else float(bar["open"]) + half
+                    if (side == "BUY" and executable_open <= pos["sl"]):
+                        fill = executable_open - c.slippage
+                    elif (side == "SELL" and executable_open >= pos["sl"]):
+                        fill = executable_open + c.slippage
+                    else:
+                        fill = level - c.slippage if side == "BUY" else level + c.slippage
+                else:
+                    # BID/ASK OHLC already includes spread; never charge it twice.
+                    fill = level - c.slippage if side == "BUY" else level + c.slippage
+
+                move = fill - pos["entry"] if side == "BUY" else pos["entry"] - fill
+                gross = move / c.tick_size * c.tick_value * pos["volume"]
+                commission = c.commission_per_lot_round_turn * pos["volume"]
+                swap = float(pos.get("swap", 0.0))
+                net = gross - commission + swap
+                # Swap was posted to equity on each rollover; do not post twice.
+                equity += gross - commission
+                trades.append({
+                    **pos, "exit_time": stamp, "exit_price": fill,
+                    "exit_reason": reason, "gross_pnl": gross,
+                    "commission": commission, "swap": swap,
+                    "net_pnl": net, "equity_after": equity,
+                })
+                margin_used = max(0.0, margin_used - float(pos.get("margin_used", 0.0)))
+                pos = None
+
+        # Mark the account at executable close and at the adverse/favorable
+        # intrabar extremes. The adverse mark drives capital-protection halts;
+        # the favorable mark updates the peak used for drawdown measurement.
+        if pos is not None and i >= int(pos["entry_bar_index"]):
+            close_pnl, adverse_pnl, favorable_pnl = _mark_to_market(
+                pos, bar, c, has_bid_ask, half
+            )
+            close_marked_equity = equity + close_pnl
+            adverse_equity = equity + adverse_pnl
+            favorable_equity = equity + favorable_pnl
+        else:
+            close_marked_equity = adverse_equity = favorable_equity = equity
+
+        high_water_equity = max(high_water_equity, close_marked_equity, favorable_equity)
+        daily_loss_pct = (
+            max(0.0, (day_start_equity - adverse_equity) / day_start_equity * 100.0)
+            if day_start_equity > 0 else 100.0
+        )
+        drawdown_pct = (
+            max(0.0, (high_water_equity - adverse_equity) / high_water_equity * 100.0)
+            if high_water_equity > 0 else 100.0
+        )
+        max_observed_drawdown_pct = max(max_observed_drawdown_pct, drawdown_pct)
+
+        if daily_loss_pct >= c.daily_loss_limit_pct and not daily_halted:
+            daily_halted = True
+            daily_halt_days += 1
+        if drawdown_pct >= c.max_drawdown_pct:
+            max_drawdown_halted = True
+
+        if (pos is None and not daily_halted and not max_drawdown_halted
+                and i < len(bars) - 1 and signals[i] is not None
+                and len(trades) < c.max_trades):
+            signal = signals[i]
+            direction = str(signal.get("direction", "")).upper()
+            if direction in ("BUY", "SELL"):
+                try:
+                    stop_distance = float(signal.get("stop_distance", 0))
+                    target_distance = float(signal.get("target_distance", 0))
+                except (TypeError, ValueError, OverflowError):
+                    stop_distance = target_distance = 0.0
+                if (isfinite(stop_distance) and isfinite(target_distance)
+                        and stop_distance > 0 and target_distance > 0):
+                    next_bar = bars[i + 1]
+                    if has_bid_ask:
+                        entry = (
+                            float(next_bar["ask_open"]) + c.slippage
+                            if direction == "BUY"
+                            else float(next_bar["bid_open"]) - c.slippage
+                        )
+                    else:
+                        mid = float(next_bar["open"])
+                        entry = (
+                            mid + half + c.slippage
+                            if direction == "BUY"
+                            else mid - half - c.slippage
+                        )
+                    stop_price = entry - stop_distance if direction == "BUY" else entry + stop_distance
+                    target_price = entry + target_distance if direction == "BUY" else entry - target_distance
+                    volume = _volume(equity, stop_distance, c)
+                    required_margin = c.margin_per_lot * volume if c.margin_known else 0.0
                     margin_ok = True
-                    if c.margin_known and c.min_margin_level_pct > 0 and required_margin > 0:
-                        margin_level = equity / required_margin * 100.0
+                    total_margin = margin_used + required_margin
+                    if c.margin_known and c.min_margin_level_pct > 0 and total_margin > 0:
+                        margin_level = equity / total_margin * 100.0
                         min_margin_level = min(min_margin_level, margin_level)
                         margin_ok = margin_level >= c.min_margin_level_pct
-                    if vol>0 and min(entry,sl,tp)>0 and margin_ok:
-                        pos={"direction":direction,"signal_time":stamp,"entry_time":str(nb.get("time",i+1)),
-                             "entry":entry,"sl":sl,"tp":tp,"volume":vol,"swap":0.0,
-                             "margin_used":required_margin,
-                             "strategy_id":str(s.get("strategy_id") or ""),
-                             "strategy_version":str(s.get("strategy_version") or ""),
-                             "candidate_score":s.get("candidate_score"),
-                             "confidence":s.get("confidence"),
-                             "regime":str(s.get("regime") or ""),
-                             "signal_evidence":dict(s.get("evidence") or {})}
+                    if volume > 0 and min(entry, stop_price, target_price) > 0 and margin_ok:
+                        pos = {
+                            "direction": direction,
+                            "signal_time": stamp,
+                            "entry_time": str(next_bar.get("time", i + 1)),
+                            "entry": entry,
+                            "sl": stop_price,
+                            "tp": target_price,
+                            "volume": volume,
+                            "swap": 0.0,
+                            "margin_used": required_margin,
+                            "entry_bar_index": i + 1,
+                            "strategy_id": str(signal.get("strategy_id") or ""),
+                            "strategy_version": str(signal.get("strategy_version") or ""),
+                            "candidate_score": signal.get("candidate_score"),
+                            "confidence": signal.get("confidence"),
+                            "regime": str(signal.get("regime") or ""),
+                            "signal_evidence": dict(signal.get("evidence") or {}),
+                        }
                         margin_used += required_margin
                         max_margin_used = max(max_margin_used, margin_used)
-        curve.append({"time":stamp,"equity":equity})
+
+        curve.append({"time": stamp, "equity": close_marked_equity})
+        last_marked_equity = close_marked_equity
         previous_utc = bar_utc if bar_utc is not None else previous_utc
-    metrics=_metrics(trades,curve,c.initial_balance,equity)
+
+    metrics = _metrics(trades, curve, c.initial_balance, equity)
     metrics.update({
-      "symbol": c.symbol,
-      "broker_key": c.broker_key,
-      "server_key": c.server_key,
-      "feed_key": c.feed_key,
-      "account_id": c.account_id,
-      "account_currency": c.account_currency,
-      "commission_profile_known": c.commission_profile_known,
-      "contract_size": c.contract_size,
-      "profit_currency": c.profit_currency,
-      "margin_currency": c.margin_currency,
-      "swap_long": c.swap_long,
-      "swap_short": c.swap_short,
-      "swap_mode": c.swap_mode,
-      "swap_rollover3days": c.swap_rollover3days,
-      "server_timezone": c.server_timezone,
-      # Zero swap values do not prove financing is modelled. Require the broker's
-      # mode, timezone and triple-rollover day to be explicitly available.
-      "swap_modelled": bool(
-          c.swap_mode in (0, 3) and c.server_timezone and c.swap_rollover3days is not None
-      ),
-      "margin_known": c.margin_known,
-      "margin_per_lot": c.margin_per_lot if c.margin_known else None,
-      "max_margin_used": max_margin_used,
-      "minimum_observed_margin_level_pct": None if min_margin_level == float("inf") else min_margin_level,
-      "daily_loss_halt_days": daily_halt_days,
-      "max_drawdown_halted": max_drawdown_halted,
-      "daily_loss_limit_pct": c.daily_loss_limit_pct,
-      "max_drawdown_limit_pct": c.max_drawdown_pct,
+        "symbol": c.symbol,
+        "broker_key": c.broker_key,
+        "server_key": c.server_key,
+        "feed_key": c.feed_key,
+        "account_id": c.account_id,
+        "account_currency": c.account_currency,
+        "commission_profile_known": c.commission_profile_known,
+        "contract_size": c.contract_size,
+        "profit_currency": c.profit_currency,
+        "margin_currency": c.margin_currency,
+        "swap_long": c.swap_long,
+        "swap_short": c.swap_short,
+        "swap_mode": c.swap_mode,
+        "swap_rollover3days": c.swap_rollover3days,
+        "server_timezone": c.server_timezone,
+        "swap_modelled": bool(
+            c.swap_mode in (0, 3) and c.server_timezone and c.swap_rollover3days is not None
+        ),
+        "margin_known": c.margin_known,
+        "margin_per_lot": c.margin_per_lot if c.margin_known else None,
+        "max_margin_used": max_margin_used,
+        "minimum_observed_margin_level_pct": None if min_margin_level == float("inf") else min_margin_level,
+        "daily_loss_halt_days": daily_halt_days,
+        "max_drawdown_halted": max_drawdown_halted,
+        "daily_loss_limit_pct": c.daily_loss_limit_pct,
+        "max_drawdown_limit_pct": c.max_drawdown_pct,
+        "equity_curve_includes_unrealized_pnl": True,
+        "daily_loss_cutoff_uses_intrabar_adverse_equity": True,
+        "max_drawdown_intrabar_pct": max_observed_drawdown_pct,
     })
-    return BacktestResult(c.initial_balance,equity,equity-c.initial_balance,
-      (equity/c.initial_balance-1)*100,tuple(trades),tuple(curve),metrics)
+    metrics["max_drawdown_pct"] = max(
+        float(metrics.get("max_drawdown_pct") or 0.0), max_observed_drawdown_pct
+    )
+    return BacktestResult(
+        c.initial_balance, equity, equity - c.initial_balance,
+        (equity / c.initial_balance - 1.0) * 100.0,
+        tuple(trades), tuple(curve), metrics,
+    )
 
 def walk_forward_splits(length: int, train_size: int, test_size: int, step: int|None=None) -> tuple[dict,...]:
     """Build expanding chronological train/test folds with no overlap."""

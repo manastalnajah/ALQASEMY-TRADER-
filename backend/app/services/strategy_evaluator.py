@@ -99,9 +99,9 @@ async def evaluate_and_execute_strategy(
     if not symbol or not candle_key or not feed_key or not broker_key or not server_key:
         return {"status":"ignored","decision":"HOLD","message":"Missing account/feed/broker identity"}
 
-    current_utc_hour = datetime.now(timezone.utc).hour
-    if not (7 <= current_utc_hour <= 21):
-        return {"status": "ignored", "decision": "HOLD"}
+    # Do not gate live signals using the machine's wall clock. The same
+    # closed-candle decision path is used by historical replay; spread,
+    # freshness and market-regime controls decide whether the market is tradable.
 
     # ==================================================
     # 🚀 جلب البيانات المؤسسية (Data Integrity Check)
