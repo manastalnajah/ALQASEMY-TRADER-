@@ -158,14 +158,31 @@ def _parse_timestamp(value: Any) -> datetime | None:
 
 def _timeframes_synchronized(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
                               m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> bool:
-    t1 = _parse_timestamp(h1[-1].get("open_time")) if h1 else None
-    t15 = _parse_timestamp(m15[-1].get("open_time")) if m15 else None
-    t5 = _parse_timestamp(m5[-1].get("open_time")) if m5 else None
+    """Validate higher-timeframe availability at the M5 decision close.
+
+    identity.candle_time remains the M5 open timestamp for stable identity;
+    higher-timeframe availability is determined from completed close_time values.
+    """
+    t5_open = _parse_timestamp(m5[-1].get("open_time")) if m5 else None
     requested = _parse_timestamp(identity.candle_time)
-    if None in (t1, t15, t5, requested) or t5 != requested:
+    if t5_open is None or requested is None or t5_open != requested:
         return False
-    age_h1 = (t5 - t1).total_seconds()
-    age_m15 = (t5 - t15).total_seconds()
+
+    def closed_at(candle: Mapping[str, Any], minutes: int) -> datetime | None:
+        opened = _parse_timestamp(candle.get("open_time"))
+        if opened is None:
+            return None
+        explicit_close = _parse_timestamp(candle.get("close_time"))
+        from datetime import timedelta
+        return explicit_close or (opened + timedelta(minutes=minutes))
+
+    decision_time = closed_at(m5[-1], 5)
+    h1_close = closed_at(h1[-1], 60) if h1 else None
+    m15_close = closed_at(m15[-1], 15) if m15 else None
+    if None in (decision_time, h1_close, m15_close):
+        return False
+    age_h1 = (decision_time - h1_close).total_seconds()
+    age_m15 = (decision_time - m15_close).total_seconds()
     return 0 <= age_h1 <= 3600 and 0 <= age_m15 <= 900
 
 
