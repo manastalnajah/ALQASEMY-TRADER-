@@ -44,3 +44,30 @@ def test_portfolio_arbitration_is_counted_only_when_candidates_exist():
     assert "h1_atr_input_diagnostic_counts" in names
     run_source = source[source.index("def run_symbol"):source.index("def main")]
     assert '"alpha_candidate_generated"' not in run_source
+
+
+
+def test_h1_atr_diagnostic_is_emitted_for_valid_and_invalid_inputs():
+    import pandas as pd
+    from scripts.diagnose_signal_rejections import _h1_atr_input_diagnostics
+
+    valid = pd.DataFrame([
+        {"high": 1.2 + i * 0.001, "low": 1.1 + i * 0.001, "close": 1.15 + i * 0.001}
+        for i in range(30)
+    ])
+    invalid = pd.DataFrame([
+        {"high": 1.1, "low": 1.1, "close": 1.1}
+        for _ in range(30)
+    ])
+
+    assert _h1_atr_input_diagnostics(valid)["status"] == "VALID"
+    assert _h1_atr_input_diagnostics(invalid)["status"] == "INVALID_OR_INCOMPLETE"
+    assert _h1_atr_input_diagnostics(valid)["atr_value"] > 0
+
+
+def test_diagnostic_summary_exposes_complete_h1_atr_and_stale_counts():
+    source = (Path(__file__).parents[1] / "scripts" / "diagnose_signal_rejections.py").read_text(encoding="utf-8")
+    assert '"h1_atr_status_counts"' in source
+    assert '"h1_atr_diagnostics_complete"' in source
+    assert '"h1_stale_over_60m"' in source
+    assert '"h1_stale_samples"' in source

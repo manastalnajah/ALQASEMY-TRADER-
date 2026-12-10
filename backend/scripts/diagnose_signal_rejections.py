@@ -22,6 +22,7 @@ from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 from app.services.signal_decision import evaluate_signal_decision
+from app.services.regime_strategy_engine import _atr as _calculate_h1_wilder_atr
 from app.strategies.strategy_manager import manager as strategy_manager
 from app.config import config
 
@@ -61,8 +62,8 @@ def _vote_dict(vote) -> dict:
     }
 
 
-def _h1_atr_input_diagnostics(frame: pd.DataFrame) -> dict:
-    """Explain why the classifier's strict H1 ATR input validation failed."""
+def _h1_atr_input_diagnostics(frame: pd.DataFrame, period: int = 14) -> dict:
+    """Report H1 ATR health for every decision, not only ATR-related rejections."""
     fields = ("high", "low", "close")
     missing = {
         field: int(pd.to_numeric(frame[field], errors="coerce").isna().sum())
@@ -80,7 +81,22 @@ def _h1_atr_input_diagnostics(frame: pd.DataFrame) -> dict:
         (numeric["high"].isna() | numeric["low"].isna() | numeric["close"].isna()
          | (numeric["high"] < numeric["low"])).sum()
     )
+    try:
+        atr_value = _calculate_h1_wilder_atr(frame.to_dict("records"), period)
+    except (TypeError, ValueError, ArithmeticError, OverflowError):
+        atr_value = None
+    atr_valid = atr_value is not None and np.isfinite(float(atr_value)) and float(atr_value) > 0
+    if atr_valid:
+        status = "VALID"
+    elif len(frame) < period + 1:
+        status = "INSUFFICIENT_BARS"
+    else:
+        status = "INVALID_OR_INCOMPLETE"
     return {
+        "status": status,
+        "atr_valid": bool(atr_valid),
+        "atr_period": int(period),
+        "atr_value": float(atr_value) if atr_valid else None,
         "bars": int(len(frame)),
         "missing_or_nonfinite_ohlc": missing,
         "invalid_high_below_low_rows": invalid_range,
@@ -133,6 +149,10 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     regime_counts = Counter()
     regime_reason_counts = Counter()
     h1_atr_input_diagnostic_counts = Counter()
+    h1_atr_status_counts = Counter()
+    h1_stale_over_60m = 0
+    h1_age_values = []
+    h1_stale_samples = []
     decision_stage_counts = Counter()
     # Count only decisions rejected by the shared consensus/selection gate.
     # Final approval and post-consensus ATR vetoes are reported separately.
@@ -147,6 +167,25 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         )
         candle_time = current["open_time"].isoformat()
         record = {"symbol": symbol, "candle_time": candle_time, "decision_time": decision_time.isoformat()}
+        h1_age_minutes = _minutes_between(decision_time, closed_h1.iloc[-1]["close_time"]) if len(closed_h1) else None
+        h1_atr_details = _h1_atr_input_diagnostics(closed_h1)
+        h1_atr_status_counts[h1_atr_details["status"]] += 1
+        if h1_age_minutes is not None:
+            h1_age_values.append(h1_age_minutes)
+            if h1_age_minutes > 60.0:
+                h1_stale_over_60m += 1
+                if len(h1_stale_samples) < 20:
+                    h1_stale_samples.append({
+                        "candle_time": candle_time,
+                        "decision_time": decision_time.isoformat(),
+                        "last_h1_close_time": h1_atr_details["last_h1_close_time"],
+                        "age_minutes": round(h1_age_minutes, 3),
+                    })
+        record.update({
+            "h1_age_minutes_at_decision": h1_age_minutes,
+            "h1_atr_status": h1_atr_details["status"],
+            "h1_atr_input_diagnostics": h1_atr_details,
+        })
         if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
             missing = []
             if len(window_m5) < 60: missing.append("M5")
@@ -197,13 +236,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             # Arbitration is not meaningful on a candle where no strategy
             # candidate existed; keep these bars in a separate denominator.
             portfolio_no_candidate_bars += 1
-        h1_age_minutes = _minutes_between(decision_time, closed_h1.iloc[-1]["close_time"]) if len(closed_h1) else None
-        h1_atr_details = (
-            _h1_atr_input_diagnostics(closed_h1)
-            if regime_reason == "invalid_or_incomplete_price_series:h1_atr" else None
-        )
-        if h1_atr_details is not None:
+        if h1_atr_details["status"] != "VALID":
             signature = (
+                f"status={h1_atr_details['status']};"
                 f"invalid_rows={h1_atr_details['invalid_ohlc_rows']};"
                 f"missing_high={h1_atr_details['missing_or_nonfinite_ohlc']['high']};"
                 f"missing_low={h1_atr_details['missing_or_nonfinite_ohlc']['low']};"
@@ -300,6 +335,11 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "portfolio_no_candidate_bars": portfolio_no_candidate_bars,
         "portfolio_arbitration_counts": dict(portfolio_arbitration_counts),
         "h1_atr_input_diagnostic_counts": dict(h1_atr_input_diagnostic_counts),
+        "h1_atr_status_counts": dict(h1_atr_status_counts),
+        "h1_atr_diagnostics_complete": sum(h1_atr_status_counts.values()) == total,
+        "h1_stale_over_60m": h1_stale_over_60m,
+        "h1_age_max_minutes": max(h1_age_values) if h1_age_values else None,
+        "h1_stale_samples": h1_stale_samples,
         "strategy_candidate_counts": dict(strategy_candidate_counts),
         "strategy_candidate_eligible_counts": dict(strategy_candidate_eligible_counts),
         "strategy_candidate_selected_counts": dict(strategy_candidate_selected_counts),

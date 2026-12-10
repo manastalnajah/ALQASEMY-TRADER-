@@ -67,3 +67,21 @@ def test_flat_zscore_and_hurst_are_neutral():
     engine = QuantEngine()
     assert engine.calculate_zscore(np.ones(100)) == 0.0
     assert engine.calculate_hurst(np.ones(100)) == 0.5
+
+
+
+def test_quant_engine_regression_helpers_do_not_call_polyfit_or_emit_rank_warnings():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "services" / "quant_engine.py").read_text(encoding="utf-8")
+    assert "np.polyfit" not in source
+    engine = QuantEngine()
+    values = 1.0 + np.arange(200, dtype=float) * 1e-13
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        theta, mu, half_life = engine.calculate_ou_params(values)
+        hurst = engine.calculate_hurst(values)
+    assert np.isfinite(theta)
+    assert np.isfinite(mu)
+    assert (np.isfinite(half_life) or np.isinf(half_life))
+    assert np.isfinite(hurst)

@@ -191,8 +191,12 @@ class SmartPositionManager:
                     account_number=account_number,
                     ea_id=ea_id,
                 )
-                summary["analyzed"] += 1
+                if isinstance(result, str) and result.startswith("blocked:"):
+                    summary["skipped"] += 1
+                    summary["errors"].append(f"ticket={pos.ticket}: {result[8:]}")
+                    continue
 
+                summary["analyzed"] += 1
                 if result == "created":
                     summary["commands_created"] += 1
                 elif result == "skipped":
@@ -240,7 +244,6 @@ class SmartPositionManager:
                    identifier, magic, open_time
             FROM open_positions
             WHERE account_id = :account_id
-              AND symbol IN ('XAUUSD', 'EURUSD', 'GBPUSD')
         """)
         result = await self.db.execute(stmt, {"account_id": account_id})
         rows = result.mappings().all()
@@ -309,11 +312,11 @@ class SmartPositionManager:
                 self.db, symbol, account_id=str(position.account_id),
             )
         except ValueError as exc:
-            logger.warning("Position protection skipped; broker contract unavailable for %s: %s", symbol, exc)
-            return "skipped"
+            logger.error("Position protection blocked; broker contract unavailable for %s: %s", symbol, exc)
+            return f"blocked:CONTRACT_UNAVAILABLE:{exc}"
         if contract_spec.tick_size <= 0 or (contract_spec.tick_value_loss or contract_spec.tick_value) <= 0:
-            logger.warning("Position protection skipped; invalid broker contract for %s", symbol)
-            return "skipped"
+            logger.error("Position protection blocked; invalid broker contract for %s", symbol)
+            return "blocked:INVALID_CONTRACT"
 
         # حساب المخاطرة الأصلية
         initial_risk = self._calculate_initial_risk(

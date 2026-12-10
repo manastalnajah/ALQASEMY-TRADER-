@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import math
-import warnings
-
 import numpy as np
 from statsmodels.tsa.stattools import coint
 

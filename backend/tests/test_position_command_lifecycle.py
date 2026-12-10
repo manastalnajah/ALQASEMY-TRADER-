@@ -33,3 +33,14 @@ def test_unknown_position_command_blocks_new_management_until_reconciled():
     assert "execution_unknown" not in FINAL_STATUSES
     assert "executed" in ALLOWED_TRANSITIONS["execution_unknown"]
     assert "partial" in ALLOWED_TRANSITIONS["execution_unknown"]
+
+
+
+def test_position_manager_does_not_hide_open_positions_by_symbol():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "services" / "position_manager.py").read_text(encoding="utf-8")
+    fetch_source = source[source.index("async def _fetch_open_positions"):source.index("# معالجة صفقة واحدة")]
+    assert "symbol IN" not in fetch_source
+    assert "blocked:CONTRACT_UNAVAILABLE" in source
+    assert 'summary["errors"].append(f"ticket={pos.ticket}: {result[8:]}")' in source
