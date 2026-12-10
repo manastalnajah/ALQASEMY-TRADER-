@@ -39,6 +39,19 @@ def item(items: list[dict[str, Any]], key: str, status: str, detail: str) -> Non
     items.append({"id": key, "status": status, "detail": detail})
 
 
+def current_branch(root: Path) -> str:
+    ref = __import__("os").environ.get("GITHUB_REF", "")
+    if ref.startswith("refs/heads/"):
+        return ref.removeprefix("refs/heads/")
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=root, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "UNKNOWN"
+
+
 def safe_repairs(root: Path, apply: bool, items: list[dict[str, Any]]) -> None:
     """Apply only the known-safe removal of a hard-coded symbol SQL filter."""
     path = root / TARGETS["position"]
@@ -71,7 +84,12 @@ def safe_repairs(root: Path, apply: bool, items: list[dict[str, Any]]) -> None:
 
 def audit(root: Path, apply: bool = False) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
-    safe_repairs(root, apply, results)
+    branch = current_branch(root)
+    branch_ok = branch == BRANCH
+    item(results, "branch_guard", "PASS" if branch_ok else "BLOCKED",
+         f"current_branch={branch}; expected={BRANCH}; source repairs are disabled outside the designated repair branch")
+    if branch_ok:
+        safe_repairs(root, apply, results)
 
     regime = read(root, TARGETS["regime"])
     if regime and "h1_stale_over_60_minutes" in regime and "age_h1 > 3600" in regime:
@@ -99,6 +117,7 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
                 csv_stale = 0
                 csv_missing_atr = 0
                 csv_status_counts: dict[str, int] = {}
+                csv_freshness_counts: dict[str, int] = {}
                 if paired_csv:
                     with paired_csv.open("r", encoding="utf-8-sig", newline="") as stream:
                         for row in csv.DictReader(stream):
@@ -114,9 +133,29 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
                                 csv_missing_atr += 1
                             else:
                                 csv_status_counts[status] = csv_status_counts.get(status, 0) + 1
+                            freshness = str(row.get("h1_freshness_classification") or "").strip()
+                            if freshness:
+                                csv_freshness_counts[freshness] = csv_freshness_counts.get(freshness, 0) + 1
+                freshness_counts = summary.get("h1_staleness_classification_counts") or {}
+                freshness_complete = (
+                    summary.get("h1_staleness_classification_complete") is True
+                    and sum(int(v or 0) for v in freshness_counts.values()) == total
+                    and sum(csv_freshness_counts.values()) == total
+                    and csv_freshness_counts == {str(k): int(v) for k, v in freshness_counts.items()}
+                )
+                unexplained = sum(int(freshness_counts.get(key, 0) or 0) for key in (
+                    "UNEXPLAINED_H1_STALE", "MISSING_H1_REFERENCE", "INVALID_H1_AGE",
+                    "FUTURE_H1_REFERENCE", "INVALID_M5_GAP",
+                ))
+                explained = int(freshness_counts.get("EXPLAINED_MARKET_GAP", 0) or 0)
+                stale_reconciles = stale == explained + int(freshness_counts.get("UNEXPLAINED_H1_STALE", 0) or 0)
+                h1_evidence_ok = (
+                    freshness_complete and stale_reconciles and unexplained == 0
+                    and paired_csv is not None and csv_rows == total and csv_stale == stale
+                )
                 item(results, f"h1_data_evidence:{file.stem}",
-                     "BLOCKED" if stale or not paired_csv or csv_rows != total or (paired_csv and csv_stale != stale) else "PASS",
-                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, csv_rows={csv_rows}, stale_samples={stale_samples}")
+                     "PASS" if h1_evidence_ok else "BLOCKED",
+                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, explained_market_gaps={explained}, unexplained_or_invalid={unexplained}, freshness_summary={freshness_counts}, freshness_csv={csv_freshness_counts}, csv_rows={csv_rows}, stale_samples={stale_samples}")
                 statuses = summary.get("h1_atr_status_counts") or {}
                 complete = (
                     total > 0 and summary.get("h1_atr_diagnostics_complete") is True

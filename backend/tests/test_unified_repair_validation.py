@@ -1,6 +1,7 @@
 import pytest
 
 from scripts.run_unified_repair_validation import validate_diagnostic_summary
+from scripts.diagnose_signal_rejections import _classify_h1_freshness
 
 
 def _summary():
@@ -32,3 +33,16 @@ def test_unified_validation_rejects_incomplete_diagnostic_summary(change, expect
     payload = {**_summary(), **change}
     with pytest.raises(ValueError, match=expected):
         validate_diagnostic_summary(payload)
+
+
+@pytest.mark.parametrize("h1_age,m5_gap,expected", [
+    (12.0, 5.0, "FRESH"),
+    (125.0, 120.0, "EXPLAINED_MARKET_GAP"),
+    (125.0, 5.0, "UNEXPLAINED_H1_STALE"),
+    (None, 5.0, "MISSING_H1_REFERENCE"),
+    (-5.0, 5.0, "FUTURE_H1_REFERENCE"),
+    (125.0, -1.0, "INVALID_M5_GAP"),
+    (125.0, None, "UNEXPLAINED_H1_STALE"),
+])
+def test_h1_freshness_diagnostic_explains_only_confirmed_market_gaps(h1_age, m5_gap, expected):
+    assert _classify_h1_freshness(h1_age, m5_gap) == expected

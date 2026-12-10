@@ -114,6 +114,24 @@ def _minutes_between(later, earlier) -> float | None:
         return None
     return (pd.Timestamp(later) - pd.Timestamp(earlier)).total_seconds() / 60.0
 
+def _classify_h1_freshness(h1_age_minutes: float | None,
+                           m5_gap_minutes: float | None) -> str:
+    """Explain stale H1 references without weakening the production freshness gate."""
+    if h1_age_minutes is None:
+        return "MISSING_H1_REFERENCE"
+    if not np.isfinite(float(h1_age_minutes)):
+        return "INVALID_H1_AGE"
+    if h1_age_minutes < 0:
+        return "FUTURE_H1_REFERENCE"
+    if h1_age_minutes <= 60.0:
+        return "FRESH"
+    if m5_gap_minutes is not None and np.isfinite(float(m5_gap_minutes)):
+        if m5_gap_minutes < 0:
+            return "INVALID_M5_GAP"
+        if m5_gap_minutes >= 60.0:
+            return "EXPLAINED_MARKET_GAP"
+    return "UNEXPLAINED_H1_STALE"
+
 
 def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
                output_dir: Path, summary_only: bool = False) -> dict:
@@ -153,6 +171,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     h1_stale_over_60m = 0
     h1_age_values = []
     h1_stale_samples = []
+    h1_staleness_classification_counts = Counter()
     decision_stage_counts = Counter()
     # Count only decisions rejected by the shared consensus/selection gate.
     # Final approval and post-consensus ATR vetoes are reported separately.
@@ -168,21 +187,29 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         candle_time = current["open_time"].isoformat()
         record = {"symbol": symbol, "candle_time": candle_time, "decision_time": decision_time.isoformat()}
         h1_age_minutes = _minutes_between(decision_time, closed_h1.iloc[-1]["close_time"]) if len(closed_h1) else None
+        previous_m5_close = m5.iloc[i - 1]["close_time"] if i > 0 else None
+        m5_gap_minutes = _minutes_between(current["open_time"], previous_m5_close)
+        h1_freshness_class = _classify_h1_freshness(h1_age_minutes, m5_gap_minutes)
+        h1_staleness_classification_counts[h1_freshness_class] += 1
         h1_atr_details = _h1_atr_input_diagnostics(closed_h1)
         h1_atr_status_counts[h1_atr_details["status"]] += 1
         if h1_age_minutes is not None:
             h1_age_values.append(h1_age_minutes)
             if h1_age_minutes > 60.0:
                 h1_stale_over_60m += 1
-                if len(h1_stale_samples) < 20:
+                if len(h1_stale_samples) < 100:
                     h1_stale_samples.append({
                         "candle_time": candle_time,
                         "decision_time": decision_time.isoformat(),
                         "last_h1_close_time": h1_atr_details["last_h1_close_time"],
                         "age_minutes": round(h1_age_minutes, 3),
+                        "m5_gap_minutes": round(m5_gap_minutes, 3) if m5_gap_minutes is not None else None,
+                        "classification": h1_freshness_class,
                     })
         record.update({
             "h1_age_minutes_at_decision": h1_age_minutes,
+            "m5_gap_minutes_before_decision": m5_gap_minutes,
+            "h1_freshness_classification": h1_freshness_class,
             "h1_atr_status": h1_atr_details["status"],
             "h1_atr_input_diagnostics": h1_atr_details,
         })
@@ -338,6 +365,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "h1_atr_status_counts": dict(h1_atr_status_counts),
         "h1_atr_diagnostics_complete": sum(h1_atr_status_counts.values()) == total,
         "h1_stale_over_60m": h1_stale_over_60m,
+        "h1_staleness_classification_counts": dict(h1_staleness_classification_counts),
+        "h1_staleness_classification_complete": sum(h1_staleness_classification_counts.values()) == total,
         "h1_age_max_minutes": max(h1_age_values) if h1_age_values else None,
         "h1_stale_samples": h1_stale_samples,
         "strategy_candidate_counts": dict(strategy_candidate_counts),
