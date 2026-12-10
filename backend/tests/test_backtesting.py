@@ -198,12 +198,48 @@ def test_floating_loss_marks_equity_and_triggers_daily_and_drawdown_halts():
             daily_loss_limit_pct=1, max_drawdown_pct=1,
         ),
     )
-    assert result.equity_curve[2]["equity"] == pytest.approx(9950.0)
+    assert result.equity_curve[2]["equity"] == pytest.approx(9850.0)
     assert result.metrics["daily_loss_halt_days"] == 1
     assert result.metrics["max_drawdown_halted"] is True
     assert result.metrics["max_drawdown_pct"] >= 1.5
+    assert result.metrics["max_drawdown_forced_closures"] == 1
     assert len(result.trades) == 1
-    assert result.final_balance > result.initial_balance
+    assert result.trades[0]["exit_reason"] == "max_drawdown_limit"
+    assert result.trades[0]["risk_halt_triggered"] is True
+    assert result.final_balance < result.initial_balance
+
+
+@pytest.mark.parametrize(
+    ("daily_limit", "drawdown_limit", "expected_reason", "expected_counter"),
+    [
+        (1.0, 99.0, "daily_loss_limit", "daily_loss_forced_closures"),
+        (99.0, 1.0, "max_drawdown_limit", "max_drawdown_forced_closures"),
+    ],
+)
+def test_floating_equity_cutoff_liquidates_open_position(
+    daily_limit, drawdown_limit, expected_reason, expected_counter
+):
+    bars = [
+        {"time":"2026-01-01T00:00:00Z","open":100,"high":101,"low":99,"close":100},
+        {"time":"2026-01-01T00:05:00Z","open":100,"high":100.5,"low":98.5,"close":99.5},
+        {"time":"2026-01-01T00:10:00Z","open":99.5,"high":101,"low":99,"close":100},
+    ]
+    result = run_backtest(
+        bars,
+        [{"direction":"BUY","stop_distance":2,"target_distance":20},None,None],
+        cfg(
+            risk_pct=2, tick_size=0.01, tick_value=1,
+            volume_min=0.01, volume_max=1, volume_step=0.01, max_volume=1,
+            daily_loss_limit_pct=daily_limit,
+            max_drawdown_pct=drawdown_limit,
+        ),
+    )
+    assert len(result.trades) == 1
+    assert result.trades[0]["exit_reason"] == expected_reason
+    assert result.trades[0]["risk_halt_triggered"] is True
+    assert result.metrics[expected_counter] == 1
+    assert result.trades[0]["exit_price"] == pytest.approx(98.5)
+    assert result.final_balance == pytest.approx(9850.0)
 
 
 def test_stop_loss_gap_fills_at_worse_executable_open():
