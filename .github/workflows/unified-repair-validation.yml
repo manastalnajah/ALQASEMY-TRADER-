@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: unified-repair-validation-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unified-repair:
     runs-on: ubuntu-latest
@@ -89,8 +93,7 @@ jobs:
               --start "2025-01-01T00:00:00Z" \
               --end "2026-01-01T00:00:00Z" \
               --output-dir ../reports/local_historical_backtests \
-              --skip-tests \
-              --full-diagnostics
+              --skip-tests
           done
 
       - name: Run fail-closed unified audit
