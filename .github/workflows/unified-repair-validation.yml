@@ -86,15 +86,26 @@ jobs:
           ENABLED_STRATEGIES: trend_following,mean_reversion
         run: |
           set -euo pipefail
-          for SYMBOL in EURUSD GBPUSD; do
-            python scripts/run_unified_repair_validation.py \
-              --data-dir ../data/dukascopy \
-              --symbols "$SYMBOL" \
-              --start "2025-01-01T00:00:00Z" \
-              --end "2026-01-01T00:00:00Z" \
-              --output-dir ../reports/local_historical_backtests \
-              --skip-tests
-          done
+          python scripts/run_unified_repair_validation.py \
+            --data-dir ../data/dukascopy \
+            --symbols EURUSD \
+            --start "2025-01-01T00:00:00Z" \
+            --end "2026-01-01T00:00:00Z" \
+            --output-dir ../reports/local_historical_backtests \
+            --skip-tests &
+          EURUSD_PID=$!
+          python scripts/run_unified_repair_validation.py \
+            --data-dir ../data/dukascopy \
+            --symbols GBPUSD \
+            --start "2025-01-01T00:00:00Z" \
+            --end "2026-01-01T00:00:00Z" \
+            --output-dir ../reports/local_historical_backtests \
+            --skip-tests &
+          GBPUSD_PID=$!
+          RESULT=0
+          wait "$EURUSD_PID" || RESULT=1
+          wait "$GBPUSD_PID" || RESULT=1
+          exit "$RESULT"
 
       - name: Run fail-closed unified audit
         if: always()
