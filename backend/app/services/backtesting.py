@@ -261,6 +261,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     margin_used = 0.0
     max_margin_used = 0.0
     min_margin_level = float("inf")
+    entry_gap_invalidations = 0
     previous_utc = None
 
     for i, bar in enumerate(bars):
@@ -462,8 +463,24 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                             if direction == "BUY"
                             else mid - half - c.slippage
                         )
-                    stop_price = entry - stop_distance if direction == "BUY" else entry + stop_distance
-                    target_price = entry + target_distance if direction == "BUY" else entry - target_distance
+                    # Preserve strategy-authored structural levels when supplied.
+                    # A next-bar gap that has already crossed either level invalidates
+                    # the setup; never silently shift its original SL/TP around a worse fill.
+                    if signal.get("stop_price") is not None and signal.get("target_price") is not None:
+                        stop_price = float(signal["stop_price"])
+                        target_price = float(signal["target_price"])
+                        levels_valid = (
+                            stop_price < entry < target_price if direction == "BUY"
+                            else target_price < entry < stop_price
+                        )
+                        if not levels_valid:
+                            entry_gap_invalidations += 1
+                            previous_utc = bar_utc if bar_utc is not None else previous_utc
+                            continue
+                        stop_distance = abs(entry - stop_price)
+                    else:
+                        stop_price = entry - stop_distance if direction == "BUY" else entry + stop_distance
+                        target_price = entry + target_distance if direction == "BUY" else entry - target_distance
                     volume = _volume(equity, stop_distance, c)
                     required_margin = c.margin_per_lot * volume if c.margin_known else 0.0
                     margin_ok = True
@@ -521,6 +538,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         "margin_known": c.margin_known,
         "margin_per_lot": c.margin_per_lot if c.margin_known else None,
         "max_margin_used": max_margin_used,
+        "entry_gap_invalidations": entry_gap_invalidations,
         "minimum_observed_margin_level_pct": None if min_margin_level == float("inf") else min_margin_level,
         "daily_loss_halt_days": daily_halt_days,
         "daily_loss_forced_closures": daily_loss_forced_closures,
