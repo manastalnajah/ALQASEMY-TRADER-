@@ -143,19 +143,20 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
                     and sum(csv_freshness_counts.values()) == total
                     and csv_freshness_counts == {str(k): int(v) for k, v in freshness_counts.items()}
                 )
+                stale_with_gap = int(freshness_counts.get("STALE_WITH_M5_GAP", 0) or 0)
                 unexplained = sum(int(freshness_counts.get(key, 0) or 0) for key in (
                     "UNEXPLAINED_H1_STALE", "MISSING_H1_REFERENCE", "INVALID_H1_AGE",
                     "FUTURE_H1_REFERENCE", "INVALID_M5_GAP",
                 ))
-                explained = int(freshness_counts.get("EXPLAINED_MARKET_GAP", 0) or 0)
-                stale_reconciles = stale == explained + int(freshness_counts.get("UNEXPLAINED_H1_STALE", 0) or 0)
+                stale_reconciles = stale == stale_with_gap + int(freshness_counts.get("UNEXPLAINED_H1_STALE", 0) or 0)
+                unresolved_or_unverified = unexplained + stale_with_gap
                 h1_evidence_ok = (
-                    freshness_complete and stale_reconciles and unexplained == 0
+                    freshness_complete and stale_reconciles and unresolved_or_unverified == 0
                     and paired_csv is not None and csv_rows == total and csv_stale == stale
                 )
                 item(results, f"h1_data_evidence:{file.stem}",
                      "PASS" if h1_evidence_ok else "BLOCKED",
-                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, explained_market_gaps={explained}, unexplained_or_invalid={unexplained}, freshness_summary={freshness_counts}, freshness_csv={csv_freshness_counts}, csv_rows={csv_rows}, stale_samples={stale_samples}")
+                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, stale_coincident_with_m5_gap={stale_with_gap}, unexplained_or_invalid={unexplained}, unresolved_or_unverified={unresolved_or_unverified}, freshness_summary={freshness_counts}, freshness_csv={csv_freshness_counts}, csv_rows={csv_rows}, stale_samples={stale_samples}")
                 statuses = summary.get("h1_atr_status_counts") or {}
                 complete = (
                     total > 0 and summary.get("h1_atr_diagnostics_complete") is True

@@ -129,7 +129,7 @@ def _classify_h1_freshness(h1_age_minutes: float | None,
         if m5_gap_minutes < 0:
             return "INVALID_M5_GAP"
         if m5_gap_minutes >= 60.0:
-            return "EXPLAINED_MARKET_GAP"
+            return "STALE_WITH_M5_GAP"
     return "UNEXPLAINED_H1_STALE"
 
 
