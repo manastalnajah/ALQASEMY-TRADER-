@@ -38,7 +38,7 @@ def test_unified_validation_rejects_incomplete_diagnostic_summary(change, expect
 
 @pytest.mark.parametrize("h1_age,m5_gap,expected", [
     (12.0, 5.0, "FRESH"),
-    (125.0, 120.0, "EXPLAINED_MARKET_GAP"),
+    (125.0, 120.0, "STALE_WITH_M5_GAP"),
     (125.0, 5.0, "UNEXPLAINED_H1_STALE"),
     (None, 5.0, "MISSING_H1_REFERENCE"),
     (-5.0, 5.0, "FUTURE_H1_REFERENCE"),
