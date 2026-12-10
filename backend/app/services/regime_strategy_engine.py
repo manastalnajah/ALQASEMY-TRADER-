@@ -156,17 +156,17 @@ def _parse_timestamp(value: Any) -> datetime | None:
         return None
 
 
-def _timeframes_synchronized(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
-                              m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> bool:
-    """Validate higher-timeframe availability at the M5 decision close.
-
-    identity.candle_time remains the M5 open timestamp for stable identity;
-    higher-timeframe availability is determined from completed close_time values.
-    """
-    t5_open = _parse_timestamp(m5[-1].get("open_time")) if m5 else None
+def _timeframes_sync_reason(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
+                               m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> str | None:
+    """Return a precise synchronization failure, or None for a valid snapshot."""
+    if not m5:
+        return "missing_m5_candle"
+    t5_open = _parse_timestamp(m5[-1].get("open_time"))
     requested = _parse_timestamp(identity.candle_time)
-    if t5_open is None or requested is None or t5_open != requested:
-        return False
+    if t5_open is None or requested is None:
+        return "invalid_m5_identity_timestamp"
+    if t5_open != requested:
+        return "m5_identity_timestamp_mismatch"
 
     def closed_at(candle: Mapping[str, Any], minutes: int) -> datetime | None:
         opened = _parse_timestamp(candle.get("open_time"))
@@ -179,12 +179,30 @@ def _timeframes_synchronized(identity: MarketIdentity, h1: Sequence[Mapping[str,
     decision_time = closed_at(m5[-1], 5)
     h1_close = closed_at(h1[-1], 60) if h1 else None
     m15_close = closed_at(m15[-1], 15) if m15 else None
-    if None in (decision_time, h1_close, m15_close):
-        return False
+    if decision_time is None:
+        return "invalid_m5_close_timestamp"
+    if h1_close is None:
+        return "missing_or_invalid_h1_close_timestamp"
+    if m15_close is None:
+        return "missing_or_invalid_m15_close_timestamp"
+
     age_h1 = (decision_time - h1_close).total_seconds()
     age_m15 = (decision_time - m15_close).total_seconds()
-    return 0 <= age_h1 <= 3600 and 0 <= age_m15 <= 900
+    if age_h1 < 0:
+        return "h1_not_closed_by_m5_decision"
+    if age_m15 < 0:
+        return "m15_not_closed_by_m5_decision"
+    if age_h1 > 3600:
+        return "h1_stale_over_60_minutes"
+    if age_m15 > 900:
+        return "m15_stale_over_15_minutes"
+    return None
 
+
+def _timeframes_synchronized(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
+                              m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> bool:
+    """Validate that H1/M15 bars were closed by the M5 decision timestamp."""
+    return _timeframes_sync_reason(identity, h1, m15, m5) is None
 
 def _ema(values: Sequence[float], period: int) -> float | None:
     if len(values) < period:
@@ -309,14 +327,22 @@ class MarketRegimeClassifier:
             return self._unknown(identity, "incomplete_market_identity")
         if min(len(candles_h1), len(candles_m15), len(candles_m5)) < 60:
             return self._unknown(identity, "insufficient_closed_candles")
-        if not _timeframes_synchronized(identity, candles_h1, candles_m15, candles_m5):
-            return self._unknown(identity, "timeframe_snapshot_mismatch_or_stale")
+        sync_reason = _timeframes_sync_reason(identity, candles_h1, candles_m15, candles_m5)
+        if sync_reason is not None:
+            return self._unknown(identity, f"timeframe_snapshot_mismatch_or_stale:{sync_reason}")
         h1 = _series(candles_h1, "close")
         m15 = _series(candles_m15, "close")
         m5 = _series(candles_m5, "close")
+        invalid_series = [
+            name for name, values in (("h1_close", h1), ("m15_close", m15), ("m5_close", m5))
+            if len(values) != len(candles_h1 if name == "h1_close" else candles_m15 if name == "m15_close" else candles_m5)
+            or len(values) < 60
+        ]
+        if invalid_series:
+            return self._unknown(identity, "invalid_or_incomplete_price_series:" + ",".join(invalid_series))
         atr = _atr(candles_h1)
-        if min(len(h1), len(m15), len(m5)) < 60 or not atr or atr <= 0:
-            return self._unknown(identity, "invalid_or_incomplete_price_series")
+        if atr is None or not math.isfinite(atr) or atr <= 0:
+            return self._unknown(identity, "invalid_or_incomplete_price_series:h1_atr")
         returns = [abs(h1[i] / h1[i - 1] - 1.0) for i in range(max(1, len(h1) - 20), len(h1))]
         volatility = mean(returns) if returns else 0.0
         base_vol = mean([abs(h1[i] / h1[i - 1] - 1.0)
