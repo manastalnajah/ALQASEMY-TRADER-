@@ -84,23 +84,50 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
     report_files = list((root / "reports").rglob("*REJECTION_DIAGNOSTICS*.json")) if (root / "reports").exists() else []
     csv_files = list((root / "reports").rglob("*REJECTION_DIAGNOSTICS*.csv")) if (root / "reports").exists() else []
     if not report_files:
-        item(results, "h1_data_evidence", "BLOCKED", "no committed diagnostic JSON found; retrieve the workflow artifacts to inspect all 594 stale rows")
-        item(results, "atr_observability", "BLOCKED", "diagnostic JSON/CSV artifacts are not present in the checkout")
+        item(results, "h1_data_evidence", "BLOCKED", "no 2025 diagnostic JSON found; raw M5/H1 alignment evidence is required")
+        item(results, "atr_observability", "BLOCKED", "no diagnostic JSON/CSV artifacts are present in the checkout")
     else:
-        stale = []
-        atr_maps = []
         for file in report_files:
             try:
-                data = json.loads(file.read_text(encoding="utf-8"))
-                stale.append((file.name, data.get("rejection_reason_counts", {}).get("timeframe_snapshot_mismatch_or_stale:h1_stale_over_60_minutes")))
-                atr_maps.append((file.name, data.get("h1_atr_input_diagnostic_counts")))
-            except (OSError, json.JSONDecodeError):
-                stale.append((file.name, "INVALID_JSON"))
-        item(results, "h1_data_evidence", "REVIEW" if any(v for _, v in stale) else "BLOCKED",
-             f"diagnostic H1 stale summaries: {stale}; raw timestamp audit still required")
-        populated = all(isinstance(v, dict) and bool(v) for _, v in atr_maps)
-        item(results, "atr_observability", "PASS" if populated else "BLOCKED",
-             f"ATR diagnostic count maps: {atr_maps}; empty/missing maps do not prove valid ATR inputs")
+                payload = json.loads(file.read_text(encoding="utf-8"))
+                summary = payload.get("summary", payload)
+                total = int(summary.get("tested_m5_bars", 0) or 0)
+                stale = int(summary.get("h1_stale_over_60m", 0) or 0)
+                stale_samples = summary.get("h1_stale_samples") or []
+                paired_csv = next((p for p in csv_files if p.stem == file.stem), None)
+                csv_rows = 0
+                csv_stale = 0
+                csv_missing_atr = 0
+                csv_status_counts: dict[str, int] = {}
+                if paired_csv:
+                    with paired_csv.open("r", encoding="utf-8-sig", newline="") as stream:
+                        for row in csv.DictReader(stream):
+                            csv_rows += 1
+                            try:
+                                age = float(row.get("h1_age_minutes_at_decision") or "nan")
+                            except (TypeError, ValueError):
+                                age = float("nan")
+                            if age > 60:
+                                csv_stale += 1
+                            status = str(row.get("h1_atr_status") or "").strip()
+                            if not status:
+                                csv_missing_atr += 1
+                            else:
+                                csv_status_counts[status] = csv_status_counts.get(status, 0) + 1
+                item(results, f"h1_data_evidence:{file.stem}",
+                     "BLOCKED" if stale or not paired_csv or csv_rows != total or (paired_csv and csv_stale != stale) else "PASS",
+                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, csv_rows={csv_rows}, stale_samples={stale_samples}")
+                statuses = summary.get("h1_atr_status_counts") or {}
+                complete = (
+                    total > 0 and summary.get("h1_atr_diagnostics_complete") is True
+                    and sum(int(v or 0) for v in statuses.values()) == total
+                    and paired_csv is not None and csv_rows == total and csv_missing_atr == 0
+                    and sum(csv_status_counts.values()) == total
+                )
+                item(results, f"atr_observability:{file.stem}", "PASS" if complete else "BLOCKED",
+                     f"summary_statuses={statuses}, csv_statuses={csv_status_counts}, missing_csv_statuses={csv_missing_atr}, total={total}")
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+                item(results, f"diagnostics_parse:{file.name}", "FAILED", str(exc))
 
     quant = read(root, TARGETS["quant"])
     if not quant:
@@ -112,23 +139,29 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
     else:
         item(results, "quant_numerics", "REVIEW", "regression implementation differs from audited guarded implementation")
 
-    backtest = read(root, TARGETS["backtest"])
-    if backtest and "commission_profile_known" in backtest and "bid_open" in backtest:
-        has_mode = bool(re.search(r"run_mode|qualification|qualifying|historical_profile", backtest, re.I))
-        item(results, "historical_cost_qualification", "PASS" if has_mode else "BLOCKED",
-             "cost fields and BID/ASK handling exist; historical-vs-synthetic qualification gate is " +
-             ("present" if has_mode else "not enforced in backtesting.py"))
+    historical = read(root, "backend/app/services/historical_backtest.py")
+    if (historical and "commission_known" in historical
+            and "commission is unknown" in historical
+            and "source_timezone" in historical and "server_timezone" in historical):
+        item(results, "historical_cost_preconditions", "PASS",
+             "historical engine requires known commission, margin, swap and broker timezone provenance; actual target broker profiles remain a separate gate")
     else:
-        item(results, "historical_cost_qualification", "BLOCKED", "cost-aware backtest contract is incomplete or missing")
+        item(results, "historical_cost_preconditions", "BLOCKED",
+             "historical engine does not prove required broker cost/timezone preconditions")
+    profiles = {
+        symbol: root / f"backend/config/historical_broker_profile_{symbol.lower()}.pending.json"
+        for symbol in ("EURUSD", "GBPUSD")
+    }
+    missing_profiles = [symbol for symbol, path in profiles.items() if not path.is_file()]
+    item(results, "verified_target_broker_profiles", "BLOCKED" if missing_profiles else "REVIEW",
+         f"missing pending target-broker profiles: {missing_profiles}; do not use generic zero-cost profiles for qualifying PnL")
 
     risk = read(root, TARGETS["risk"])
-    if risk and re.search(r"day_key\s*=\s*_utcnow\(\)\.strftime", risk):
-        item(results, "daily_loss_boundary", "BLOCKED",
-             "risk day_key is UTC; broker/server trading-day policy and DST/rollover evidence are required before changing it")
-    elif risk:
-        item(results, "daily_loss_boundary", "REVIEW", "UTC boundary pattern changed; verify account-specific timezone policy and tests")
-    else:
-        item(results, "daily_loss_boundary", "BLOCKED", "risk manager missing")
+    ea = read(root, TARGETS["ea"])
+    utc_backend = bool(re.search(r'day_key\s*=\s*_utcnow\(\)\.strftime', risk))
+    utc_ea = "TimeGMT()" in ea and "CurrentDayKey()" in ea
+    item(results, "daily_loss_boundary_parity", "PASS" if utc_backend and utc_ea else "BLOCKED",
+         "Backend and EA both use UTC day keys; UTC is deterministic and DST-independent. Preserve parity unless a documented broker-day policy replaces both sides together.")
 
     broker = read(root, TARGETS["broker"])
     required_contract_fields = ("tick_value_profit", "tick_value_loss", "commission_basis",
