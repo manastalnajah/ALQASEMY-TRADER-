@@ -277,3 +277,37 @@ def test_non_finite_costs_and_risk_limits_are_rejected(override):
     bars = make_bars([(100,101,99,100), (100,101,99,100)])
     with pytest.raises(ValueError):
         run_backtest(bars, [None,None], cfg(**override))
+
+
+def test_structural_stop_and_target_are_preserved_at_next_bar_execution():
+    bars = make_bars([
+        (100, 100.5, 99.5, 100),
+        (101, 103.5, 100.5, 103),
+        (103, 103.5, 102.5, 103),
+    ])
+    signal = {
+        "direction": "BUY", "stop_distance": 1, "target_distance": 4,
+        "stop_price": 98, "target_price": 103,
+    }
+    result = run_backtest(bars, [signal, None, None], cfg())
+    trade = result.trades[0]
+    assert trade["entry"] == pytest.approx(101)
+    assert trade["sl"] == pytest.approx(98)
+    assert trade["tp"] == pytest.approx(103)
+    assert trade["exit_price"] == pytest.approx(103)
+    assert trade["exit_reason"] == "take_profit"
+
+
+def test_next_bar_gap_that_crosses_original_target_invalidates_entry():
+    bars = make_bars([
+        (100, 100.5, 99.5, 100),
+        (102, 103, 101.5, 102.5),
+        (102.5, 103, 102, 102.5),
+    ])
+    signal = {
+        "direction": "BUY", "stop_distance": 1, "target_distance": 1,
+        "stop_price": 99, "target_price": 101,
+    }
+    result = run_backtest(bars, [signal, None, None], cfg())
+    assert result.trades == ()
+    assert result.metrics["entry_gap_invalidations"] == 1
