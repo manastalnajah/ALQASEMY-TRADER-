@@ -32,6 +32,31 @@ def test_validate_closed_bars_sorts_and_normalizes_utc():
     assert frame.iloc[0]["close_time"] > frame.iloc[0]["open_time"]
 
 
+def test_shared_historical_snapshot_has_complete_feed_identity_and_bid_ask(monkeypatch):
+    monkeypatch.setattr(historical_backtest, "apply_closed_candle_strategy_context", lambda market, candles, point: None)
+    stamp = datetime(2025, 12, 1, 10, tzinfo=timezone.utc)
+    current = {
+        "open_time": stamp, "close": 1.1001,
+        "bid_open": 1.1000, "ask_open": 1.1002,
+        "bid_close": 1.1000, "ask_close": 1.1002,
+    }
+    market, snapshot, candle_time = historical_backtest.build_historical_market_snapshot(
+        "EURUSD", current, [{"close_time": (stamp + timedelta(minutes=5)).isoformat()}],
+        [], [], point=0.00001, max_spread_points=350,
+        broker_key="dukascopy", server_key="repository",
+        feed_key="dukascopy:repository:eurusd", spread_fallback_price=0.0001,
+    )
+    assert market["broker_key"] == "dukascopy"
+    assert market["server_key"] == "repository"
+    assert market["feed_key"] == "dukascopy:repository:eurusd"
+    assert market["point"] == pytest.approx(0.00001)
+    assert market["bid"] == pytest.approx(1.1000)
+    assert market["ask"] == pytest.approx(1.1002)
+    assert market["spread_points"] == pytest.approx(20)
+    assert snapshot == f"dukascopy|repository|dukascopy:repository:eurusd|EURUSD|M5|{stamp.isoformat()}"
+    assert candle_time == stamp.isoformat()
+
+
 def test_as_candles_preserves_open_and_close_timestamps_for_engine_sync():
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     frame = validate_closed_bars(_bars(start, 2, 5), "M5")
@@ -156,6 +181,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
         assert market["feed_key"] == "demo-feed"
         assert snapshot.startswith("demo-broker|demo-server|demo-feed|EURUSD|M5|")
         assert market["point"] == pytest.approx(0.00001)
+        assert market["candles"][-1]["close_time"]
         assert market["bid"] < market["ask"]
         return {
             "approved": True,
