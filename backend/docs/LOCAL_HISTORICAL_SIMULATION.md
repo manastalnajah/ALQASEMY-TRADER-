@@ -104,11 +104,19 @@ when the target account's configured values differ:
 --daily-loss-limit-pct 5.0 --max-drawdown-pct 10.0
 ```
 
-The historical simulator measures these two limits from **closed/realized equity**.
-It does not yet reproduce live floating-equity risk halts, margin usage, open-position
-portfolio limits, or all pending-order controls. A daily halt blocks new simulated
-entries for the rest of that UTC day; a maximum-drawdown halt blocks subsequent
-entries for the remainder of that report.
+The shared simulator measures both limits against executable BID/ASK equity,
+including intrabar adverse excursions. When either threshold is breached while a
+position is open, it force-closes that position at the adverse executable OHLC
+extreme (plus configured slippage), records the exit as `daily_loss_limit` or
+`max_drawdown_limit`, and blocks subsequent entries for the applicable halt period.
+If both thresholds are breached on the same bar, the trade records
+`max_drawdown_limit` as the primary exit reason; both halt flags remain active.
+
+This is a conservative bar-level approximation, not tick-level execution. A gap or
+rapid move inside a candle can still cause the realized loss to exceed the configured
+threshold; the simulator must not claim an exact hard loss cap. Margin usage,
+historical margin revaluation, margin-call/stop-out liquidation, open-position
+portfolio limits, and all pending-order controls are not fully reproduced.
 
 ## Interpretation limits
 
