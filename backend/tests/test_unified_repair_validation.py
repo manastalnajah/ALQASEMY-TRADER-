@@ -266,3 +266,15 @@ def test_unified_audit_accepts_only_complete_explicitly_verified_broker_profiles
     report = module.audit(tmp_path)
     gate = next(x for x in report["results"] if x["id"] == "verified_target_broker_profiles")
     assert gate["status"] == "PASS"
+
+
+def test_h1_reopening_context_takes_precedence_over_closed_market_bucket_gap():
+    # During a weekend reopening, the next hour may contain no M1 bars because
+    # the market was closed. That is not evidence of a missing feed bucket.
+    assert _classify_h1_freshness(
+        130.0, 5.0, reopening_context=True, incomplete_h1_bucket=True
+    ) == "STALE_AFTER_M5_REOPEN"
+    # A partial bucket without a confirmed reopening context remains distinct.
+    assert _classify_h1_freshness(
+        65.0, 5.0, reopening_context=False, incomplete_h1_bucket=True
+    ) == "STALE_WITH_INCOMPLETE_H1_BUCKET"
