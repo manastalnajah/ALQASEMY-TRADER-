@@ -123,7 +123,7 @@ def resolve_historical_data_source(rows_by_timeframe):
 
 
 def _as_candles(frame):
-    base_fields = {"open_time", "open", "high", "low", "close", "volume"}
+    base_fields = {"open_time", "close_time", "open", "high", "low", "close", "volume"}
     quote_fields = {
         "bid_open", "bid_high", "bid_low", "bid_close",
         "ask_open", "ask_high", "ask_low", "ask_close",
