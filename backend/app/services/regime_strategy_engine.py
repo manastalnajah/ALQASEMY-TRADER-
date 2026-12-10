@@ -227,7 +227,17 @@ def _atr(candles: Sequence[Mapping[str, Any]], period: int = 14) -> float | None
             return None
         ranges.append(max(high - low, abs(high - previous_close), abs(low - previous_close)))
         previous_close = close
-    return mean(ranges[-period:]) if len(ranges) >= period else None
+    if len(ranges) < period:
+        return None
+
+    # Wilder's ATR carries prior realized volatility through temporary flat
+    # candles. A rolling arithmetic mean incorrectly collapses to zero as
+    # soon as the latest period bars are flat, even when earlier bars in
+    # the same closed history contain valid movement.
+    atr = mean(ranges[:period])
+    for true_range in ranges[period:]:
+        atr = ((period - 1) * atr + true_range) / period
+    return atr
 
 
 def _rsi(values: Sequence[float], period: int = 14) -> float | None:
