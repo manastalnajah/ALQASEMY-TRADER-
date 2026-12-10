@@ -98,7 +98,7 @@ def test_timeframe_sync_rejects_higher_timeframe_candle_not_yet_closed():
     h1[-1]["close_time"] = (stamp + timedelta(minutes=10)).isoformat()
     assessment = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
     assert assessment.regime is Regime.UNKNOWN
-    assert assessment.reason.startsWith("timeframe_snapshot_mismatch_or_stale:")
+    assert assessment.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
 def test_timeframe_snapshot_mismatch_fails_closed():
