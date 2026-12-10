@@ -61,6 +61,44 @@ def _vote_dict(vote) -> dict:
     }
 
 
+def _h1_atr_input_diagnostics(frame: pd.DataFrame) -> dict:
+    """Explain why the classifier's strict H1 ATR input validation failed."""
+    fields = ("high", "low", "close")
+    missing = {
+        field: int(pd.to_numeric(frame[field], errors="coerce").isna().sum())
+        if field in frame else len(frame)
+        for field in fields
+    }
+    numeric = {
+        field: pd.to_numeric(frame[field], errors="coerce")
+        if field in frame else pd.Series(float("nan"), index=frame.index)
+        for field in fields
+    }
+    invalid_range = int((numeric["high"] < numeric["low"]).fillna(False).sum())
+    zero_range = int((numeric["high"] == numeric["low"]).fillna(False).sum())
+    invalid_rows = int(
+        (numeric["high"].isna() | numeric["low"].isna() | numeric["close"].isna()
+         | (numeric["high"] < numeric["low"])).sum()
+    )
+    return {
+        "bars": int(len(frame)),
+        "missing_or_nonfinite_ohlc": missing,
+        "invalid_high_below_low_rows": invalid_range,
+        "zero_range_rows": zero_range,
+        "invalid_ohlc_rows": invalid_rows,
+        "last_h1_close_time": (
+            frame.iloc[-1]["close_time"].isoformat()
+            if len(frame) and pd.notna(frame.iloc[-1].get("close_time")) else None
+        ),
+    }
+
+
+def _minutes_between(later, earlier) -> float | None:
+    if pd.isna(later) or pd.isna(earlier):
+        return None
+    return (pd.Timestamp(later) - pd.Timestamp(earlier)).total_seconds() / 60.0
+
+
 def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
                output_dir: Path, summary_only: bool = False) -> dict:
     warmup = pd.Timestamp(start - timedelta(days=45))
@@ -90,8 +128,11 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     named_strategy_statuses = {name: Counter() for name in config.enabled_strategies}
     named_strategy_reasons = {name: Counter() for name in config.enabled_strategies}
     portfolio_arbitration_counts = Counter()
+    portfolio_no_candidate_bars = 0
+    candidate_generation_bars = 0
     regime_counts = Counter()
     regime_reason_counts = Counter()
+    h1_atr_input_diagnostic_counts = Counter()
     decision_stage_counts = Counter()
     # Count only decisions rejected by the shared consensus/selection gate.
     # Final approval and post-consensus ATR vetoes are reported separately.
@@ -142,9 +183,33 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         decision_stage_counts[decision["stage"]] += 1
         regime = decision.get("regime", {})
         regime_counts[regime.get("name", "UNKNOWN")] += 1
-        regime_reason_counts[regime.get("reason", "unspecified")] += 1
+        regime_reason = str(regime.get("reason") or "unspecified")
+        regime_reason_counts[regime_reason] += 1
         selection_policy = decision.get("selection_policy") or {}
-        portfolio_arbitration_counts[str(selection_policy.get("arbitration") or "unspecified")] += 1
+        candidate_count = int(selection_policy.get("candidate_count", 0) or 0)
+        eligible_candidate_count = int(selection_policy.get("eligible_candidate_count", 0) or 0)
+        arbitration = str(selection_policy.get("arbitration") or "unspecified")
+        if candidate_count:
+            candidate_generation_bars += 1
+            portfolio_arbitration_counts[arbitration] += 1
+        else:
+            # Arbitration is not meaningful on a candle where no strategy
+            # candidate existed; keep these bars in a separate denominator.
+            portfolio_no_candidate_bars += 1
+        h1_age_minutes = _minutes_between(decision_time, closed_h1.iloc[-1]["close_time"]) if len(closed_h1) else None
+        h1_atr_details = (
+            _h1_atr_input_diagnostics(closed_h1)
+            if regime_reason == "invalid_or_incomplete_price_series:h1_atr" else None
+        )
+        if h1_atr_details is not None:
+            signature = (
+                f"invalid_rows={h1_atr_details['invalid_ohlc_rows']};"
+                f"missing_high={h1_atr_details['missing_or_nonfinite_ohlc']['high']};"
+                f"missing_low={h1_atr_details['missing_or_nonfinite_ohlc']['low']};"
+                f"missing_close={h1_atr_details['missing_or_nonfinite_ohlc']['close']};"
+                f"zero_range={h1_atr_details['zero_range_rows']}"
+            )
+            h1_atr_input_diagnostic_counts[signature] += 1
 
         for name, strategy_result in decision.get("strategy_votes", {}).items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
@@ -170,7 +235,6 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             else:
                 strategy_candidate_rejection_reasons[f"{name}:not_selected_by_portfolio"] += 1
 
-        final_reason = decision["reason"]
         if decision["approved"]:
             atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
             if pd.isna(atr) or atr <= 0:
@@ -178,8 +242,21 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
                 atr_invalid += 1
             else:
                 final_reason = "approved_full_gate"
+        elif candidate_count == 0:
+            # Engine-level alpha_candidate_generated is a generation-stage label,
+            # not a rejection. A zero-candidate bar must never inherit that label.
+            if regime.get("name") == "UNKNOWN":
+                final_reason = regime_reason
+            elif regime.get("name") == "HIGH_VOLATILITY":
+                final_reason = regime_reason
+            else:
+                final_reason = "no_unambiguous_strategy_signal"
+        elif eligible_candidate_count == 0:
+            final_reason = "all_candidates_below_minimum_quality_score"
         else:
-            consensus_counts[f'{decision["stage"]}:{decision["reason"]}'] += 1
+            final_reason = arbitration
+        if final_reason != "approved_full_gate":
+            consensus_counts[f'{decision["stage"]}:{final_reason}'] += 1
 
         record.update({
             "approved": final_reason == "approved_full_gate",
@@ -189,6 +266,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "quant_signal": quant_report.get("suggested_signal") if isinstance(quant_report, dict) else None,
             "consensus_direction": result.direction,
             "decision_stage": decision["stage"],
+            "regime_reason": regime_reason,
+            "portfolio_candidate_count": candidate_count,
+            "portfolio_eligible_candidate_count": eligible_candidate_count,
+            "portfolio_arbitration": arbitration if candidate_count else None,
+            "h1_age_minutes_at_decision": h1_age_minutes,
+            "h1_atr_input_diagnostics": h1_atr_details,
             "strategy_votes": decision.get("strategy_votes", {}),
             "strategy_candidates": candidates,
             "selection_policy": selection_policy,
@@ -212,7 +295,10 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "approved_full_gate": primary["approved_full_gate"],
         "rejected_total": total - primary["approved_full_gate"],
         "primary_decision_outcomes": dict(primary),
+        "candidate_generation_bars": candidate_generation_bars,
+        "portfolio_no_candidate_bars": portfolio_no_candidate_bars,
         "portfolio_arbitration_counts": dict(portfolio_arbitration_counts),
+        "h1_atr_input_diagnostic_counts": dict(h1_atr_input_diagnostic_counts),
         "strategy_candidate_counts": dict(strategy_candidate_counts),
         "strategy_candidate_eligible_counts": dict(strategy_candidate_eligible_counts),
         "strategy_candidate_selected_counts": dict(strategy_candidate_selected_counts),
