@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.indicators.atr import calculate_atr
 from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_splits
+from app.services.candidate_calibration import fit_candidate_calibration, apply_candidate_calibration
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
@@ -323,6 +324,15 @@ def build_consensus_signals(
                 "direction": direction,
                 "stop_distance": stop_distance,
                 "target_distance": target_distance,
+                # Keep strategy-authored structural levels absolute. The simulator
+                # will reject a next-bar gap that has already invalidated this setup.
+                "stop_price": stop_ref,
+                "target_price": target_ref,
+                "signal_time": current["open_time"].isoformat(),
+                "entry_time": (
+                    m5.iloc[i + 1]["open_time"].isoformat()
+                    if i + 1 < len(m5) else None
+                ),
                 "strategy_id": strategy_id,
                 "strategy_version": candidate.get("strategy_version"),
                 "confidence": candidate.get("confidence"),
@@ -499,18 +509,41 @@ async def run_symbol_historical_report(
     for strategy_id, strategy_signals in strategy_matrix.items():
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
+        calibrated_strategy_folds = []
         for fold in walk_forward_splits(len(bars), train_size, test_size):
+            train_lo, train_hi = fold["train_start"], fold["train_end"]
             lo, hi = fold["test_start"], fold["test_end"]
-            fold_result = run_backtest(
-                bars[lo:hi], strategy_signals[lo:hi],
-                BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance}),
+            fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
+            # Fit only on completed trades produced entirely before this test fold.
+            train_result = run_backtest(
+                bars[train_lo:train_hi], strategy_signals[train_lo:train_hi], fold_cfg
             )
-            strategy_folds.append({
+            calibration = fit_candidate_calibration(train_result.trades, min_samples=8)
+            test_signals = strategy_signals[lo:hi]
+            baseline_result = run_backtest(bars[lo:hi], test_signals, fold_cfg)
+            calibrated_signals, calibration_stats = apply_candidate_calibration(
+                test_signals, calibration
+            )
+            calibrated_result = run_backtest(
+                bars[lo:hi], calibrated_signals, fold_cfg
+            )
+            fold_times = {
                 **fold,
                 "test_start_time": bars[lo]["open_time"],
                 "test_end_time": bars[hi - 1]["open_time"],
-                "metrics": fold_result.metrics,
-                "trade_count": len(fold_result.trades),
+            }
+            strategy_folds.append({
+                **fold_times,
+                "metrics": baseline_result.metrics,
+                "trade_count": len(baseline_result.trades),
+            })
+            calibrated_strategy_folds.append({
+                **fold_times,
+                "metrics": calibrated_result.metrics,
+                "trade_count": len(calibrated_result.trades),
+                "training_trade_count": calibration["training_trade_count"],
+                "calibration": calibration_stats,
+                "calibration_method": calibration["method"],
             })
         registered = registry.get(strategy_id)
         version = registered.spec.version if registered else "unknown"
@@ -524,6 +557,14 @@ async def run_symbol_historical_report(
             "walk_forward": {
                 "fold_count": len(strategy_folds),
                 "folds": strategy_folds,
+                "empirically_calibrated_oos": {
+                    "fold_count": len(calibrated_strategy_folds),
+                    "folds": calibrated_strategy_folds,
+                    "training_scope": "expanding_past_only_completed_trades",
+                    "cohort_dimensions": ["direction", "utc_session", "heuristic_score_bucket"],
+                    "minimum_training_samples_per_cohort": 8,
+                    "unknown_or_sparse_cohorts": "rejected",
+                },
             },
         }
     folds = []
