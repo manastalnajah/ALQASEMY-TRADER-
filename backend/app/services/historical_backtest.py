@@ -201,6 +201,7 @@ def build_consensus_signals(
     broker_key: str = "", server_key: str = "", digits: int | None = None,
     max_spread_pips: float | None = None,
     return_strategy_signals: bool = False,
+    decision_trace: list[dict] | None = None,
 ):
     """Generate signals through the exact fail-closed gate used by live evaluation.
 
@@ -258,6 +259,16 @@ def build_consensus_signals(
         closed_h1 = h1.iloc[max(0, h1_end - LIVE_H1_CANDLE_LIMIT):h1_end]
         window_m5 = m5.iloc[max(0, i - LIVE_M5_CANDLE_LIMIT + 1):i + 1]
         if len(window_m5) < 60 or len(closed_m15) < 60 or len(closed_h1) < 60:
+            if decision_trace is not None:
+                decision_trace.append({
+                    "decision_time": decision_time.isoformat(),
+                    "decision_status": "warmup_insufficient_closed_bars",
+                    "approved": False, "direction": "HOLD", "selected_strategy": None,
+                    "reason": "insufficient_closed_candle_warmup",
+                    "regime": None, "regime_confidence": None,
+                    "strategy_candidates": {}, "strategy_votes": {},
+                    "selection_policy": {},
+                })
             continue
         candles_m5 = _as_candles(window_m5)
         candles_m15 = _as_candles(closed_m15)
@@ -277,6 +288,23 @@ def build_consensus_signals(
             strategy_manager=strategy_manager, settings=settings,
         )
         candidates = decision.get("strategy_candidates") or {}
+        if decision_trace is not None:
+            regime = decision.get("regime") or {}
+            decision_trace.append({
+                "decision_time": decision_time.isoformat(),
+                "decision_status": "evaluated",
+                "approved": bool(decision.get("approved")),
+                "direction": str(decision.get("direction") or "HOLD"),
+                "selected_strategy": decision.get("selected_strategy"),
+                "reason": str(decision.get("reason") or ""),
+                "regime": regime.get("name"),
+                "regime_confidence": regime.get("confidence"),
+                "regime_reason": regime.get("reason"),
+                "regime_evidence": dict(regime.get("evidence") or {}),
+                "strategy_candidates": candidates,
+                "strategy_votes": decision.get("strategy_votes") or {},
+                "selection_policy": decision.get("selection_policy") or {},
+            })
         for strategy_id, candidate in candidates.items():
             direction = str(candidate.get("direction") or "").upper()
             entry_ref = float(candidate.get("entry_reference") or 0.0)
@@ -299,6 +327,8 @@ def build_consensus_signals(
                 "strategy_version": candidate.get("strategy_version"),
                 "confidence": candidate.get("confidence"),
                 "candidate_score": candidate.get("candidate_score"),
+                "selection_eligible": bool(candidate.get("selection_eligible", False)),
+                "candidate_reason": candidate.get("reason") or "",
                 "evidence": dict(candidate.get("evidence") or {}),
                 "selected_for_portfolio": bool(candidate.get("selected_for_portfolio", False)),
                 "consensus_snapshot": snapshot,

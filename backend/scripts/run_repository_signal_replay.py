@@ -7,7 +7,10 @@ regime-aware strategy selector against historical paired BID/ASK bars.
 from __future__ import annotations
 
 import argparse
+import csv
+import gzip
 import json
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -37,7 +40,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
     quote_point = 0.00001
     observed_spread = (m1["ask_open"] - m1["bid_open"]).astype(float)
     fallback_spread_price = float(observed_spread.median())
-    signals = build_consensus_signals(
+    decision_trace: list[dict] = []
+    strategy_signal_matrix = build_consensus_signals(
         frames["M5"].to_dict("records"),
         frames["M15"].to_dict("records"),
         frames["H1"].to_dict("records"),
@@ -50,7 +54,18 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
         feed_key=f"dukascopy:repository:{symbol.lower()}",
         broker_key="dukascopy",
         server_key="repository",
+        return_strategy_signals=True,
+        decision_trace=decision_trace,
     )
+    signals = [None] * len(frames["M5"])
+    for index in range(len(signals)):
+        selected_candidates = [
+            items[index] for items in strategy_signal_matrix.values()
+            if items[index] is not None and items[index].get("selected_for_portfolio") is True
+        ]
+        if len(selected_candidates) > 1:
+            raise ValueError(f"multiple selected strategy candidates at M5 index {index}")
+        signals[index] = selected_candidates[0] if selected_candidates else None
     m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
     indices = [i for i, keep in enumerate(mask) if keep]
@@ -60,6 +75,102 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
     buy = sum(1 for item in selected if item and item.get("direction") == "BUY")
     sell = sum(1 for item in selected if item and item.get("direction") == "SELL")
     no_signal = len(selected) - buy - sell
+
+    counts = Counter()
+    no_trade_reasons = Counter()
+    arbitration_counts = Counter()
+    regime_counts = Counter()
+    strategy_reason_counts = defaultdict(Counter)
+    strategy_stats = {
+        name: {
+            "candidate_count": 0, "eligible_candidate_count": 0,
+            "selected_count": 0, "buy_candidates": 0, "sell_candidates": 0,
+            "candidate_reasons": Counter(), "regimes": Counter(), "scores": [],
+        }
+        for name in strategy_signal_matrix
+    }
+    audit_events = []
+    for index in indices:
+        trace = decision_trace[index] if index < len(decision_trace) else {}
+        counts["m5_decisions"] += 1
+        if trace.get("approved"):
+            counts["approved_entries"] += 1
+        else:
+            counts["no_trade_decisions"] += 1
+            no_trade_reasons[trace.get("reason") or "unknown"] += 1
+        regime_counts[trace.get("regime") or "UNKNOWN_OR_WARMUP"] += 1
+        policy = trace.get("selection_policy") or {}
+        arbitration_counts[policy.get("arbitration") or trace.get("reason") or "not_evaluated"] += 1
+        candidates = trace.get("strategy_candidates") or {}
+        votes = trace.get("strategy_votes") or {}
+        for strategy_id, vote in votes.items():
+            if vote.get("reason"):
+                strategy_reason_counts[strategy_id][str(vote["reason"])] += 1
+        for strategy_id, candidate in candidates.items():
+            stats = strategy_stats.setdefault(strategy_id, {
+                "candidate_count": 0, "eligible_candidate_count": 0,
+                "selected_count": 0, "buy_candidates": 0, "sell_candidates": 0,
+                "candidate_reasons": Counter(), "regimes": Counter(), "scores": [],
+            })
+            stats["candidate_count"] += 1
+            stats["eligible_candidate_count"] += int(bool(candidate.get("selection_eligible")))
+            stats["selected_count"] += int(bool(candidate.get("selected_for_portfolio")))
+            direction = str(candidate.get("direction") or "").upper()
+            stats["buy_candidates"] += int(direction == "BUY")
+            stats["sell_candidates"] += int(direction == "SELL")
+            stats["candidate_reasons"][str(candidate.get("reason") or "unspecified")] += 1
+            stats["regimes"][str(candidate.get("regime") or "UNKNOWN")] += 1
+            if candidate.get("candidate_score") is not None:
+                stats["scores"].append(float(candidate["candidate_score"]))
+        if candidates or trace.get("approved"):
+            selected_id = trace.get("selected_strategy")
+            selected_candidate = candidates.get(selected_id, {}) if selected_id else {}
+            audit_events.append({
+                "decision_time": trace.get("decision_time"),
+                "direction": trace.get("direction", "HOLD"),
+                "approved": bool(trace.get("approved")),
+                "decision_reason": trace.get("reason", ""),
+                "selected_strategy": selected_id or "",
+                "selected_strategy_reason": selected_candidate.get("reason", ""),
+                "selected_candidate_score": selected_candidate.get("candidate_score"),
+                "selected_confidence": selected_candidate.get("confidence"),
+                "regime": trace.get("regime") or "",
+                "regime_confidence": trace.get("regime_confidence"),
+                "regime_reason": trace.get("regime_reason") or "",
+                "arbitration": policy.get("arbitration") or "",
+                "candidate_scores_json": json.dumps(policy.get("candidate_scores") or [], ensure_ascii=False, separators=(",", ":")),
+                "strategy_candidates_json": json.dumps(candidates, ensure_ascii=False, separators=(",", ":")),
+                "regime_evidence_json": json.dumps(trace.get("regime_evidence") or {}, ensure_ascii=False, separators=(",", ":")),
+            })
+
+    normalized_strategy_stats = {}
+    for strategy_id, stats in strategy_stats.items():
+        scores = stats.pop("scores")
+        normalized_strategy_stats[strategy_id] = {
+            **{key: value for key, value in stats.items() if key not in {"candidate_reasons", "regimes"}},
+            "candidate_reasons": dict(stats["candidate_reasons"]),
+            "regimes": dict(stats["regimes"]),
+            "mean_candidate_score": sum(scores) / len(scores) if scores else None,
+            "minimum_candidate_score_observed": min(scores) if scores else None,
+            "maximum_candidate_score_observed": max(scores) if scores else None,
+            "score_interpretation": "heuristic ranking score, not a calibrated win probability",
+        }
+    decision_audit = {
+        "decision_count": counts["m5_decisions"],
+        "approved_entry_decisions": counts["approved_entries"],
+        "no_trade_decisions": counts["no_trade_decisions"],
+        "selected_strategy_counts": dict(Counter(row["selected_strategy"] for row in audit_events if row["approved"])),
+        "no_trade_reason_counts": dict(no_trade_reasons),
+        "arbitration_reason_counts": dict(arbitration_counts),
+        "market_regime_counts": dict(regime_counts),
+        "per_strategy": normalized_strategy_stats,
+        "per_strategy_non_candidate_reason_counts": {key: dict(value) for key, value in strategy_reason_counts.items()},
+        "explanation_contract": {
+            "why_entry": "decision_reason + selected_strategy_reason + regime evidence + candidate evidence in event ledger",
+            "why_strategy_selected": "candidate scores, eligibility, direction, arbitration and selected_for_portfolio in event ledger",
+            "score_warning": "candidate_score is a heuristic ranking score, not a win probability",
+        },
+    }
     return {
         "mode": "SIGNAL_ONLY_NO_PNL",
         "symbol": symbol,
@@ -74,6 +185,13 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "m15_bars_all": len(frames["M15"]),
             "h1_bars_all": len(frames["H1"]),
             "m5_bars_tested": len(selected),
+        },
+        "decision_audit": decision_audit,
+        "decision_audit_events": audit_events,
+        "profitability_evidence": {
+            "status": "BLOCKED_UNVERIFIED_BROKER_COSTS_AND_CONTRACT",
+            "pnl_calculated": False,
+            "reason": "Signal replay cannot establish net profitability. The exact target MT5 broker/account profiles still lack verified contract, commission, slippage and swap evidence.",
         },
         "consensus": {
             "buy_signals": buy,
@@ -126,8 +244,26 @@ def main() -> int:
         try:
             report = run_symbol(args.data_dir, symbol, args.start, args.end)
             destination = args.output_dir / f"{symbol}_SIGNAL_ONLY_{args.start:%Y%m%d}_{args.end:%Y%m%d}.json"
+            events = report.pop("decision_audit_events", [])
             destination.write_text(json.dumps(report, indent=2), encoding="utf-8")
-            print(json.dumps({"symbol": symbol, "report": str(destination), **report["consensus"]}))
+            audit_path = args.output_dir / f"{symbol}_DECISION_AUDIT_{args.start:%Y%m%d}_{args.end:%Y%m%d}.csv.gz"
+            audit_fields = [
+                "decision_time", "direction", "approved", "decision_reason",
+                "selected_strategy", "selected_strategy_reason", "selected_candidate_score",
+                "selected_confidence", "regime", "regime_confidence", "regime_reason",
+                "arbitration", "candidate_scores_json", "strategy_candidates_json",
+                "regime_evidence_json",
+            ]
+            with gzip.open(audit_path, "wt", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=audit_fields)
+                writer.writeheader()
+                writer.writerows(events)
+            print(json.dumps({
+                "symbol": symbol, "report": str(destination),
+                "decision_audit": report["decision_audit"],
+                "event_ledger": str(audit_path),
+                "profitability_evidence": report["profitability_evidence"],
+            }, ensure_ascii=False))
         except Exception as exc:
             errors.append((symbol, str(exc)))
             print(json.dumps({"symbol": symbol, "error": str(exc)}))

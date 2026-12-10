@@ -221,12 +221,20 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
     monkeypatch.setattr(historical_backtest, "MarketStructureEngine", FakeStructureEngine)
     monkeypatch.setattr(historical_backtest, "evaluate_signal_decision", fake_decision)
 
+    decision_trace = []
     matrix = build_consensus_signals(
         m5, m15, h1, "EURUSD",
         spread_price=0.0001, point=0.00001,
         feed_key="demo-feed", broker_key="demo-broker",
         server_key="demo-server", return_strategy_signals=True,
+        decision_trace=decision_trace,
     )
+    assert len(decision_trace) == len(m5)
+    evaluated = [row for row in decision_trace if row["decision_status"] == "evaluated"]
+    assert evaluated
+    assert evaluated[0]["reason"] == "test_candidate"
+    assert evaluated[0]["selected_strategy"] == "trend_following"
+    assert set(evaluated[0]["strategy_candidates"]) == {"trend_following", "mean_reversion"}
     assert set(matrix) == {"trend_following", "mean_reversion", "orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"}
     assert all(matrix[name] == [None] * len(m5) for name in ("orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"))
     trend_emitted = [item for item in matrix["trend_following"] if item is not None]
@@ -237,6 +245,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
     assert all(item["target_distance"] == pytest.approx(0.002) for item in trend_emitted + range_emitted)
     assert all(item["selected_for_portfolio"] is True for item in trend_emitted)
     assert all(item["selected_for_portfolio"] is False for item in range_emitted)
+    assert all("selection_eligible" in item for item in trend_emitted + range_emitted)
 
 
 def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():
