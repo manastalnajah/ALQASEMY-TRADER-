@@ -18,7 +18,7 @@ def test_ou_parameters_handle_a_valid_mean_reverting_ar1_series():
     engine = QuantEngine()
     values = [0.0]
     for index in range(1, 300):
-        values.append(0.75 * values[-1] + (0.1 if index % 2 else -0.1))
+        values.append(0.8 * values[-1] + np.sin(index * 0.37) * 0.01)
     theta, mu, half_life = engine.calculate_ou_params(np.asarray(values))
     assert theta > 0
     assert np.isfinite(mu)

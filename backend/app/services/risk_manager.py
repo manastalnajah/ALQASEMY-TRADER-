@@ -136,10 +136,18 @@ async def _symbol_spec(db: AsyncSession, symbol: str, account_id: str):
 
 
 def calculate_position_size(equity: float, risk_pct: float, entry: float, stop: float, spec) -> float:
-    if equity <= 0 or risk_pct <= 0 or entry <= 0 or stop <= 0 or not spec:
+    try:
+        equity, risk_pct, entry, stop = map(float, (equity, risk_pct, entry, stop))
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if (not all(math.isfinite(value) for value in (equity, risk_pct, entry, stop))
+            or equity <= 0 or risk_pct <= 0 or entry <= 0 or stop <= 0 or not spec):
         return 0.0
     if isinstance(spec, ContractSpec):
-        return spec.size_for_risk(equity, risk_pct, abs(entry-stop))
+        try:
+            return spec.size_for_risk(equity, risk_pct, abs(entry-stop))
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
     def v(key):
         try:
             return spec[key]
@@ -224,9 +232,13 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     margin = float(account["margin"] or 0)
     account_number = account["account_number"]
     
+    if not all(math.isfinite(value) for value in (equity, balance, margin_level, margin)):
+        return None, "INVALID_ACCOUNT_METRICS"
     if equity <= 0 or balance <= 0:
         return None, "INVALID_ACCOUNT_EQUITY"
-    if margin_level and margin_level < config.min_margin_level_pct:
+    if margin > 0 and (
+        margin_level <= 0 or margin_level < config.min_margin_level_pct
+    ):
         return None, "LOW_MARGIN_LEVEL"
     if margin > 0 and ((margin / equity) * 100.0) > config.max_margin_usage_pct:
         return None, "HIGH_MARGIN_USAGE"
@@ -235,8 +247,13 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     if state["trading_halted"]:
         return None, f"RISK_HALTED:{state['halt_reason']}"
 
-    daily_loss_pct = max(0.0, (float(state["day_start_equity"]) - equity) / float(state["day_start_equity"]) * 100.0) if state["day_start_equity"] else 0.0
-    drawdown_pct = max(0.0, (float(state["high_water_equity"]) - equity) / float(state["high_water_equity"]) * 100.0) if state["high_water_equity"] else 0.0
+    day_start_equity = float(state.get("day_start_equity") or 0.0)
+    high_water_equity = float(state.get("high_water_equity") or 0.0)
+    if (not math.isfinite(day_start_equity) or not math.isfinite(high_water_equity)
+            or day_start_equity <= 0 or high_water_equity <= 0):
+        return None, "INVALID_RISK_STATE"
+    daily_loss_pct = max(0.0, (day_start_equity - equity) / day_start_equity * 100.0)
+    drawdown_pct = max(0.0, (high_water_equity - equity) / high_water_equity * 100.0)
     
     if daily_loss_pct >= config.max_daily_loss_pct:
         await db.execute(text("""
