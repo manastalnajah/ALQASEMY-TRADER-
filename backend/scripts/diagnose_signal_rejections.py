@@ -23,7 +23,6 @@ from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 from app.services.signal_decision import evaluate_signal_decision
-from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.strategies.strategy_manager import manager as strategy_manager
 from app.config import config
 
@@ -70,6 +69,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     m1 = load_paired_m1(data_dir, symbol, start=warmup, end=finish)
     frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
     quote_point = 0.00001
+    fallback_spread_price = float((m1["ask_open"] - m1["bid_open"]).astype(float).median())
     m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     m15 = validate_closed_bars(frames["M15"].to_dict("records"), "M15")
     h1 = validate_closed_bars(frames["H1"].to_dict("records"), "H1")
@@ -130,7 +130,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             point=quote_point, max_spread_points=float(config.max_spread_points),
             broker_key="dukascopy", server_key="repository",
             feed_key=f"dukascopy:repository:{symbol.lower()}",
-            spread_fallback_price=0.0,
+            spread_fallback_price=fallback_spread_price,
         )
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
