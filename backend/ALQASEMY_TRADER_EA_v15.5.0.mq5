@@ -15,6 +15,10 @@
 //|     CLOSE_POSITION, PARTIAL_CLOSE, MOVE_TO_BREAKEVEN,            |
 //|     TRAILING_STOP                                                |
 //|   - New: ReportPositionCommand() reports to /position-commands   |
+//|   - Added IANA broker timezone support for candle/spec sync       |
+//|   - Verifies the latest closed candle persisted before success    |
+//|   - Sends swap mode, triple-rollover day and margin estimate      |
+//|   - Aligns terminal risk limits and UTC daily reset with backend  |
 //+------------------------------------------------------------------+
 #property strict
 #property version "15.50"
@@ -57,6 +61,7 @@ input int    QuoteSyncSeconds         = 8;   // Keep quote age below the backend
 input int    HistorySyncSeconds       = 900; // Trade history is not a high-frequency feed
 input int    HttpTimeoutMs           = 5000;
 input bool   BackendSendsUTC         = true;
+input string BrokerServerTimeZone    = ""; // IANA zone, e.g. Europe/London; blank keeps legacy offset mode.
 input bool   WarnIfSyncScopeWide     = true;
 input bool   ReportTPExtensions      = false;
 input bool   EnablePositionMgmtPoll  = true;   // ✅ جديد: تفعيل polling أوامر الإدارة
@@ -108,7 +113,7 @@ input double MaxSymbolExposureLots   = 1.00;
 input double MaxDailyLossPct         = 3.00;
 input double MaxDrawdownPct          = 10.00;
 input double MinMarginLevelPct       = 300.0;
-input long   MaxSpreadPoints         = 300;
+input long   MaxSpreadPoints         = 350;
 input double MaxGoldVolume           = 0.05;
 input bool   UseManualRiskFallback   = true;
 
@@ -644,6 +649,30 @@ string IsoTime(datetime broker_time)
                        d.year, d.mon, d.day, d.hour, d.min, d.sec);
 }
 
+string BrokerLocalIsoTime(datetime broker_time)
+{
+   MqlDateTime d;
+   TimeToStruct(broker_time, d);
+   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02d",
+                       d.year, d.mon, d.day, d.hour, d.min, d.sec);
+}
+
+datetime ParseBrokerLocalIsoTime(string value)
+{
+   if(StringLen(value) < 19) return 0;
+   string v = StringSubstr(value, 0, 19);
+   StringReplace(v, "-", ".");
+   StringReplace(v, "T", " ");
+   return StringToTime(v);
+}
+
+string CandleTimestamp(datetime broker_time)
+{
+   if(BrokerServerTimeZone != "")
+      return BrokerLocalIsoTime(broker_time);
+   return IsoTime(broker_time);
+}
+
 string TimeframeName(ENUM_TIMEFRAMES timeframe)
 {
    string tf = EnumToString(timeframe);
@@ -960,11 +989,10 @@ string RiskStateScope()
    // A login number can exist at multiple brokers/servers. Keep local risk
    // state isolated by account, server identity and EA magic number.
    string server = AccountInfoString(ACCOUNT_SERVER);
-   uint hash = 2166136261;
-   for(int i=0; i<StringLen(server); i++)
-      hash = (hash ^ (uint)StringGetCharacter(server, i)) * 16777619;
+   ulong server_hash = Fnv1a(server);
    return IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + "."
-          + IntegerToString((long)hash) + "." + IntegerToString(Magic);
+          + IntegerToString((long)(server_hash % 2147483647)) + "."
+          + IntegerToString(Magic);
 }
 
 string GVDailyKey()
@@ -1864,13 +1892,20 @@ int InitialCandleCount(ENUM_TIMEFRAMES timeframe)
 datetime BackendLastCandleTime(string symbol, ENUM_TIMEFRAMES timeframe)
 {
    string response;
-   long account_number = (long)AccountInfoInteger(ACCOUNT_LOGIN);
-   if(!Http("GET",
-            "/api/v1/mt5/candles/status?symbol=" + Canonical(symbol) +
-            "&timeframe=" + TimeframeName(timeframe) +
-            "&feed_key=" + UrlEncodeQuery(BrokerFeedKey()),
-            "", response))
+   string path = "/api/v1/mt5/candles/status?symbol=" + Canonical(symbol) +
+                 "&timeframe=" + TimeframeName(timeframe) +
+                 "&feed_key=" + UrlEncodeQuery(BrokerFeedKey());
+   if(BrokerServerTimeZone != "")
+      path += "&server_timezone=" + UrlEncodeQuery(BrokerServerTimeZone);
+   if(!Http("GET", path, "", response))
       return 0;
+
+   if(BrokerServerTimeZone != "")
+   {
+      string last_server = JStr(response, "last_open_time_server");
+      if(last_server == "") return 0;
+      return ParseBrokerLocalIsoTime(last_server);
+   }
 
    string last = JStr(response, "last_open_time");
    if(last == "") return 0;
@@ -1932,7 +1967,7 @@ string BuildCandleArray(string symbol, ENUM_TIMEFRAMES timeframe,
          "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"open_time\":\"%s\","
          "\"open\":%s,\"high\":%s,\"low\":%s,\"close\":%s,\"volume\":%I64d,"
          "\"is_closed\":%s}",
-         EscapeJson(canonical), EscapeJson(tf), IsoTime(rates[i].time),
+         EscapeJson(canonical), EscapeJson(tf), CandleTimestamp(rates[i].time),
          DoubleToString(rates[i].open,  digits),
          DoubleToString(rates[i].high,  digits),
          DoubleToString(rates[i].low,   digits),
@@ -1958,22 +1993,34 @@ bool SyncTimeframe(string symbol, ENUM_TIMEFRAMES timeframe)
       {
          LogWarn(StringFormat("CANDLE_SYNC_NO_DATA_OR_INVALID_WATERMARK %s %s last=%s",
                               Canonical(symbol), TimeframeName(timeframe),
-                              last_backend_time > 0 ? IsoTime(last_backend_time) : "none"));
+                              last_backend_time > 0 ? CandleTimestamp(last_backend_time) : "none"));
          return false;
       }
 
       string body = StringFormat(
          "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
-         "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
+         "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"server_timezone\":\"%s\","
+         "\"candles\":[%s],\"ea_id\":\"%s\"}",
          (long)AccountInfoInteger(ACCOUNT_LOGIN),EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
          EscapeJson(AccountInfoString(ACCOUNT_SERVER)),EscapeJson(Canonical(symbol)),
-         EscapeJson(TimeframeName(timeframe)),candles,EscapeJson(EAId)
+         EscapeJson(TimeframeName(timeframe)),EscapeJson(BrokerServerTimeZone),candles,EscapeJson(EAId)
       );
 
       string out;
       if(!Http("POST", "/api/v1/mt5/candles/sync", body, out)) return false;
       if(BackendLastCandleTime(symbol, timeframe) <= last_backend_time) break;
       rounds++;
+   }
+
+   datetime expected_latest = iTime(symbol, timeframe, 1);
+   datetime persisted_latest = BackendLastCandleTime(symbol, timeframe);
+   if(expected_latest <= 0 || persisted_latest < expected_latest)
+   {
+      LogWarn(StringFormat("CANDLE_SYNC_WATERMARK_INCOMPLETE %s %s expected=%s persisted=%s",
+                           Canonical(symbol), TimeframeName(timeframe),
+                           CandleTimestamp(expected_latest),
+                           persisted_latest > 0 ? CandleTimestamp(persisted_latest) : "none"));
+      return false;
    }
    return true;
 }
@@ -2001,6 +2048,18 @@ bool SyncSymbol(string symbol)
    double contract=SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE);
    double swap_long=SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG);
    double swap_short=SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT);
+   int swap_mode=(int)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE);
+   int swap_rollover3days=(int)SymbolInfoInteger(symbol,SYMBOL_SWAP_ROLLOVER3DAYS);
+   double margin_buy=0.0, margin_sell=0.0;
+   bool margin_buy_known=false, margin_sell_known=false;
+   MqlTick margin_tick;
+   if(SymbolInfoTick(symbol,margin_tick))
+   {
+      margin_buy_known=OrderCalcMargin(ORDER_TYPE_BUY,symbol,1.0,margin_tick.ask,margin_buy);
+      margin_sell_known=OrderCalcMargin(ORDER_TYPE_SELL,symbol,1.0,margin_tick.bid,margin_sell);
+   }
+   bool margin_known=margin_buy_known && margin_sell_known && margin_buy>0.0 && margin_sell>0.0;
+   double margin_per_lot=margin_known ? MathMax(margin_buy,margin_sell) : 0.0;
    string account_currency=AccountInfoString(ACCOUNT_CURRENCY);
    string profit_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT);
    string margin_currency=SymbolInfoString(symbol,SYMBOL_CURRENCY_MARGIN);
@@ -2019,14 +2078,19 @@ bool SyncSymbol(string symbol)
       "\"margin_currency\":\"%s\",\"calculation_mode\":%d,\"spread_points\":%d,"
       "\"volume_min\":%.8f,\"volume_max\":%.8f,\"volume_step\":%.8f,"
       "\"stops_level_points\":%d,\"freeze_level_points\":%d,"
-      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f}",
+      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f,"
+      "\"swap_mode\":%d,\"swap_rollover3days\":%d,\"server_timezone\":\"%s\","
+      "\"margin_per_lot\":%.8f,\"margin_known\":%s,"
+      "\"commission_per_lot\":0.0,\"commission_known\":false,"
+      "\"commission_source\":\"UNAVAILABLE_FROM_SYMBOL_INFO\"}",
       (long)AccountInfoInteger(ACCOUNT_LOGIN),
       EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),
       EscapeJson(exact_symbol),EscapeJson(exact_symbol),digits,point,tick_size,tick_value,
       tick_value_loss,tick_value_profit,EscapeJson(account_currency),
       EscapeJson(profit_currency),EscapeJson(margin_currency),calculation_mode,spread_points,
-      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short
+      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short,swap_mode,swap_rollover3days,
+      EscapeJson(BrokerServerTimeZone),margin_per_lot,margin_known ? "true" : "false"
    );
 
    string out;
@@ -2071,17 +2135,18 @@ bool SyncOneClosedCandle(string symbol, ENUM_TIMEFRAMES timeframe)
    string item=StringFormat(
       "{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"open_time\":\"%s\","
       "\"open\":%s,\"high\":%s,\"low\":%s,\"close\":%s,\"volume\":%I64d,\"is_closed\":true}",
-      EscapeJson(Canonical(symbol)),EscapeJson(TimeframeName(timeframe)),IsoTime(rates[0].time),
+      EscapeJson(Canonical(symbol)),EscapeJson(TimeframeName(timeframe)),CandleTimestamp(rates[0].time),
       DoubleToString(rates[0].open,digits),DoubleToString(rates[0].high,digits),
       DoubleToString(rates[0].low,digits),DoubleToString(rates[0].close,digits),
       (long)rates[0].tick_volume
    );
    string body=StringFormat(
       "{\"account_number\":%I64d,\"broker\":\"%s\",\"server\":\"%s\","
-      "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"candles\":[%s],\"ea_id\":\"%s\"}",
+      "\"symbol\":\"%s\",\"timeframe\":\"%s\",\"server_timezone\":\"%s\","
+      "\"candles\":[%s],\"ea_id\":\"%s\"}",
       (long)AccountInfoInteger(ACCOUNT_LOGIN),EscapeJson(AccountInfoString(ACCOUNT_COMPANY)),
       EscapeJson(AccountInfoString(ACCOUNT_SERVER)),EscapeJson(Canonical(symbol)),
-      EscapeJson(TimeframeName(timeframe)),item,EscapeJson(EAId)
+      EscapeJson(TimeframeName(timeframe)),EscapeJson(BrokerServerTimeZone),item,EscapeJson(EAId)
    );
    string out;
    if(!Http("POST","/api/v1/mt5/candles/sync",body,out)) return false;
@@ -3410,6 +3475,11 @@ int OnInit()
 
    g_exec_mutex_key   = MutexName();
    g_exec_mutex_token = BuildInstanceToken();
+
+   if(BrokerServerTimeZone == "")
+      LogWarn("BROKER_SERVER_TIMEZONE_UNSET: candle timestamps use legacy current-offset UTC conversion; historical DST and swap modelling are not verified.");
+   else
+      LogInfo("Broker server timezone configured: " + BrokerServerTimeZone);
 
    if(WarnIfSyncScopeWide && SyncScope == ALL_ACCOUNT_POSITIONS)
       LogWarn("SyncScope = ALL_ACCOUNT_POSITIONS. Make sure Backend DB keys rows by (account_number, magic, ticket).");
