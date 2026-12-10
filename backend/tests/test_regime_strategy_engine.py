@@ -89,7 +89,7 @@ def test_timeframe_sync_uses_completed_close_times_not_higher_timeframe_open_tim
     assert h1[-1]["open_time"] < m5[-1]["open_time"]
     assert m15[-1]["open_time"] < m5[-1]["open_time"]
     assessment = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
-    assert assessment.reason != "timeframe_snapshot_mismatch_or_stale"
+    assert not assessment.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
 def test_timeframe_sync_rejects_higher_timeframe_candle_not_yet_closed():
@@ -107,7 +107,7 @@ def test_timeframe_snapshot_mismatch_fails_closed():
     m5[-1]["open_time"] = (stamp - timedelta(minutes=5)).isoformat()
     result = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
     assert result.regime is Regime.UNKNOWN
-    assert result.reason == "timeframe_snapshot_mismatch_or_stale"
+    assert result.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
 def test_trend_and_mean_reversion_are_disjoint_regime_families():
