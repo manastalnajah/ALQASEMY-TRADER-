@@ -29,7 +29,7 @@ async def _account(db: AsyncSession, account_id: str):
     """جلب الحساب بناءً على المعرف الفريد UUID وليس عشوائياً"""
     return (await db.execute(text("""
         SELECT id AS account_id, account_number, broker_key, server_key, currency, balance, equity, margin, free_margin, margin_level,
-               is_connected, last_heartbeat, last_sync
+               is_connected, is_active, is_trade_allowed, last_heartbeat, last_sync
         FROM trading_accounts
         WHERE id = :account_id
     """), {"account_id": account_id})).mappings().first()
@@ -42,6 +42,10 @@ async def _fresh_account(db: AsyncSession, account_id: str):
         return None, "NO_ACCOUNT"
     if not account["is_connected"]:
         return None, "ACCOUNT_CONNECTED_FALSE"
+    if not account.get("is_active", False):
+        return None, "ACCOUNT_INACTIVE"
+    if not account.get("is_trade_allowed", False):
+        return None, "ACCOUNT_TRADING_NOT_ALLOWED"
     stamp = account.get("last_heartbeat") or account.get("last_sync")
     if stamp is None:
         return None, "ACCOUNT_TIMESTAMP_MISSING"
@@ -112,18 +116,19 @@ async def _get_or_create_risk_state(db: AsyncSession, account_id: str, equity: f
 # 🛠️ تحويل إلى async
 async def _active_counts(db: AsyncSession, account_id: str, account_number: int, symbol: str):
     """فصل الأوامر والصفقات المعلقة لمنع التداخل (تم التحديث ليتوافق مع الجداول الجديدة)"""
+    # max_pending_orders is an account-wide limit. A per-symbol count here
+    # allowed one queued order for EURUSD and another for GBPUSD to bypass it.
     command_row = (await db.execute(text("""
         SELECT COUNT(*) AS pending
         FROM trade_commands
-        WHERE account_id=:account_id AND symbol=:symbol AND status IN ('pending','processing')
-    """), {"account_id": account_id, "symbol": symbol})).mappings().first()
-    
-    # استخدام الجدول الصحيح pending_orders
+        WHERE account_id=:account_id AND status IN ('pending','processing')
+    """), {"account_id": account_id})).mappings().first()
+
     live_pending = (await db.execute(text("""
         SELECT COUNT(*) AS pending
-        FROM pending_orders WHERE account_id=:account_id AND symbol=:symbol
-    """), {"account_id": account_id, "symbol": symbol})).mappings().first()
-    
+        FROM pending_orders WHERE account_id=:account_id
+    """), {"account_id": account_id})).mappings().first()
+
     return int(command_row["pending"] or 0) + int(live_pending["pending"] or 0)
 
 

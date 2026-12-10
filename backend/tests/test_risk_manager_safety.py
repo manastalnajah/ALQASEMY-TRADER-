@@ -100,3 +100,58 @@ def test_validate_and_size_rejects_invalid_prices_before_database_access(order_t
 
 def test_position_sizing_rejects_non_finite_account_values():
     assert risk_manager.calculate_position_size(float("nan"), 0.5, 1.1, 1.09, {}) == 0.0
+
+
+def test_fresh_account_rejects_accounts_that_are_not_active_or_trade_allowed():
+    class AccountDB:
+        def __init__(self, row):
+            self.row = row
+
+        async def execute(self, *_args, **_kwargs):
+            return _Result(self.row)
+
+    base = {
+        "is_connected": True,
+        "is_active": True,
+        "is_trade_allowed": False,
+        "last_heartbeat": None,
+        "last_sync": None,
+    }
+    account, reason = asyncio.run(risk_manager._fresh_account(AccountDB(base), "account"))
+    assert account is None
+    assert reason == "ACCOUNT_TRADING_NOT_ALLOWED"
+
+    inactive = {**base, "is_active": False, "is_trade_allowed": True}
+    account, reason = asyncio.run(risk_manager._fresh_account(AccountDB(inactive), "account"))
+    assert account is None
+    assert reason == "ACCOUNT_INACTIVE"
+
+
+def test_pending_order_limit_counts_the_whole_account_not_only_one_symbol():
+    class CountResult:
+        def __init__(self, count):
+            self.count = count
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return {"pending": self.count}
+
+    class CountsDB:
+        def __init__(self):
+            self.queries = []
+
+        async def execute(self, statement, params=None):
+            sql = str(statement)
+            self.queries.append((sql, params))
+            return CountResult(1 if "trade_commands" in sql else 1)
+
+    db = CountsDB()
+    total = asyncio.run(risk_manager._active_counts(
+        db, "account-id", 123456, "EURUSD"
+    ))
+    assert total == 2
+    assert len(db.queries) == 2
+    assert all("symbol" not in params for _, params in db.queries)
+    assert all("symbol =" not in sql for sql, _ in db.queries)
