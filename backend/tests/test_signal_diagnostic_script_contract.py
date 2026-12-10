@@ -23,3 +23,4 @@ def test_diagnostic_consensus_counter_is_initialized_before_reporting():
     )
     assert initialized, "consensus_counts must be initialized within run_symbol"
     assert used, "consensus_counts should be part of rejection attribution"
+
