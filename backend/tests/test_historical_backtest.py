@@ -32,6 +32,14 @@ def test_validate_closed_bars_sorts_and_normalizes_utc():
     assert frame.iloc[0]["close_time"] > frame.iloc[0]["open_time"]
 
 
+def test_as_candles_preserves_open_and_close_timestamps_for_engine_sync():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frame = validate_closed_bars(_bars(start, 2, 5), "M5")
+    candles = _as_candles(frame)
+    assert candles[0]["open_time"] == start.isoformat()
+    assert candles[0]["close_time"] == (start + timedelta(minutes=5)).isoformat()
+
+
 def test_validate_closed_bars_preserves_complete_bid_ask_ohlc():
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     rows = _bars(start, 2, 5)
@@ -146,6 +154,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
         assert market["broker_key"] == "demo-broker"
         assert market["server_key"] == "demo-server"
         assert market["feed_key"] == "demo-feed"
+        assert snapshot.startswith("demo-broker|demo-server|demo-feed|EURUSD|M5|")
         assert market["point"] == pytest.approx(0.00001)
         assert market["bid"] < market["ask"]
         return {
