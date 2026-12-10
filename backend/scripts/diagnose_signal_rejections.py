@@ -1,7 +1,7 @@
-"""Diagnostic-only replay: attribute every rejected M5 candle to its actual votes.
+"""Diagnostic-only replay: attribute M5 decisions to regime and named-strategy outcomes.
 
 This script deliberately does not create trading commands or change strategy thresholds.
-It mirrors the core-layer quorum signal replay and emits per-bar JSON/CSV evidence.
+It mirrors the weighted production strategy selector and emits per-bar JSON/CSV evidence.
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 
 from app.indicators.atr import calculate_atr
-from app.services.consensus_engine import REQUIRED_LAYERS
 from app.services.historical_backtest import (
     _as_candles, build_historical_market_snapshot, validate_closed_bars,
 )
@@ -82,15 +81,15 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     structure_engine = MarketStructureEngine(quant)
     rows: list[dict] = []
     skip_counts = Counter()
-    layer_holds = Counter()
-    layer_not_ready = Counter()
-    layer_directions = {name: Counter() for name in REQUIRED_LAYERS}
-    reason_counts = Counter()
-    consensus_counts = Counter()
-    named_strategy_rejections = Counter()
+    strategy_candidate_counts = Counter()
+    strategy_candidate_eligible_counts = Counter()
+    strategy_candidate_selected_counts = Counter()
+    strategy_candidate_directions = {name: Counter() for name in config.enabled_strategies}
+    strategy_candidate_rejection_reasons = Counter()
     named_strategy_directions = {name: Counter() for name in config.enabled_strategies}
     named_strategy_statuses = {name: Counter() for name in config.enabled_strategies}
     named_strategy_reasons = {name: Counter() for name in config.enabled_strategies}
+    portfolio_arbitration_counts = Counter()
     regime_counts = Counter()
     regime_reason_counts = Counter()
     decision_stage_counts = Counter()
@@ -136,27 +135,37 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=config,
         )
-        votes = decision["votes"]
         result = decision["consensus"]
-        vote_items = [_vote_dict(v) for v in votes]
         decision_stage_counts[decision["stage"]] += 1
         regime = decision.get("regime", {})
         regime_counts[regime.get("name", "UNKNOWN")] += 1
         regime_reason_counts[regime.get("reason", "unspecified")] += 1
-        for name, strategy_result in decision["strategy_votes"].items():
+        selection_policy = decision.get("selection_policy") or {}
+        portfolio_arbitration_counts[str(selection_policy.get("arbitration") or "unspecified")] += 1
+
+        for name, strategy_result in decision.get("strategy_votes", {}).items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
             named_strategy_directions.setdefault(name, Counter())[direction] += 1
             named_strategy_statuses.setdefault(name, Counter())[str(strategy_result.get("status") or "unknown")] += 1
             named_strategy_reasons.setdefault(name, Counter())[str(strategy_result.get("reason") or "unspecified")] += 1
-        if decision["stage"] == "alpha_candidate":
-            named_strategy_rejections[decision["reason"]] += 1
-        for item in vote_items:
-            layer_directions[item["layer"]][item["direction"]] += 1
-            if item["direction"] == "HOLD":
-                layer_holds[item["layer"]] += 1
-                reason_counts[f'{item["layer"]}:{item["reason"]}'] += 1
-            if not item["ready"]:
-                layer_not_ready[item["layer"]] += 1
+
+        candidates = decision.get("strategy_candidates") or {}
+        for name, candidate in candidates.items():
+            strategy_candidate_counts[name] += 1
+            direction = str(candidate.get("direction") or "HOLD").upper()
+            strategy_candidate_directions.setdefault(name, Counter())[direction] += 1
+            if candidate.get("selection_eligible"):
+                strategy_candidate_eligible_counts[name] += 1
+            if candidate.get("selected_for_portfolio"):
+                strategy_candidate_selected_counts[name] += 1
+            elif not candidate.get("selection_eligible"):
+                strategy_candidate_rejection_reasons[f"{name}:below_minimum_quality_score"] += 1
+            elif not decision.get("approved"):
+                strategy_candidate_rejection_reasons[
+                    f"{name}:portfolio_arbitration:{decision.get('reason') or 'rejected'}"
+                ] += 1
+            else:
+                strategy_candidate_rejection_reasons[f"{name}:not_selected_by_portfolio"] += 1
 
         final_reason = decision["reason"]
         if decision["approved"]:
@@ -177,18 +186,17 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "quant_signal": quant_report.get("suggested_signal") if isinstance(quant_report, dict) else None,
             "consensus_direction": result.direction,
             "decision_stage": decision["stage"],
-            "strategy_votes": decision["strategy_votes"],
-            "votes": vote_items,
+            "strategy_votes": decision.get("strategy_votes", {}),
+            "strategy_candidates": candidates,
+            "selection_policy": selection_policy,
         })
         rows.append(record)
 
     # A primary rejection is one final decision per candle; layer vetoes overlap.
     primary = Counter(row["final_reason"] for row in rows)
     total = len(rows)
-    analytical_approved = sum(
-        1 for row in rows
-        if row.get("decision_stage") in {"alpha_candidate", "named_strategy_consensus", "direction_alignment", "approved"}
-    )
+    selected_alpha_candidates = primary["approved_full_gate"]
+    raw_strategy_candidates = sum(strategy_candidate_counts.values())
     report = {
         "mode": "DIAGNOSTIC_ONLY_NO_TRADES_NO_PNL",
         "symbol": symbol,
@@ -196,16 +204,17 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "period_start_utc": start.isoformat(),
         "period_end_exclusive_utc": end.isoformat(),
         "tested_m5_bars": total,
-        "analytical_consensus_approved": analytical_approved,
+        "raw_strategy_candidates": raw_strategy_candidates,
+        "selected_alpha_candidates": selected_alpha_candidates,
         "approved_full_gate": primary["approved_full_gate"],
         "rejected_total": total - primary["approved_full_gate"],
-        "primary_rejection_reasons": dict(primary),
-        "overlapping_layer_veto_counts": dict(layer_holds),
-        "layer_not_ready_counts": dict(layer_not_ready),
-        "layer_direction_counts": {k: dict(v) for k, v in layer_directions.items()},
-        "layer_hold_reason_counts": dict(reason_counts),
-        "consensus_contract_rejections": dict(consensus_counts),
-        "named_strategy_rejections": dict(named_strategy_rejections),
+        "primary_decision_outcomes": dict(primary),
+        "portfolio_arbitration_counts": dict(portfolio_arbitration_counts),
+        "strategy_candidate_counts": dict(strategy_candidate_counts),
+        "strategy_candidate_eligible_counts": dict(strategy_candidate_eligible_counts),
+        "strategy_candidate_selected_counts": dict(strategy_candidate_selected_counts),
+        "strategy_candidate_direction_counts": {k: dict(v) for k, v in strategy_candidate_directions.items()},
+        "strategy_candidate_rejection_reasons": dict(strategy_candidate_rejection_reasons),
         "named_strategy_direction_counts": {k: dict(v) for k, v in named_strategy_directions.items()},
         "named_strategy_status_counts": {k: dict(v) for k, v in named_strategy_statuses.items()},
         "named_strategy_reason_counts": {k: dict(v) for k, v in named_strategy_reasons.items()},
@@ -226,14 +235,16 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     )
     flat = []
     for row in rows:
-        item = {k: v for k, v in row.items() if k not in {"votes", "strategy_votes"}}
-        for vote in row.get("votes", []):
-            prefix = vote["layer"]
-            item[f"{prefix}_direction"] = vote["direction"]
-            item[f"{prefix}_ready"] = vote["ready"]
-            item[f"{prefix}_reason"] = vote["reason"]
+        item = {k: v for k, v in row.items() if k not in {"strategy_votes", "strategy_candidates", "selection_policy"}}
         for name, strategy_result in row.get("strategy_votes", {}).items():
             item[f"strategy_{name}_decision"] = strategy_result.get("decision") or strategy_result.get("signal") or "HOLD"
+            item[f"strategy_{name}_status"] = strategy_result.get("status")
+            item[f"strategy_{name}_reason"] = strategy_result.get("reason")
+        for name, candidate in row.get("strategy_candidates", {}).items():
+            item[f"candidate_{name}_direction"] = candidate.get("direction")
+            item[f"candidate_{name}_score"] = candidate.get("candidate_score")
+            item[f"candidate_{name}_eligible"] = candidate.get("selection_eligible")
+            item[f"candidate_{name}_selected"] = candidate.get("selected_for_portfolio")
         flat.append(item)
     pd.DataFrame(flat).to_csv(output_dir / f"{stem}.csv", index=False)
     print(json.dumps(report, indent=2))
