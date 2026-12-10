@@ -24,3 +24,6 @@ The post-run review found that the previous diagnostics counted selected alpha c
 
 
 Diagnostic follow-up validation requested: rerun backend tests and the 2025 EURUSD/GBPUSD repository signal replay and rejection diagnostics after the observability-only changes.
+
+
+The first observability-validation attempt exposed a Python test assertion typo (JavaScript-style startsWith); corrected to Python startswith before the next rerun.
