@@ -1,7 +1,7 @@
 import pytest
 
 from scripts.run_unified_repair_validation import validate_diagnostic_summary
-from scripts.diagnose_signal_rejections import _classify_h1_freshness, _h1_atr_input_diagnostics
+from scripts.diagnose_signal_rejections import _H1FreshnessTracker, _classify_h1_freshness, _h1_atr_input_diagnostics
 import pandas as pd
 
 
@@ -60,3 +60,53 @@ def test_h1_atr_diagnostics_reject_inconsistent_ohlc_even_if_atr_computes():
     assert result["atr_value"] is None
     assert result["invalid_ohlc_rows"] == 1
     assert result["status"] == "INVALID_OR_INCOMPLETE"
+
+
+
+def test_h1_reopening_context_is_carried_across_contiguous_m5_bars_only():
+    tracker = _H1FreshnessTracker(max_continuity_minutes=10)
+    h1_close = pd.Timestamp("2025-01-03T21:00:00Z")
+    assert tracker.classify(125, 120, "2025-01-04T00:00:00Z", h1_close) == "STALE_WITH_M5_GAP"
+    assert tracker.classify(130, 5, "2025-01-04T00:05:00Z", h1_close) == "STALE_AFTER_M5_REOPEN"
+    assert tracker.classify(135, 5, "2025-01-04T00:10:00Z", h1_close) == "STALE_AFTER_M5_REOPEN"
+
+
+def test_h1_reopening_context_stops_when_new_h1_close_arrives():
+    tracker = _H1FreshnessTracker(max_continuity_minutes=10)
+    tracker.classify(125, 120, "2025-01-04T00:00:00Z", "2025-01-03T21:00:00Z")
+    assert tracker.classify(5, 5, "2025-01-04T00:05:00Z", "2025-01-04T00:00:00Z") == "FRESH"
+    assert tracker.classify(70, 5, "2025-01-04T00:10:00Z", "2025-01-04T00:00:00Z") == "UNEXPLAINED_H1_STALE"
+
+
+def test_h1_reopening_context_resets_on_discontinuity_or_changed_reference():
+    tracker = _H1FreshnessTracker(max_continuity_minutes=10)
+    tracker.classify(125, 120, "2025-01-04T00:00:00Z", "2025-01-03T21:00:00Z")
+    assert tracker.classify(135, 15, "2025-01-04T00:15:00Z", "2025-01-03T21:00:00Z") == "UNEXPLAINED_H1_STALE"
+
+    tracker = _H1FreshnessTracker(max_continuity_minutes=10)
+    tracker.classify(125, 120, "2025-01-04T00:00:00Z", "2025-01-03T21:00:00Z")
+    assert tracker.classify(130, 5, "2025-01-04T00:05:00Z", "2025-01-03T22:00:00Z") == "UNEXPLAINED_H1_STALE"
+
+
+def test_broker_profile_readiness_blocks_missing_fields_for_both_symbols(tmp_path, monkeypatch):
+    import json
+    from scripts import run_unified_repair_validation as validation
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    monkeypatch.setattr(validation, "BACKEND_ROOT", tmp_path)
+    pending = {
+        "status": "BLOCKED_PENDING_MT5_SYMBOL_SPECIFICATION",
+        "contract": {"broker_symbol": None},
+        "execution_costs": {"spread_price": None},
+        "run_policy": {"reason": "Awaiting verified MT5 account data."},
+    }
+    for symbol in ("eurusd", "gbpusd"):
+        (config_dir / f"historical_broker_profile_{symbol}.pending.json").write_text(
+            json.dumps(pending), encoding="utf-8"
+        )
+    result = validation._broker_profile_readiness()
+    assert result["status"] == "BLOCKED"
+    assert result["symbols"]["EURUSD"]["status"] == "BLOCKED"
+    assert result["symbols"]["GBPUSD"]["status"] == "BLOCKED"
+    assert "contract.digits" in result["symbols"]["EURUSD"]["missing_or_unverified_fields"]

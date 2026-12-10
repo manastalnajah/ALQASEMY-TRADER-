@@ -66,3 +66,22 @@ its JSON output and input metadata have been inspected.
 No Demo or live execution is authorized by this preparation. Keep all account
 execution disabled until the historical reports, walk-forward review, and a
 separately approved Demo test are complete.
+
+
+## Freshness diagnostics: market reopening context
+
+The diagnostic replay now carries a confirmed M5 reopening marker across
+subsequent contiguous M5 decisions while the exact same H1 reference remains
+open. The marker expires on a fresh H1 close, a changed H1 reference, a
+non-contiguous M5 interval, or invalid time data. It labels later bars
+`STALE_AFTER_M5_REOPEN`; it does **not** change the production H1 freshness
+gate, whose 60-minute maximum remains enforced. This distinction is diagnostic
+only and cannot authorize a trade.
+
+## Broker evidence status
+
+The EURUSD and GBPUSD pending profile files are independent checklists. Null
+contract/cost fields are deliberately blocked and are not zero-cost assumptions.
+Populate them only from the exact target MT5 account/server Symbol Specification,
+EA `SymbolInfo*` output, and verified commission/slippage/swap evidence.
+Dukascopy candle prices do not establish MetaQuotes-Demo execution costs.

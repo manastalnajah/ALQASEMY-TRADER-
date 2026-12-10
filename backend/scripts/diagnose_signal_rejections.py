@@ -129,8 +129,9 @@ def _minutes_between(later, earlier) -> float | None:
     return (pd.Timestamp(later) - pd.Timestamp(earlier)).total_seconds() / 60.0
 
 def _classify_h1_freshness(h1_age_minutes: float | None,
-                           m5_gap_minutes: float | None) -> str:
-    """Explain stale H1 references without weakening the production freshness gate."""
+                           m5_gap_minutes: float | None,
+                           reopening_context: bool = False) -> str:
+    """Classify H1 age; reopening context is diagnostic only, never a freshness bypass."""
     if h1_age_minutes is None:
         return "MISSING_H1_REFERENCE"
     if not np.isfinite(float(h1_age_minutes)):
@@ -144,7 +145,45 @@ def _classify_h1_freshness(h1_age_minutes: float | None,
             return "INVALID_M5_GAP"
         if m5_gap_minutes >= 60.0:
             return "STALE_WITH_M5_GAP"
+    if reopening_context:
+        return "STALE_AFTER_M5_REOPEN"
     return "UNEXPLAINED_H1_STALE"
+
+
+class _H1FreshnessTracker:
+    """Carry a confirmed M5 reopening marker only across contiguous bars sharing H1."""
+
+    def __init__(self, max_continuity_minutes: float = 10.0):
+        self.max_continuity_minutes = float(max_continuity_minutes)
+        self._active = False
+        self._last_decision_time = None
+        self._last_h1_close = None
+
+    def classify(self, h1_age_minutes, m5_gap_minutes, decision_time, h1_close_time) -> str:
+        decision = pd.Timestamp(decision_time) if decision_time is not None else None
+        h1_close = pd.Timestamp(h1_close_time) if h1_close_time is not None else None
+
+        if h1_age_minutes is None or not np.isfinite(float(h1_age_minutes)) or float(h1_age_minutes) < 0:
+            self._active = False
+        elif float(h1_age_minutes) <= 60.0:
+            self._active = False
+        elif m5_gap_minutes is not None and np.isfinite(float(m5_gap_minutes)) and float(m5_gap_minutes) < 0:
+            self._active = False
+        elif m5_gap_minutes is not None and np.isfinite(float(m5_gap_minutes)) and float(m5_gap_minutes) >= 60.0:
+            self._active = True
+        elif self._active:
+            continuous = False
+            if decision is not None and self._last_decision_time is not None:
+                delta = (decision - self._last_decision_time).total_seconds() / 60.0
+                continuous = 0.0 <= delta <= self.max_continuity_minutes
+            same_h1 = h1_close is not None and self._last_h1_close is not None and h1_close == self._last_h1_close
+            if not (continuous and same_h1):
+                self._active = False
+
+        result = _classify_h1_freshness(h1_age_minutes, m5_gap_minutes, self._active)
+        self._last_decision_time = decision
+        self._last_h1_close = h1_close
+        return result
 
 
 def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
@@ -186,6 +225,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     h1_age_values = []
     h1_stale_samples = []
     h1_staleness_classification_counts = Counter()
+    h1_freshness_tracker = _H1FreshnessTracker(max_continuity_minutes=10.0)
     decision_stage_counts = Counter()
     # Count only decisions rejected by the shared consensus/selection gate.
     # Final approval and post-consensus ATR vetoes are reported separately.
@@ -203,7 +243,10 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         h1_age_minutes = _minutes_between(decision_time, closed_h1.iloc[-1]["close_time"]) if len(closed_h1) else None
         previous_m5_close = m5.iloc[i - 1]["close_time"] if i > 0 else None
         m5_gap_minutes = _minutes_between(current["open_time"], previous_m5_close)
-        h1_freshness_class = _classify_h1_freshness(h1_age_minutes, m5_gap_minutes)
+        last_h1_close_time = closed_h1.iloc[-1]["close_time"] if len(closed_h1) else None
+        h1_freshness_class = h1_freshness_tracker.classify(
+            h1_age_minutes, m5_gap_minutes, decision_time, last_h1_close_time
+        )
         h1_staleness_classification_counts[h1_freshness_class] += 1
         h1_atr_details = _h1_atr_input_diagnostics(closed_h1)
         h1_atr_status_counts[h1_atr_details["status"]] += 1

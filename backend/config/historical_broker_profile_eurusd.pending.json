@@ -1,0 +1,45 @@
+{
+  "profile_name": "MetaQuotes-Demo EURUSD — pending broker verification",
+  "broker": "MetaQuotes Ltd.",
+  "server": "MetaQuotes-Demo",
+  "account_type": "DEMO",
+  "account_currency": "USD",
+  "account_snapshot_date": null,
+  "symbol": "EURUSD",
+  "status": "BLOCKED_PENDING_MT5_SYMBOL_SPECIFICATION",
+  "specification_source_required": "Current MetaQuotes-Demo MT5 Market Watch > EURUSD > Specification, plus EA SymbolInfo* values captured from the target account.",
+  "data_source_note": "Dukascopy BID/ASK historical candles are a separate feed and do not establish MetaQuotes-Demo contract specifications or execution costs.",
+  "contract": {
+    "broker_symbol": null,
+    "digits": null,
+    "point": null,
+    "tick_size": null,
+    "tick_value_per_lot_account_currency": null,
+    "contract_size": null,
+    "volume_min": null,
+    "volume_max": null,
+    "volume_step": null,
+    "stops_level_points": null,
+    "freeze_level_points": null
+  },
+  "execution_costs": {
+    "spread_price": null,
+    "spread_source": null,
+    "slippage_price_per_side": null,
+    "commission_per_lot_round_turn_account_currency": null,
+    "swap_long_per_lot": null,
+    "swap_short_per_lot": null,
+    "triple_swap_day": null
+  },
+  "run_policy": {
+    "allow_quantitative_pnl_backtest": false,
+    "reason": "Required EURUSD contract specifications and broker-specific execution costs have not been supplied or verified. Null values are intentional; no generic or zero-cost assumptions are permitted.",
+    "required_before_unblocking": [
+      "Export current EURUSD MT5 Symbol Specification from the exact target MetaQuotes-Demo account/server.",
+      "Capture SYMBOL_DIGITS, SYMBOL_POINT, SYMBOL_TRADE_TICK_SIZE, SYMBOL_TRADE_TICK_VALUE and SYMBOL_TRADE_CONTRACT_SIZE.",
+      "Capture SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_VOLUME_STEP, SYMBOL_TRADE_STOPS_LEVEL and SYMBOL_TRADE_FREEZE_LEVEL.",
+      "Verify live account-currency commission, spread, adverse slippage, long/short swap and triple-swap weekday.",
+      "Record the exact broker symbol name including any suffix and the observation timestamp."
+    ]
+  }
+}
