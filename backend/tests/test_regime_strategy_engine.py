@@ -69,6 +69,7 @@ def test_regime_classifier_requires_complete_identity_and_synchronized_closed_ca
     m5_next = m5 + [{
         **m5[-1],
         "open_time": next_stamp.isoformat(),
+        "close_time": (next_stamp + timedelta(minutes=5)).isoformat(),
         "open": 1.1120,
         "high": 1.1122,
         "low": 1.1119,
