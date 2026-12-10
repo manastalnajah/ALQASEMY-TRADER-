@@ -196,10 +196,13 @@ def _classify_h1_freshness(h1_age_minutes: float | None,
             return "INVALID_M5_GAP"
         if m5_gap_minutes >= 60.0:
             return "STALE_WITH_M5_GAP"
-    if incomplete_h1_bucket:
-        return "STALE_WITH_INCOMPLETE_H1_BUCKET"
+    # A confirmed contiguous M5 reopening after a long market closure is
+    # the primary cause. Do not mislabel the closed-market hour as a missing
+    # feed bucket merely because it naturally contains no M1/M5 bars.
     if reopening_context:
         return "STALE_AFTER_M5_REOPEN"
+    if incomplete_h1_bucket:
+        return "STALE_WITH_INCOMPLETE_H1_BUCKET"
     return "UNEXPLAINED_H1_STALE"
 
 
