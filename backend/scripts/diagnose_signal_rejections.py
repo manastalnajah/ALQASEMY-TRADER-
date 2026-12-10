@@ -123,10 +123,14 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
             else None
         )
+        current_bid = float(current["bid_close"]) if pd.notna(current.get("bid_close")) else float(current["close"]) - (float(current["ask_open"]) - float(current["bid_open"])) / 2.0
+        current_ask = float(current["ask_close"]) if pd.notna(current.get("ask_close")) else float(current["close"]) + (float(current["ask_open"]) - float(current["bid_open"])) / 2.0
         market = {
             "symbol": symbol, "broker_key": "dukascopy", "server_key": "repository",
             "feed_key": f"dukascopy:repository:{symbol.lower()}",
-            "timeframe": "M5", "candles": candles_m5,
+            "timeframe": "M5", "point": quote_point,
+            "bid": current_bid, "ask": current_ask,
+            "candles": candles_m5,
             "candles_m15": candles_m15, "candles_h1": candles_h1,
             "spread_points": spread_raw, "max_spread_points": float(config.max_spread_points),
         }
