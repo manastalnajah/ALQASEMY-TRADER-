@@ -192,3 +192,17 @@ def test_h1_evidence_reconciles_incomplete_m1_bucket_without_erasing_stale_count
     assert result["passed"] is True
     assert result["stale_with_incomplete_h1_bucket"] == 11
     assert result["unexplained_or_invalid"] == 0
+
+
+
+def test_h1_bucket_m5_coverage_identifies_missing_m5_bars():
+    from scripts.diagnose_signal_rejections import _h1_bucket_m5_coverage
+
+    start = pd.Timestamp("2025-12-04T23:00:00Z")
+    timestamps = pd.date_range(start, periods=12, freq="5min").delete([1, 8])
+    result = _h1_bucket_m5_coverage(pd.DatetimeIndex(timestamps), start)
+    assert result["status"] == "INCOMPLETE_M5_COVERAGE"
+    assert result["expected_m5_bars"] == 12
+    assert result["observed_m5_bars"] == 10
+    assert result["missing_m5_bars"] == 2
+    assert result["complete"] is False

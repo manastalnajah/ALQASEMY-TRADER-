@@ -153,6 +153,31 @@ def _h1_bucket_m1_coverage(m1_times: pd.DatetimeIndex, bucket_start) -> dict:
     }
 
 
+def _h1_bucket_m5_coverage(m5_times: pd.DatetimeIndex, bucket_start) -> dict:
+    """Measure the twelve complete M5 bars expected inside the omitted H1 bucket."""
+    if bucket_start is None or pd.isna(bucket_start):
+        return {"status": "MISSING_H1_REFERENCE", "complete": False}
+    start = pd.Timestamp(bucket_start)
+    start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+    start = start.floor("h")
+    end = start + pd.Timedelta(hours=1)
+    expected = pd.date_range(start=start, periods=12, freq="5min")
+    left = int(m5_times.searchsorted(start, side="left"))
+    right = int(m5_times.searchsorted(end, side="left"))
+    observed = m5_times[left:right]
+    missing = expected.difference(observed)
+    return {
+        "status": "COMPLETE" if len(missing) == 0 else "INCOMPLETE_M5_COVERAGE",
+        "bucket_start_utc": start.isoformat(),
+        "bucket_end_utc": end.isoformat(),
+        "expected_m5_bars": 12,
+        "observed_m5_bars": int(len(observed)),
+        "missing_m5_bars": int(len(missing)),
+        "missing_m5_samples": [value.isoformat() for value in missing[:12]],
+        "complete": len(missing) == 0,
+    }
+
+
 def _classify_h1_freshness(h1_age_minutes: float | None,
                            m5_gap_minutes: float | None,
                            reopening_context: bool = False,
@@ -233,6 +258,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     m15 = validate_closed_bars(frames["M15"].to_dict("records"), "M15")
     h1 = validate_closed_bars(frames["H1"].to_dict("records"), "H1")
+    m5_open_times = pd.DatetimeIndex(m5["open_time"]).sort_values().unique()
     mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
     selected_indices = [i for i, keep in enumerate(mask) if keep]
     m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
@@ -283,6 +309,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         # H1 aggregation drops buckets unless all 60 paired M1 rows exist. Inspect
         # the exact omitted bucket before calling a stale reference unexplained.
         h1_bucket_coverage = _h1_bucket_m1_coverage(m1_open_times, last_h1_close_time)
+        h1_bucket_m5_coverage = _h1_bucket_m5_coverage(m5_open_times, last_h1_close_time)
         incomplete_h1_bucket = (
             h1_age_minutes is not None and h1_age_minutes > 60.0
             and h1_bucket_coverage.get("complete") is False
@@ -314,6 +341,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "m5_gap_minutes_before_decision": m5_gap_minutes,
             "h1_freshness_classification": h1_freshness_class,
             "h1_bucket_m1_coverage": h1_bucket_coverage,
+            "h1_bucket_m5_coverage": h1_bucket_m5_coverage,
             "h1_atr_status": h1_atr_details["status"],
             "h1_atr_input_diagnostics": h1_atr_details,
         })
