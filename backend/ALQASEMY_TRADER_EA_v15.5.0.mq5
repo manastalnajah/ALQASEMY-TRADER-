@@ -98,15 +98,16 @@ input int  TradeCooldownSeconds      = 300;
 // INPUTS — RISK
 //====================================================================
 input group "=== RISK ENGINE ==="
-input double MaxRiskPerTradePct      = 2.00;
-input int    MaxOpenPositionsTotal   = 3;
+// Keep terminal-side guards at least as strict as the backend risk defaults.
+input double MaxRiskPerTradePct      = 0.50;
+input int    MaxOpenPositionsTotal   = 1;
 input int    MaxOpenPositionsPerSymbol = 1;
-input int    MaxPendingOrdersTotal   = 5;
-input int    MaxPendingOrdersPerSymbol = 2;
-input double MaxSymbolExposureLots   = 2.00;
-input double MaxDailyLossPct         = 5.00;
+input int    MaxPendingOrdersTotal   = 1;
+input int    MaxPendingOrdersPerSymbol = 1;
+input double MaxSymbolExposureLots   = 1.00;
+input double MaxDailyLossPct         = 3.00;
 input double MaxDrawdownPct          = 10.00;
-input double MinMarginLevelPct       = 100.0;
+input double MinMarginLevelPct       = 300.0;
 input long   MaxSpreadPoints         = 300;
 input double MaxGoldVolume           = 0.05;
 input bool   UseManualRiskFallback   = true;
@@ -948,26 +949,35 @@ bool ValidateMarketConditions(string symbol, string &reason)
 //====================================================================
 string CurrentDayKey()
 {
-   datetime now = TimeCurrent();
+   datetime now = TimeGMT();
    MqlDateTime d;
    TimeToStruct(now, d);
    return StringFormat("%04d%02d%02d", d.year, d.mon, d.day);
 }
 
+string RiskStateScope()
+{
+   // A login number can exist at multiple brokers/servers. Keep local risk
+   // state isolated by account, server identity and EA magic number.
+   string server = AccountInfoString(ACCOUNT_SERVER);
+   uint hash = 2166136261;
+   for(int i=0; i<StringLen(server); i++)
+      hash = (hash ^ (uint)StringGetCharacter(server, i)) * 16777619;
+   return IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + "."
+          + IntegerToString((long)hash) + "." + IntegerToString(Magic);
+}
+
 string GVDailyKey()
 {
-   return "ALQASEMY." + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN))
-          + "." + IntegerToString(Magic) + ".DAY";
+   return "ALQASEMY." + RiskStateScope() + ".DAY";
 }
 string GVDailyStart()
 {
-   return "ALQASEMY." + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN))
-          + "." + IntegerToString(Magic) + ".DAY_START";
+   return "ALQASEMY." + RiskStateScope() + ".DAY_START";
 }
 string GVHighWater()
 {
-   return "ALQASEMY." + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN))
-          + "." + IntegerToString(Magic) + ".HIGH_WATER";
+   return "ALQASEMY." + RiskStateScope() + ".HIGH_WATER";
 }
 
 void ResetDailyRiskState(bool force)
@@ -979,14 +989,14 @@ void ResetDailyRiskState(bool force)
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
    if(!GlobalVariableCheck(GVDailyKey()))
    {
-      GlobalVariableSet(GVDailyKey(),   (double)TimeCurrent());
+      GlobalVariableSet(GVDailyKey(),   (double)TimeGMT());
       GlobalVariableSet(GVDailyStart(), equity);
       GlobalVariableSet(GVHighWater(),  equity);
       return;
    }
 
    datetime stored_day_stamp = (datetime)GlobalVariableGet(GVDailyKey());
-   datetime now_stamp        = TimeCurrent();
+   datetime now_stamp        = TimeGMT();
    MqlDateTime a, b;
    TimeToStruct(stored_day_stamp, a);
    TimeToStruct(now_stamp, b);

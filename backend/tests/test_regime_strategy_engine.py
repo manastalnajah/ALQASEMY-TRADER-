@@ -192,6 +192,7 @@ def test_account_portfolio_limits_shared_currency_risk_before_execution():
                 "tick_size": 0.00001, "tick_value": 1.0,
                 "volume_min": 0.01, "volume_max": 100,
                 "volume_step": 0.01,
+                "commission_per_lot": 0.0, "commission_known": True,
             },
         }
 
@@ -216,7 +217,7 @@ def test_account_portfolio_respects_existing_position_capacity():
         max_new_positions=0,
     )
     assert result["approved"] is False
-    assert result["rejected"][0]["reason"] == "portfolio_capacity_exceeded_without_calibrated_allocator"
+    assert result["rejected"][0]["reason"] == "account_position_capacity_exhausted"
 
 
 def test_existing_unknown_position_risk_blocks_all_new_candidates():
@@ -249,6 +250,7 @@ def test_account_portfolio_admits_single_candidate_within_risk_limits():
             "symbol": "EURUSD", "equity": 10000, "balance": 10000,
             "tick_size": 0.00001, "tick_value": 1.0,
             "volume_min": 0.01, "volume_max": 100, "volume_step": 0.01,
+            "commission_per_lot": 0.0, "commission_known": True,
         },
     }
     result = construct_account_portfolio(

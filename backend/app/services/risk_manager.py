@@ -294,6 +294,10 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     pending = await _active_counts(db, account_id, account_number, symbol)
     if pending >= config.max_pending_orders:
         return None, "MAX_PENDING_ORDERS"
+    # Pending orders can become positions without another backend risk check.
+    # Reserve open-position capacity for both live positions and queued orders.
+    if open_total + pending >= config.max_open_positions:
+        return None, "MAX_OPEN_AND_PENDING_POSITIONS"
 
     spec = await _symbol_spec(db, symbol, account_id)
     if not spec:

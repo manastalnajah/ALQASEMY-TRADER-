@@ -512,7 +512,9 @@ async def run_cycle():
                     SELECT COUNT(*) FROM pending_orders
                     WHERE account_id = CAST(:account_id AS UUID)
                 """), {"account_id": account_id})).scalar() or 0)
-                open_capacity = max(0, int(config.max_open_positions) - open_count)
+                open_capacity = max(
+                    0, int(config.max_open_positions) - open_count - pending_count - live_pending_count
+                )
                 pending_capacity = max(
                     0, int(config.max_pending_orders) - pending_count - live_pending_count
                 )
