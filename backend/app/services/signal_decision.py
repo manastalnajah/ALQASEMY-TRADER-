@@ -109,7 +109,7 @@ def _transition_candidates(market_data: dict, assessment: RegimeAssessment,
 
     # Transition-to-trend: directional efficiency and EMA separation must both
     # be present; a merely rising/falling market is not sufficient.
-    if (enabled is None or "trend_following" in enabled) and er_h1 >= 0.25 and er_m15 >= 0.22 and trend_gap >= 0.00020:
+    if (enabled is None or "trend_following" in enabled) and not bool(evidence.get("trend_momentum_decay", 0.0)) and er_h1 >= 0.25 and er_m15 >= 0.22 and trend_gap >= 0.00020:
         strategy = _engine.registry.get("trend_following")
         trend_assessment = replace(
             assessment, regime=Regime.TRENDING,
@@ -297,7 +297,9 @@ def evaluate_signal_decision(
         "selected_strategy": selected.strategy_id if selected else None,
         "selection_policy": {
             "name": "weighted_independent_strategy_selection",
-            "version": "1.0.0",
+            "version": "1.1.0",
+            "score_semantics": "heuristic_quality_index_not_win_probability",
+            "empirical_calibration": "applied_only_in_expanding_walk_forward_test_folds",
             "candidate_count": len(raw_candidates),
             "eligible_candidate_count": len(candidates),
             "minimum_candidate_score": MIN_CANDIDATE_SCORE,
