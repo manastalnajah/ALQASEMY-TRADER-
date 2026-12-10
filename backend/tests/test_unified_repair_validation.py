@@ -153,3 +153,42 @@ def test_h1_evidence_still_blocks_unexplained_or_invalid_stale_data():
     result = _h1_freshness_evidence(summary, csv_counts, 100, 2, 100, 2, True)
     assert result["passed"] is False
     assert result["unexplained_or_invalid"] == 1
+
+
+
+def test_h1_bucket_coverage_identifies_missing_m1_minutes():
+    from scripts.diagnose_signal_rejections import _h1_bucket_m1_coverage
+
+    start = pd.Timestamp("2025-12-04T23:00:00Z")
+    timestamps = pd.date_range(start, periods=60, freq="min").delete([3, 19, 41])
+    frame = pd.DataFrame({"open_time": timestamps})
+    result = _h1_bucket_m1_coverage(frame, start)
+    assert result["status"] == "INCOMPLETE_M1_COVERAGE"
+    assert result["expected_m1_rows"] == 60
+    assert result["observed_m1_rows"] == 57
+    assert result["missing_m1_rows"] == 3
+    assert result["complete"] is False
+
+
+def test_incomplete_h1_bucket_is_explanatory_but_never_fresh():
+    assert _classify_h1_freshness(
+        65.0, 5.0, incomplete_h1_bucket=True
+    ) == "STALE_WITH_INCOMPLETE_H1_BUCKET"
+    assert _classify_h1_freshness(
+        60.0, 5.0, incomplete_h1_bucket=True
+    ) == "FRESH"
+
+
+def test_h1_evidence_reconciles_incomplete_m1_bucket_without_erasing_stale_count():
+    _h1_freshness_evidence = _load_unified_repair_module()._h1_freshness_evidence
+    summary = {
+        "h1_staleness_classification_complete": True,
+        "h1_staleness_classification_counts": {
+            "FRESH": 89, "STALE_WITH_INCOMPLETE_H1_BUCKET": 11,
+        },
+    }
+    csv_counts = {"FRESH": 89, "STALE_WITH_INCOMPLETE_H1_BUCKET": 11}
+    result = _h1_freshness_evidence(summary, csv_counts, 100, 11, 100, 11, True)
+    assert result["passed"] is True
+    assert result["stale_with_incomplete_h1_bucket"] == 11
+    assert result["unexplained_or_invalid"] == 0

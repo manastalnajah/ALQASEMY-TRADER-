@@ -48,11 +48,17 @@ def _h1_freshness_evidence(summary: dict, csv_freshness_counts: dict[str, int],
     )
     stale_with_gap = int(freshness_counts.get("STALE_WITH_M5_GAP", 0) or 0)
     stale_after_reopen = int(freshness_counts.get("STALE_AFTER_M5_REOPEN", 0) or 0)
+    stale_with_incomplete_h1_bucket = int(
+        freshness_counts.get("STALE_WITH_INCOMPLETE_H1_BUCKET", 0) or 0
+    )
     unexplained_stale = int(freshness_counts.get("UNEXPLAINED_H1_STALE", 0) or 0)
     invalid_freshness = sum(int(freshness_counts.get(key, 0) or 0) for key in (
         "MISSING_H1_REFERENCE", "INVALID_H1_AGE", "FUTURE_H1_REFERENCE", "INVALID_M5_GAP",
     ))
-    stale_reconciles = stale == stale_with_gap + stale_after_reopen + unexplained_stale
+    stale_reconciles = stale == (
+        stale_with_gap + stale_after_reopen
+        + stale_with_incomplete_h1_bucket + unexplained_stale
+    )
     unresolved_or_unverified = unexplained_stale + invalid_freshness
     passed = (
         freshness_complete and stale_reconciles and unresolved_or_unverified == 0
@@ -64,6 +70,7 @@ def _h1_freshness_evidence(summary: dict, csv_freshness_counts: dict[str, int],
         "stale_reconciles": stale_reconciles,
         "stale_with_gap": stale_with_gap,
         "stale_after_reopen": stale_after_reopen,
+        "stale_with_incomplete_h1_bucket": stale_with_incomplete_h1_bucket,
         "unexplained_or_invalid": unresolved_or_unverified,
         "freshness_counts": freshness_counts,
     }
@@ -180,6 +187,7 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
                      f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, "
                      f"stale_with_initial_m5_gap={freshness_evidence['stale_with_gap']}, "
                      f"stale_after_reopen={freshness_evidence['stale_after_reopen']}, "
+                     f"stale_with_incomplete_h1_bucket={freshness_evidence['stale_with_incomplete_h1_bucket']}, "
                      f"unexplained_or_invalid={freshness_evidence['unexplained_or_invalid']}, "
                      f"freshness_complete={freshness_evidence['freshness_complete']}, "
                      f"freshness_summary={freshness_evidence['freshness_counts']}, "

@@ -128,10 +128,37 @@ def _minutes_between(later, earlier) -> float | None:
         return None
     return (pd.Timestamp(later) - pd.Timestamp(earlier)).total_seconds() / 60.0
 
+def _h1_bucket_m1_coverage(m1: pd.DataFrame, bucket_start) -> dict:
+    """Measure raw paired-M1 coverage for the exact H1 bucket omitted by aggregation."""
+    if bucket_start is None or pd.isna(bucket_start):
+        return {"status": "MISSING_H1_REFERENCE", "complete": False}
+    start = pd.Timestamp(bucket_start)
+    start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+    start = start.floor("h")
+    end = start + pd.Timedelta(hours=1)
+    expected = pd.date_range(start=start, periods=60, freq="min")
+    source_times = pd.to_datetime(m1["open_time"], utc=True, errors="coerce")
+    observed = pd.DatetimeIndex(
+        source_times[(source_times >= start) & (source_times < end)].dropna().unique()
+    ).sort_values()
+    missing = expected.difference(observed)
+    return {
+        "status": "COMPLETE" if len(missing) == 0 else "INCOMPLETE_M1_COVERAGE",
+        "bucket_start_utc": start.isoformat(),
+        "bucket_end_utc": end.isoformat(),
+        "expected_m1_rows": 60,
+        "observed_m1_rows": int(len(observed)),
+        "missing_m1_rows": int(len(missing)),
+        "missing_m1_samples": [value.isoformat() for value in missing[:12]],
+        "complete": len(missing) == 0,
+    }
+
+
 def _classify_h1_freshness(h1_age_minutes: float | None,
                            m5_gap_minutes: float | None,
-                           reopening_context: bool = False) -> str:
-    """Classify H1 age; reopening context is diagnostic only, never a freshness bypass."""
+                           reopening_context: bool = False,
+                           incomplete_h1_bucket: bool = False) -> str:
+    """Classify stale H1 causes; explanatory labels never relax the 60-minute gate."""
     if h1_age_minutes is None:
         return "MISSING_H1_REFERENCE"
     if not np.isfinite(float(h1_age_minutes)):
@@ -145,6 +172,8 @@ def _classify_h1_freshness(h1_age_minutes: float | None,
             return "INVALID_M5_GAP"
         if m5_gap_minutes >= 60.0:
             return "STALE_WITH_M5_GAP"
+    if incomplete_h1_bucket:
+        return "STALE_WITH_INCOMPLETE_H1_BUCKET"
     if reopening_context:
         return "STALE_AFTER_M5_REOPEN"
     return "UNEXPLAINED_H1_STALE"
@@ -159,7 +188,8 @@ class _H1FreshnessTracker:
         self._last_decision_time = None
         self._last_h1_close = None
 
-    def classify(self, h1_age_minutes, m5_gap_minutes, decision_time, h1_close_time) -> str:
+    def classify(self, h1_age_minutes, m5_gap_minutes, decision_time, h1_close_time,
+                 incomplete_h1_bucket: bool = False) -> str:
         decision = pd.Timestamp(decision_time) if decision_time is not None else None
         h1_close = pd.Timestamp(h1_close_time) if h1_close_time is not None else None
 
@@ -180,7 +210,9 @@ class _H1FreshnessTracker:
             if not (continuous and same_h1):
                 self._active = False
 
-        result = _classify_h1_freshness(h1_age_minutes, m5_gap_minutes, self._active)
+        result = _classify_h1_freshness(
+            h1_age_minutes, m5_gap_minutes, self._active, incomplete_h1_bucket
+        )
         self._last_decision_time = decision
         self._last_h1_close = h1_close
         return result
@@ -244,8 +276,18 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         previous_m5_close = m5.iloc[i - 1]["close_time"] if i > 0 else None
         m5_gap_minutes = _minutes_between(current["open_time"], previous_m5_close)
         last_h1_close_time = closed_h1.iloc[-1]["close_time"] if len(closed_h1) else None
+        # H1 aggregation drops buckets unless all 60 paired M1 rows exist. Inspect
+        # the exact omitted bucket before calling a stale reference unexplained.
+        h1_bucket_coverage = _h1_bucket_m1_coverage(m1, last_h1_close_time)
+        incomplete_h1_bucket = (
+            h1_age_minutes is not None and h1_age_minutes > 60.0
+            and h1_bucket_coverage.get("complete") is False
+            and h1_bucket_coverage.get("status") == "INCOMPLETE_M1_COVERAGE"
+            and decision_time >= pd.Timestamp(h1_bucket_coverage["bucket_end_utc"])
+        )
         h1_freshness_class = h1_freshness_tracker.classify(
-            h1_age_minutes, m5_gap_minutes, decision_time, last_h1_close_time
+            h1_age_minutes, m5_gap_minutes, decision_time, last_h1_close_time,
+            incomplete_h1_bucket=incomplete_h1_bucket,
         )
         h1_staleness_classification_counts[h1_freshness_class] += 1
         h1_atr_details = _h1_atr_input_diagnostics(closed_h1)
@@ -267,6 +309,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "h1_age_minutes_at_decision": h1_age_minutes,
             "m5_gap_minutes_before_decision": m5_gap_minutes,
             "h1_freshness_classification": h1_freshness_class,
+            "h1_bucket_m1_coverage": h1_bucket_coverage,
             "h1_atr_status": h1_atr_details["status"],
             "h1_atr_input_diagnostics": h1_atr_details,
         })
