@@ -2129,10 +2129,15 @@ bool SyncSymbol(string symbol)
    int spread_points=(int)SymbolInfoInteger(symbol,SYMBOL_SPREAD);
    int calculation_mode=(int)SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE);
    double contract=SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE);
-   double swap_long=SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG);
-   double swap_short=SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT);
-   int swap_mode=(int)SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE);
-   int swap_rollover3days=(int)SymbolInfoInteger(symbol,SYMBOL_SWAP_ROLLOVER3DAYS);
+   double swap_long=0.0, swap_short=0.0;
+   bool swap_long_known=SymbolInfoDouble(symbol,SYMBOL_SWAP_LONG,swap_long);
+   bool swap_short_known=SymbolInfoDouble(symbol,SYMBOL_SWAP_SHORT,swap_short);
+   long swap_mode_value=0, swap_rollover_value=0;
+   bool swap_mode_known=SymbolInfoInteger(symbol,SYMBOL_SWAP_MODE,swap_mode_value);
+   bool swap_rollover_known=SymbolInfoInteger(symbol,SYMBOL_SWAP_ROLLOVER3DAYS,swap_rollover_value);
+   int swap_mode=(int)swap_mode_value;
+   int swap_rollover3days=(int)swap_rollover_value;
+   bool swap_known=swap_long_known && swap_short_known && swap_mode_known && swap_rollover_known;
    double margin_buy=0.0, margin_sell=0.0;
    bool margin_buy_known=false, margin_sell_known=false;
    MqlTick margin_tick;
@@ -2161,7 +2166,7 @@ bool SyncSymbol(string symbol)
       "\"margin_currency\":\"%s\",\"calculation_mode\":%d,\"spread_points\":%d,"
       "\"volume_min\":%.8f,\"volume_max\":%.8f,\"volume_step\":%.8f,"
       "\"stops_level_points\":%d,\"freeze_level_points\":%d,"
-      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f,"
+      "\"contract_size\":%.8f,\"swap_long\":%.8f,\"swap_short\":%.8f,\"swap_known\":%s,"
       "\"swap_mode\":%d,\"swap_rollover3days\":%d,\"server_timezone\":\"%s\","
       "\"margin_per_lot\":%.8f,\"margin_known\":%s,"
       "\"commission_per_lot\":0.0,\"commission_known\":false,"
@@ -2172,7 +2177,8 @@ bool SyncSymbol(string symbol)
       EscapeJson(exact_symbol),EscapeJson(exact_symbol),digits,point,tick_size,tick_value,
       tick_value_loss,tick_value_profit,EscapeJson(account_currency),
       EscapeJson(profit_currency),EscapeJson(margin_currency),calculation_mode,spread_points,
-      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short,swap_mode,swap_rollover3days,
+      vmin,vmax,vstep,stops,freeze,contract,swap_long,swap_short,
+      swap_known ? "true" : "false",swap_mode,swap_rollover3days,
       EscapeJson(BrokerServerTimeZone),margin_per_lot,margin_known ? "true" : "false"
    );
 

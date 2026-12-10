@@ -280,6 +280,7 @@ class SymbolSpecSync(BaseModel):
     commission_source: Optional[str] = Field(default=None, max_length=64)
     swap_long: float = 0
     swap_short: float = 0
+    swap_known: bool = False
     swap_mode: Optional[int] = Field(default=None, ge=0, le=7)
     swap_rollover3days: Optional[int] = Field(default=None, ge=0, le=6)
     server_timezone: Optional[str] = Field(default=None, max_length=64)

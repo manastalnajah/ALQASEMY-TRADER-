@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.position_manager import PositionManager
+from app.services.position_manager import SmartPositionManager
 
 
 def test_position_manager_wilder_atr_stays_positive_after_flat_tail():
@@ -17,21 +17,21 @@ def test_position_manager_wilder_atr_stays_positive_after_flat_tail():
         (103.0, 103.0, 103.0),
     ]:
         bars.append({"high": high, "low": low, "close": close})
-    atr = PositionManager._calculate_atr_distance(bars, 3)
+    atr = SmartPositionManager._calculate_atr_distance(bars, 3)
     assert atr is not None and atr > 0
 
 
 def test_position_manager_atr_requires_enough_closed_bars():
     bars = [{"high": 1.0, "low": 1.0, "close": 1.0}] * 3
-    assert PositionManager._calculate_atr_distance(bars, 3) is None
+    assert SmartPositionManager._calculate_atr_distance(bars, 3) is None
 
 
 def test_position_manager_atr_rejects_stale_market_data():
     latest = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
-    assert PositionManager._atr_data_is_fresh(
+    assert SmartPositionManager._atr_data_is_fresh(
         latest, "M15", latest + timedelta(minutes=35)
     )
-    assert not PositionManager._atr_data_is_fresh(
+    assert not SmartPositionManager._atr_data_is_fresh(
         latest, "M15", latest + timedelta(minutes=50)
     )
 

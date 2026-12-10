@@ -1123,27 +1123,23 @@ async def sync_symbol_specs(
             tick_value_loss=float(s.get("tick_value_loss") or tick_value)
             tick_value_profit=float(s.get("tick_value_profit") or tick_value)
             existing_commission=(await db.execute(text("""
-                SELECT commission_per_lot,commission_known,commission_source,server_timezone
+                SELECT commission_per_lot,commission_known,commission_source,server_timezone,
+                       margin_per_lot,margin_known,swap_long,swap_short,swap_mode,swap_rollover3days
                 FROM account_symbol_valuations
                 WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
             """),{"account_id":account_id,"symbol":symbol})).first()
-            if s.get("commission_known") is True:
-                commission_per_lot=float(s.get("commission_per_lot") or 0.0)
-                commission_known=True
-                commission_source=str(s.get("commission_source") or "MT5_CONFIRMED")
-            else:
-                commission_per_lot=max(0.0,float(existing_commission[0] or 0.0)) if existing_commission else 0.0
-                commission_known=bool(existing_commission[1]) if existing_commission else False
-                commission_source=str(existing_commission[2] or "UNKNOWN") if existing_commission else "UNKNOWN"
-            swap_long=float(s.get("swap_long") or 0.0)
-            swap_short=float(s.get("swap_short") or 0.0)
-            swap_mode=s.get("swap_mode")
-            rollover_day=s.get("swap_rollover3days")
-            server_timezone=str(s.get("server_timezone") or "").strip()
-            if not server_timezone and existing_commission:
-                server_timezone=str(existing_commission[3] or "").strip()
-            margin_per_lot=float(s.get("margin_per_lot") or 0.0)
-            margin_known=s.get("margin_known") is True and margin_per_lot > 0
+            from app.services.symbol_profile import merge_symbol_cost_profile
+            profile = merge_symbol_cost_profile(s, existing_commission)
+            commission_per_lot = profile["commission_per_lot"]
+            commission_known = profile["commission_known"]
+            commission_source = profile["commission_source"]
+            swap_long = profile["swap_long"]
+            swap_short = profile["swap_short"]
+            swap_mode = profile["swap_mode"]
+            rollover_day = profile["swap_rollover3days"]
+            server_timezone = profile["server_timezone"]
+            margin_per_lot = profile["margin_per_lot"]
+            margin_known = profile["margin_known"]
             if swap_mode is not None and not 0 <= int(swap_mode) <= 7:
                 raise HTTPException(422,f"Invalid MT5 swap mode: {symbol}")
             if rollover_day is not None and not 0 <= int(rollover_day) <= 6:
