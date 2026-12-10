@@ -12,6 +12,7 @@ from app.services.regime_strategy_engine import (
     StrategySelector,
     StrategySignal,
     TrendFollowingStrategy,
+    _atr,
 )
 from app.services.portfolio_construction import construct_account_portfolio
 
@@ -51,6 +52,42 @@ def _identity(stamp):
         feed_key="mt5:demo:demo-server", snapshot_id=f"snapshot-{stamp.isoformat()}",
         candle_time=stamp.isoformat(),
     )
+
+
+def test_wilder_atr_retains_prior_volatility_through_recent_flat_h1_bars():
+    candles = []
+    price = 1.1000
+    for index in range(20):
+        next_price = price + 0.0005
+        candles.append({
+            "open": price, "high": next_price + 0.0001,
+            "low": price - 0.0001, "close": next_price,
+        })
+        price = next_price
+    for _ in range(20):
+        candles.append({
+            "open": price, "high": price, "low": price, "close": price,
+        })
+
+    value = _atr(candles, period=14)
+    assert value is not None
+    assert value > 0.0
+
+
+def test_wilder_atr_is_zero_for_a_completely_flat_price_series():
+    candles = [
+        {"open": 1.1, "high": 1.1, "low": 1.1, "close": 1.1}
+        for _ in range(30)
+    ]
+    assert _atr(candles, period=14) == 0.0
+
+
+def test_wilder_atr_requires_enough_true_range_observations():
+    candles = [
+        {"open": 1.1, "high": 1.101, "low": 1.099, "close": 1.1}
+        for _ in range(14)
+    ]
+    assert _atr(candles, period=14) is None
 
 
 def test_regime_classifier_requires_complete_identity_and_synchronized_closed_candles():
