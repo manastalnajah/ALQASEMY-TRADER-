@@ -16,7 +16,28 @@ permissions:
 jobs:
   unified-repair:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: alqasemy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d alqasemy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SUPABASE_DB_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/alqasemy_test
+      HISTORICAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alqasemy_test
+      MT5_API_KEY: ci-test-key
+      REQUIRE_MT5_API_KEY: "true"
+      CONTROL_API_KEY: ci-control-key
+      REQUIRE_CONTROL_API_KEY: "true"
     steps:
       - name: Checkout repair branch
         uses: actions/checkout@v4
@@ -35,25 +56,54 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r backend/requirements.txt pytest
 
-      - name: Compile unified repair runner
+      - name: Validate broker/account/feed migrations
         if: always()
-        run: python -m py_compile scripts/unified_repair.py
+        env:
+          POSTGRES_PASSWORD: postgres
+        run: bash backend/scripts/validate_multi_broker_migrations.sh
 
-      - name: Run backend test suite
+      - name: Compile backend and unified repair runner
+        if: always()
+        run: |
+          python -m compileall -q backend/app
+          python -m py_compile scripts/unified_repair.py
+
+      - name: Run complete backend test suite
         if: always()
         env:
           PYTHONPATH: backend
         run: python -m pytest -q backend/tests
 
+      - name: Re-run 2025 rejection diagnostics against the same shared gate
+        if: always()
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+          ENABLED_STRATEGIES: trend_following,mean_reversion
+        run: |
+          set -euo pipefail
+          for SYMBOL in EURUSD GBPUSD; do
+            python scripts/run_unified_repair_validation.py \
+              --data-dir ../data/dukascopy \
+              --symbols "$SYMBOL" \
+              --start "2025-01-01T00:00:00Z" \
+              --end "2026-01-01T00:00:00Z" \
+              --output-dir ../reports/local_historical_backtests \
+              --skip-tests
+          done
+
       - name: Run fail-closed unified audit
         if: always()
         run: python scripts/unified_repair.py --repo-root . --report reports/unified-repair-report.json --strict
 
-      - name: Upload unified audit report
+      - name: Upload unified repair and diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unified-repair-audit
-          path: reports/unified-repair-report.json
+          name: unified-repair-evidence
+          path: |
+            reports/unified-repair-report.json
+            reports/local_historical_backtests/*REJECTION_DIAGNOSTICS*.json
+            reports/local_historical_backtests/*REJECTION_DIAGNOSTICS*.csv
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
