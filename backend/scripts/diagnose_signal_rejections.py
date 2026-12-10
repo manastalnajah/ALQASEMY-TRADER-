@@ -135,7 +135,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "spread_points": spread_raw, "max_spread_points": float(config.max_spread_points),
         }
         apply_closed_candle_strategy_context(market, candles_m5, quote_point)
-        snapshot = f"{symbol}|M5|{candle_time}"
+        snapshot = f"dukascopy|repository|dukascopy:repository:{symbol.lower()}|{symbol}|M5|{candle_time}"
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=config,
