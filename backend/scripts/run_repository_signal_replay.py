@@ -47,6 +47,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
         max_spread_points=live_settings.max_spread_points,
         strategy_manager=live_strategy_manager,
         settings=live_settings,
+        feed_key=f"dukascopy:repository:{symbol.lower()}",
+        broker_key="dukascopy",
+        server_key="repository",
     )
     m5 = validate_closed_bars(frames["M5"].to_dict("records"), "M5")
     mask = (m5["open_time"] >= pd.Timestamp(start)) & (m5["open_time"] < pd.Timestamp(end))
