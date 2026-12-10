@@ -27,6 +27,7 @@ def test_unified_validation_accepts_reconciled_diagnostic_summary():
     ({"h1_atr_status_counts": {"VALID": 9}}, "DIAGNOSTIC_H1_ATR_STATUS_COUNTS_DO_NOT_RECONCILE"),
     ({"primary_decision_outcomes": {"approved_full_gate": 1}}, "DIAGNOSTIC_PRIMARY_OUTCOMES_DO_NOT_RECONCILE"),
     ({"h1_atr_diagnostics_complete": False}, "DIAGNOSTIC_H1_ATR_STATUS_INCOMPLETE"),
+    ({"h1_atr_status_counts": {"VALID": 9, "INSUFFICIENT_BARS": 1}}, "DIAGNOSTIC_H1_ATR_INPUTS_NOT_ALL_VALID"),
     ({"approved_full_gate": 3}, "DIAGNOSTIC_APPROVED_REJECTED_TOTAL_MISMATCH"),
 ])
 def test_unified_validation_rejects_incomplete_diagnostic_summary(change, expected):

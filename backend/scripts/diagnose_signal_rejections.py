@@ -66,7 +66,7 @@ def _h1_atr_input_diagnostics(frame: pd.DataFrame, period: int = 14) -> dict:
     """Report H1 ATR health for every decision, not only ATR-related rejections."""
     fields = ("high", "low", "close")
     missing = {
-        field: int(pd.to_numeric(frame[field], errors="coerce").isna().sum())
+        field: int((~np.isfinite(pd.to_numeric(frame[field], errors="coerce").to_numpy(dtype=float))).sum())
         if field in frame else len(frame)
         for field in fields
     }
@@ -78,8 +78,17 @@ def _h1_atr_input_diagnostics(frame: pd.DataFrame, period: int = 14) -> dict:
     invalid_range = int((numeric["high"] < numeric["low"]).fillna(False).sum())
     zero_range = int((numeric["high"] == numeric["low"]).fillna(False).sum())
     invalid_rows = int(
-        (numeric["high"].isna() | numeric["low"].isna() | numeric["close"].isna()
-         | (numeric["high"] < numeric["low"])).sum()
+        (
+            ~np.isfinite(numeric["high"].to_numpy(dtype=float))
+            | ~np.isfinite(numeric["low"].to_numpy(dtype=float))
+            | ~np.isfinite(numeric["close"].to_numpy(dtype=float))
+            | (numeric["high"].to_numpy(dtype=float) <= 0)
+            | (numeric["low"].to_numpy(dtype=float) <= 0)
+            | (numeric["close"].to_numpy(dtype=float) <= 0)
+            | (numeric["high"].to_numpy(dtype=float) < numeric["low"].to_numpy(dtype=float))
+            | (numeric["high"].to_numpy(dtype=float) < numeric["close"].to_numpy(dtype=float))
+            | (numeric["low"].to_numpy(dtype=float) > numeric["close"].to_numpy(dtype=float))
+        ).sum()
     )
     try:
         atr_value = _calculate_h1_wilder_atr(frame.to_dict("records"), period)

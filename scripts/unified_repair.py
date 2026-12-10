@@ -160,9 +160,9 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
                 statuses = summary.get("h1_atr_status_counts") or {}
                 complete = (
                     total > 0 and summary.get("h1_atr_diagnostics_complete") is True
-                    and sum(int(v or 0) for v in statuses.values()) == total
+                    and statuses == {"VALID": total}
                     and paired_csv is not None and csv_rows == total and csv_missing_atr == 0
-                    and sum(csv_status_counts.values()) == total
+                    and csv_status_counts == {"VALID": total}
                 )
                 item(results, f"atr_observability:{file.stem}", "PASS" if complete else "BLOCKED",
                      f"summary_statuses={statuses}, csv_statuses={csv_status_counts}, missing_csv_statuses={csv_missing_atr}, total={total}")

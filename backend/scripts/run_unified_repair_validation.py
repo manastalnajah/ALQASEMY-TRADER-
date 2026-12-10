@@ -49,6 +49,8 @@ def validate_diagnostic_summary(summary: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("DIAGNOSTIC_H1_ATR_STATUS_COUNTS_DO_NOT_RECONCILE")
     if summary.get("h1_atr_diagnostics_complete") is not True:
         raise ValueError("DIAGNOSTIC_H1_ATR_STATUS_INCOMPLETE")
+    if int(atr_statuses.get("VALID", 0) or 0) != total:
+        raise ValueError("DIAGNOSTIC_H1_ATR_INPUTS_NOT_ALL_VALID")
     approved = int(summary.get("approved_full_gate", 0) or 0)
     rejected = int(summary.get("rejected_total", 0) or 0)
     if approved + rejected != total:
