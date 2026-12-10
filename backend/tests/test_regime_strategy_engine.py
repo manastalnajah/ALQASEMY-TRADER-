@@ -370,12 +370,14 @@ def test_regime_classifier_marks_directional_efficiency_collapse_as_transition()
     h1, m15, m5 = _market_windows(stamp)
     # Keep the longer-term EMA separation, but remove recent H1 directional
     # efficiency: the regime must not keep calling this a healthy trend.
-    anchor = h1[-21]["close"]
+    price = h1[-21]["close"]
     for index, candle in enumerate(h1[-20:]):
-        candle["open"] = anchor
-        candle["high"] = anchor + 0.00002
-        candle["low"] = anchor - 0.00002
-        candle["close"] = anchor + (0.000001 if index % 2 else -0.000001)
+        opening = price
+        price += 0.0002 if index < 15 else -0.0002
+        candle["open"] = opening
+        candle["high"] = max(opening, price) + 0.00002
+        candle["low"] = min(opening, price) - 0.00002
+        candle["close"] = price
     result = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
     assert result.regime is Regime.TRANSITION
     assert result.reason == "trend_momentum_decay_after_prior_directional_efficiency"
