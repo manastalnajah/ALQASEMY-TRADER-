@@ -98,7 +98,7 @@ def test_timeframe_sync_rejects_higher_timeframe_candle_not_yet_closed():
     h1[-1]["close_time"] = (stamp + timedelta(minutes=10)).isoformat()
     assessment = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
     assert assessment.regime is Regime.UNKNOWN
-    assert assessment.reason == "timeframe_snapshot_mismatch_or_stale"
+    assert assessment.reason.startsWith("timeframe_snapshot_mismatch_or_stale:")
 
 
 def test_timeframe_snapshot_mismatch_fails_closed():
@@ -276,3 +276,21 @@ def test_trend_following_v3_requires_trending_regime_not_range_or_unknown():
         assert strategy.evaluate(identity, regime, {
             "point": 0.00001, "spread_points": 10, "max_spread_points": 350,
         }, h1, m15, m5) is None
+
+def test_regime_classifier_reports_specific_future_higher_timeframe_failure():
+    from app.services.regime_strategy_engine import _timeframes_sync_reason
+
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+    h1[-1]["close_time"] = (stamp + timedelta(minutes=10)).isoformat()
+    assert _timeframes_sync_reason(_identity(stamp), h1, m15, m5) == "h1_not_closed_by_m5_decision"
+
+
+def test_regime_classifier_identifies_non_finite_close_series_without_compressing_it():
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    h1, m15, m5 = _market_windows(stamp)
+    h1[-10]["close"] = float("nan")
+    result = MarketRegimeClassifier().classify(_identity(stamp), h1, m15, m5)
+    assert result.regime is Regime.UNKNOWN
+    assert result.reason == "invalid_or_incomplete_price_series:h1_close"
+
