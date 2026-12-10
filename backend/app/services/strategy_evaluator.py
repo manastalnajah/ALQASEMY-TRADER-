@@ -212,9 +212,12 @@ async def evaluate_and_execute_strategy(
             ask = _safe_float(market_data.get("ask"), 0.0)
             raw_spread_points = (ask - bid) / point if ask > 0 and bid > 0 else None
         if point > 0 and raw_spread_points is not None:
-            market_data["spread_pips"] = spread_points_to_pips(
-                raw_spread_points, point, digits, symbol
-            )
+            try:
+                market_data["spread_pips"] = spread_points_to_pips(
+                    raw_spread_points, point, digits, symbol
+                )
+            except ValueError:
+                market_data["spread_pips"] = None
         else:
             market_data["spread_pips"] = None
         market_data["max_spread_pips"] = float(getattr(config, "max_spread_pips", 3.5))

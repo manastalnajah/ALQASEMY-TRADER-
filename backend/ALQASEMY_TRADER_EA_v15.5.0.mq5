@@ -1505,7 +1505,30 @@ bool Execute(string command_id, string side, string canonical,
    { Report(command_id, "failed", 0, 0, "UNSUPPORTED_ORDER_TYPE", 0, 0); return false; }
 
    if(!OrderCheck(request, check))
-   { Report(command_id, "failed", 0, 0, "OrderCheck failed", 0, 0); return false; }
+   {
+      Report(command_id, "failed", 0, 0,
+             StringFormat("OrderCheck failed: %s", check.comment),
+             0, 0, (int)check.retcode);
+      return false;
+   }
+   if(check.retcode != 0 &&
+      check.retcode != TRADE_RETCODE_DONE &&
+      check.retcode != TRADE_RETCODE_PLACED &&
+      check.retcode != TRADE_RETCODE_DONE_PARTIAL)
+   {
+      Report(command_id, "failed", 0, 0,
+             StringFormat("ORDERCHECK_REJECTED: %s", check.comment),
+             0, 0, (int)check.retcode);
+      return false;
+   }
+   if(check.margin > 0 &&
+      (!MathIsValidNumber(check.margin_level) || check.margin_level < MinMarginLevelPct))
+   {
+      Report(command_id, "ignored", 0, 0,
+             "PROJECTED_MARGIN_LEVEL_TOO_LOW",
+             0, 0, (int)check.retcode);
+      return true;
+   }
 
    if(!OrderSend(request, result))
    { Report(command_id, "failed", result.order, result.deal, "OrderSend failed", 0, result.volume, (int)result.retcode); return false; }

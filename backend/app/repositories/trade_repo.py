@@ -6,12 +6,14 @@
 # ============================================================
 
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import config
 from app.domain.models import TradeCommand
 from app.domain.schemas import CommandCreate
 from app.domain.interfaces.trade_repo_interface import ITradeRepository
@@ -23,8 +25,10 @@ from app.domain.interfaces.trade_repo_interface import ITradeRepository
 # ============================================================
 
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
-    "pending":    {"processing", "cancelled", "expired", "ignored"},
-    "processing": {"executed", "partial", "placed", "failed", "rejected", "ignored"},
+    # A late, authenticated EA report may arrive after a processing lease was
+    # requeued. Permit that report to resolve the command without a second send.
+    "pending":    {"processing", "executed", "partial", "placed", "failed", "rejected", "cancelled", "expired", "ignored"},
+    "processing": {"pending", "execution_unknown", "executed", "partial", "placed", "failed", "rejected", "ignored"},
     "placed":     {"executed", "partial", "failed", "cancelled", "expired"},
     "partial":    {"executed", "failed", "cancelled"},
     "executed":   set(),   # نهائية
@@ -35,8 +39,41 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "rejected":   set(),   # نهائية
 }
 
-# الحالات النهائية (لأغراض الاستعلام)
+# الحالات النهائية (لأغراض الاستعلام). execution_unknown remains unresolved
+# and can only leave that state through an explicit execution report/reconciliation.
 FINAL_STATUSES = {"executed", "failed", "cancelled", "expired", "ignored", "rejected"}
+
+ALLOWED_TRANSITIONS["execution_unknown"] = {
+    "executed", "partial", "placed", "failed", "rejected", "ignored", "cancelled", "expired"
+}
+
+
+def command_recovery_transition(
+    status: str,
+    created_at: datetime,
+    updated_at: datetime | None,
+    now: datetime,
+    max_age: timedelta,
+    processing_lease: timedelta,
+) -> tuple[str, str] | None:
+    """Resolve stale command states without replaying commands outside EA history TTL."""
+    def as_utc(value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    status = (status or "").lower().strip()
+    created = as_utc(created_at)
+    updated = as_utc(updated_at or created_at)
+    current = as_utc(now)
+    if created <= current - max_age:
+        if status == "pending":
+            return "expired", "EXPIRED_BEFORE_EA_ACK"
+        if status == "processing":
+            return "execution_unknown", "EXECUTION_STATUS_UNKNOWN_AFTER_COMMAND_TTL"
+    if status == "processing" and updated <= current - processing_lease:
+        return "pending", "REQUEUED_AFTER_PROCESSING_LEASE_TIMEOUT"
+    return None
 
 
 class TradeRepository(ITradeRepository):
@@ -167,6 +204,41 @@ class TradeRepository(ITradeRepository):
         if account_id is None: return []
 
         safe_limit = min(max(limit, 1), 50)
+        now = datetime.now(timezone.utc)
+        max_age = timedelta(minutes=max(1, int(config.max_command_age_minutes)))
+        processing_lease = timedelta(
+            seconds=max(30, int(config.command_processing_lease_seconds))
+        )
+
+        # Recover abandoned ACKs. A processing command younger than the EA's
+        # one-hour history window can be safely re-delivered because the EA
+        # searches open positions, live orders and recent history by command tag.
+        # Older processing commands become execution_unknown and block new risk
+        # until reconciled; they are never blindly replayed after history expires.
+        recovery_stmt = (
+            select(TradeCommand)
+            .filter(TradeCommand.status.in_(("pending", "processing")))
+            .filter(TradeCommand.account_id == account_id)
+            .order_by(TradeCommand.created_at.asc())
+            .limit(200)
+            .with_for_update(skip_locked=True)
+        )
+        if ea_id:
+            recovery_stmt = recovery_stmt.filter(TradeCommand.ea_id == ea_id)
+
+        recovery_result = await self.db.execute(recovery_stmt)
+        changed = False
+        for command in recovery_result.scalars().all():
+            transition = command_recovery_transition(
+                command.status, command.created_at, command.updated_at,
+                now, max_age, processing_lease,
+            )
+            if transition:
+                command.status, command.error_message = transition
+                changed = True
+
+        # Release row locks even when no state changed.
+        await self.db.commit()
 
         stmt = (
             select(TradeCommand)

@@ -121,7 +121,11 @@ async def _active_counts(db: AsyncSession, account_id: str, account_number: int,
     command_row = (await db.execute(text("""
         SELECT COUNT(*) AS pending
         FROM trade_commands
-        WHERE account_id=:account_id AND status IN ('pending','processing')
+        WHERE account_id=:account_id
+          AND (
+              status IN ('pending','processing','execution_unknown')
+              OR (status IN ('placed','partial') AND updated_at >= NOW() - INTERVAL '60 seconds')
+          )
     """), {"account_id": account_id})).mappings().first()
 
     live_pending = (await db.execute(text("""
@@ -209,7 +213,10 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
         WHERE account_id=:account_id 
           AND symbol=:symbol
           AND order_type=:order_type
-          AND status IN ('pending','processing')
+          AND (
+              status IN ('pending','processing','execution_unknown')
+              OR (status IN ('placed','partial') AND updated_at >= NOW() - INTERVAL '60 seconds')
+          )
           AND ABS(COALESCE(entry_price,0) - :entry) < :epsilon
         LIMIT 1
     """), {"account_id": account_id, "symbol": symbol, "order_type": order_type, "entry": entry, "epsilon": max(abs(entry) * 1e-6, 1e-8)})).first()

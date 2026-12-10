@@ -144,8 +144,6 @@ def _spread_is_acceptable(market: Mapping[str, Any]) -> bool:
     point = _finite(market.get("point"))
     if point is None or point <= 0:
         return False
-    spread_pips = _finite(market.get("spread_pips"))
-    max_spread_pips = _finite(market.get("max_spread_pips"))
     if "max_spread_pips" in market:
         spread_pips = _finite(market.get("spread_pips"))
         max_spread_pips = _finite(market.get("max_spread_pips"))

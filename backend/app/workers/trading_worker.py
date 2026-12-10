@@ -99,7 +99,10 @@ async def _existing_portfolio_risk(db: AsyncSession, account_id: str, equity: fl
                    entry_price AS entry, stop_loss AS stop
             FROM trade_commands
             WHERE account_id = CAST(:account_id AS UUID)
-              AND status IN ('pending', 'processing')
+              AND (
+                  status IN ('pending', 'processing', 'execution_unknown')
+                  OR (status IN ('placed', 'partial') AND updated_at >= NOW() - INTERVAL '60 seconds')
+              )
         """,
     ]
     rows = []

@@ -64,6 +64,9 @@ class TradingConfig:
     min_margin_level_pct: float = _float("MIN_MARGIN_LEVEL_PCT", 300.0)
     max_margin_usage_pct: float = _float("MAX_MARGIN_USAGE_PCT", 50.0)
     account_stale_seconds: int = _int("ACCOUNT_STALE_SECONDS", 45)
+    # EA command TTL and recovery lease; keep MaxCommandAgeSeconds=3600 in v15.5.
+    max_command_age_minutes: int = 60
+    command_processing_lease_seconds: int = 300
 
     signal_cooldown_minutes: int = _int("SIGNAL_COOLDOWN_MINUTES", 5)
     pending_expiry_minutes: int = _int("PENDING_EXPIRY_MINUTES", 60)
