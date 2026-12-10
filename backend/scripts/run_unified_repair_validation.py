@@ -255,8 +255,9 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
                 "--start", start.isoformat(),
                 "--end", end.isoformat(),
                 "--output-dir", str(output_dir),
-                "--summary-only",
             ]
+            if not args.full_diagnostics:
+                command.append("--summary-only")
             result = _run(command, cwd=BACKEND_ROOT, env=env)
             report["checks"].setdefault("diagnostic_commands", {})[symbol] = result
             if result["returncode"]:
@@ -299,6 +300,10 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, default=BACKEND_ROOT / "reports/local_historical_backtests")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--skip-diagnostics", action="store_true")
+    parser.add_argument(
+        "--full-diagnostics", action="store_true",
+        help="write per-M5-bar JSON/CSV evidence instead of summary-only output",
+    )
     args = parser.parse_args()
     report, code = run(args)
     print(json.dumps(report, indent=2, ensure_ascii=False))
