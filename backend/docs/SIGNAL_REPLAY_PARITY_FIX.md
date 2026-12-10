@@ -21,3 +21,6 @@ The post-run review found that the previous diagnostics counted selected alpha c
 - Incomplete price-series classification now identifies the affected H1/M15/M5 close series or H1 ATR calculation.
 - These changes improve observability only; they do not change regime thresholds, strategy eligibility, signal scoring, or execution/risk rules.
 - The next repository workflow should rerun backend tests and the 2025 EURUSD/GBPUSD replay plus diagnostics. Render and financial PnL remain excluded.
+
+
+Diagnostic follow-up validation requested: rerun backend tests and the 2025 EURUSD/GBPUSD repository signal replay and rejection diagnostics after the observability-only changes.
