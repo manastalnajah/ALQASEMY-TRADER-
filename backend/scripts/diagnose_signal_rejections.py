@@ -128,8 +128,8 @@ def _minutes_between(later, earlier) -> float | None:
         return None
     return (pd.Timestamp(later) - pd.Timestamp(earlier)).total_seconds() / 60.0
 
-def _h1_bucket_m1_coverage(m1: pd.DataFrame, bucket_start) -> dict:
-    """Measure raw paired-M1 coverage for the exact H1 bucket omitted by aggregation."""
+def _h1_bucket_m1_coverage(m1_times: pd.DatetimeIndex, bucket_start) -> dict:
+    """Measure raw paired-M1 coverage for an omitted H1 bucket using indexed lookup."""
     if bucket_start is None or pd.isna(bucket_start):
         return {"status": "MISSING_H1_REFERENCE", "complete": False}
     start = pd.Timestamp(bucket_start)
@@ -137,10 +137,9 @@ def _h1_bucket_m1_coverage(m1: pd.DataFrame, bucket_start) -> dict:
     start = start.floor("h")
     end = start + pd.Timedelta(hours=1)
     expected = pd.date_range(start=start, periods=60, freq="min")
-    source_times = pd.to_datetime(m1["open_time"], utc=True, errors="coerce")
-    observed = pd.DatetimeIndex(
-        source_times[(source_times >= start) & (source_times < end)].dropna().unique()
-    ).sort_values()
+    left = int(m1_times.searchsorted(start, side="left"))
+    right = int(m1_times.searchsorted(end, side="left"))
+    observed = m1_times[left:right]
     missing = expected.difference(observed)
     return {
         "status": "COMPLETE" if len(missing) == 0 else "INCOMPLETE_M1_COVERAGE",
@@ -223,6 +222,11 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     warmup = pd.Timestamp(start - timedelta(days=45))
     finish = pd.Timestamp(end)
     m1 = load_paired_m1(data_dir, symbol, start=warmup, end=finish)
+    # Build one sorted unique timestamp index; per-bar coverage checks then use
+    # binary search instead of rescanning the full multi-year M1 dataframe.
+    m1_open_times = pd.DatetimeIndex(
+        pd.to_datetime(m1["open_time"], utc=True, errors="coerce").dropna().unique()
+    ).sort_values()
     frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
     quote_point = 0.00001
     fallback_spread_price = float((m1["ask_open"] - m1["bid_open"]).astype(float).median())
@@ -278,7 +282,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         last_h1_close_time = closed_h1.iloc[-1]["close_time"] if len(closed_h1) else None
         # H1 aggregation drops buckets unless all 60 paired M1 rows exist. Inspect
         # the exact omitted bucket before calling a stale reference unexplained.
-        h1_bucket_coverage = _h1_bucket_m1_coverage(m1, last_h1_close_time)
+        h1_bucket_coverage = _h1_bucket_m1_coverage(m1_open_times, last_h1_close_time)
         incomplete_h1_bucket = (
             h1_age_minutes is not None and h1_age_minutes > 60.0
             and h1_bucket_coverage.get("complete") is False
