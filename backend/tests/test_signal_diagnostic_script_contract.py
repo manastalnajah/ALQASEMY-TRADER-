@@ -25,7 +25,7 @@ def test_diagnostic_consensus_counter_is_initialized_before_reporting():
     assert used, "consensus_counts should be part of rejection attribution"
 
 
-\n\ndef test_portfolio_arbitration_is_counted_only_when_candidates_exist():
+def test_portfolio_arbitration_is_counted_only_when_candidates_exist():
     script = Path(__file__).parents[1] / "scripts" / "diagnose_signal_rejections.py"
     source = script.read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -42,4 +42,5 @@ def test_diagnostic_consensus_counter_is_initialized_before_reporting():
     assert "portfolio_no_candidate_bars" in names
     assert "candidate_generation_bars" in names
     assert "h1_atr_input_diagnostic_counts" in names
-    assert '"alpha_candidate_generated"' not in source[source.index("def run_symbol"):source.index("\\ndef main")]
+    run_source = source[source.index("def run_symbol"):source.index("def main")]
+    assert '"alpha_candidate_generated"' not in run_source
