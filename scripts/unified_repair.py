@@ -223,13 +223,55 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
     else:
         item(results, "historical_cost_preconditions", "BLOCKED",
              "historical engine does not prove required broker cost/timezone preconditions")
-    profiles = {
-        symbol: root / f"backend/config/historical_broker_profile_{symbol.lower()}.pending.json"
-        for symbol in ("EURUSD", "GBPUSD")
-    }
-    missing_profiles = [symbol for symbol, path in profiles.items() if not path.is_file()]
-    item(results, "verified_target_broker_profiles", "BLOCKED" if missing_profiles else "REVIEW",
-         f"missing pending target-broker profiles: {missing_profiles}; do not use generic zero-cost profiles for qualifying PnL")
+    required_profile_contract = (
+        "broker_symbol", "digits", "point", "tick_size",
+        "tick_value_per_lot_account_currency", "contract_size",
+        "volume_min", "volume_max", "volume_step",
+        "stops_level_points", "freeze_level_points",
+    )
+    required_profile_costs = (
+        "spread_price", "spread_source", "slippage_price_per_side",
+        "commission_per_lot_round_turn_account_currency",
+        "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
+    )
+    profile_evidence: dict[str, Any] = {}
+    for symbol in ("EURUSD", "GBPUSD"):
+        profile_path = root / f"backend/config/historical_broker_profile_{symbol.lower()}.pending.json"
+        if not profile_path.is_file():
+            profile_evidence[symbol] = {
+                "status": "BLOCKED", "reason": "BROKER_PROFILE_FILE_MISSING",
+                "missing_or_unverified_fields": ["profile_file"],
+            }
+            continue
+        try:
+            payload = json.loads(profile_path.read_text(encoding="utf-8"))
+            contract = payload.get("contract") or {}
+            costs = payload.get("execution_costs") or {}
+            missing_fields = (
+                [f"contract.{key}" for key in required_profile_contract
+                 if contract.get(key) in (None, "")]
+                + [f"execution_costs.{key}" for key in required_profile_costs
+                   if costs.get(key) in (None, "")]
+            )
+            declared_status = str(payload.get("status", "")).upper()
+            pnl_allowed = (payload.get("run_policy") or {}).get("allow_quantitative_pnl_backtest") is True
+            verified = declared_status == "VERIFIED" and pnl_allowed and not missing_fields
+            profile_evidence[symbol] = {
+                "status": "PASS" if verified else "BLOCKED",
+                "declared_status": declared_status or "MISSING",
+                "allow_quantitative_pnl_backtest": pnl_allowed,
+                "missing_or_unverified_fields": missing_fields,
+                "reason": None if verified else "BROKER_PROFILE_REQUIRES_VERIFIED_ACCOUNT_EVIDENCE",
+            }
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            profile_evidence[symbol] = {
+                "status": "BLOCKED", "reason": f"BROKER_PROFILE_INVALID:{exc}",
+                "missing_or_unverified_fields": ["valid_json_profile"],
+            }
+    profiles_pass = all(x["status"] == "PASS" for x in profile_evidence.values())
+    item(results, "verified_target_broker_profiles", "PASS" if profiles_pass else "BLOCKED",
+         f"per_symbol={profile_evidence}; verified account-specific contract/cost evidence is required; "
+         "pending profiles and generic zero-cost assumptions cannot qualify PnL")
 
     risk = read(root, TARGETS["risk"])
     ea = read(root, TARGETS["ea"])
