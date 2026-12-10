@@ -255,6 +255,8 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     daily_halted = False
     max_drawdown_halted = False
     daily_halt_days = 0
+    daily_loss_forced_closures = 0
+    max_drawdown_forced_closures = 0
     max_observed_drawdown_pct = 0.0
     margin_used = 0.0
     max_margin_used = 0.0
@@ -388,6 +390,51 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         if drawdown_pct >= c.max_drawdown_pct:
             max_drawdown_halted = True
 
+        # A floating-equity cutoff must liquidate the exposure that caused it.
+        # Merely blocking the next entry leaves the losing position open and
+        # allows drawdown to run far beyond the configured capital-protection cap.
+        if pos is not None and (daily_halted or max_drawdown_halted):
+            side = pos["direction"]
+            if has_bid_ask:
+                adverse_fill = (
+                    float(bar["bid_low"]) - c.slippage
+                    if side == "BUY"
+                    else float(bar["ask_high"]) + c.slippage
+                )
+            elif side == "BUY":
+                adverse_fill = float(bar["low"]) - half - c.slippage
+            else:
+                adverse_fill = float(bar["high"]) + half + c.slippage
+
+            gross = (
+                (adverse_fill - float(pos["entry"])) / c.tick_size * c.tick_value * float(pos["volume"])
+                if side == "BUY"
+                else (float(pos["entry"]) - adverse_fill) / c.tick_size * c.tick_value * float(pos["volume"])
+            )
+            commission = c.commission_per_lot_round_turn * float(pos["volume"])
+            swap = float(pos.get("swap", 0.0))
+            equity += gross - commission  # swap was posted at rollover
+            exit_reason = (
+                "max_drawdown_limit" if max_drawdown_halted
+                else "daily_loss_limit"
+            )
+            trades.append({
+                **pos, "exit_time": stamp, "exit_price": adverse_fill,
+                "exit_reason": exit_reason, "gross_pnl": gross,
+                "commission": commission, "swap": swap,
+                "net_pnl": gross - commission + swap,
+                "equity_after": equity,
+                "risk_halt_triggered": True,
+            })
+            if exit_reason == "max_drawdown_limit":
+                max_drawdown_forced_closures += 1
+            else:
+                daily_loss_forced_closures += 1
+            margin_used = max(0.0, margin_used - float(pos.get("margin_used", 0.0)))
+            pos = None
+            # The position is now flat; subsequent equity marks are realized.
+            close_marked_equity = adverse_equity = favorable_equity = equity
+
         if (pos is None and not daily_halted and not max_drawdown_halted
                 and i < len(bars) - 1 and signals[i] is not None
                 and len(trades) < c.max_trades):
@@ -476,6 +523,8 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
         "max_margin_used": max_margin_used,
         "minimum_observed_margin_level_pct": None if min_margin_level == float("inf") else min_margin_level,
         "daily_loss_halt_days": daily_halt_days,
+        "daily_loss_forced_closures": daily_loss_forced_closures,
+        "max_drawdown_forced_closures": max_drawdown_forced_closures,
         "max_drawdown_halted": max_drawdown_halted,
         "daily_loss_limit_pct": c.daily_loss_limit_pct,
         "max_drawdown_limit_pct": c.max_drawdown_pct,
