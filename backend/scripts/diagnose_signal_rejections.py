@@ -16,7 +16,9 @@ import pandas as pd
 
 from app.indicators.atr import calculate_atr
 from app.services.consensus_engine import REQUIRED_LAYERS
-from app.services.historical_backtest import _as_candles, validate_closed_bars
+from app.services.historical_backtest import (
+    _as_candles, build_historical_market_snapshot, validate_closed_bars,
+)
 from app.services.market_structure_engine import MarketStructureEngine
 from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
@@ -123,19 +125,13 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
             else None
         )
-        current_bid = float(current["bid_close"]) if pd.notna(current.get("bid_close")) else float(current["close"]) - (float(current["ask_open"]) - float(current["bid_open"])) / 2.0
-        current_ask = float(current["ask_close"]) if pd.notna(current.get("ask_close")) else float(current["close"]) + (float(current["ask_open"]) - float(current["bid_open"])) / 2.0
-        market = {
-            "symbol": symbol, "broker_key": "dukascopy", "server_key": "repository",
-            "feed_key": f"dukascopy:repository:{symbol.lower()}",
-            "timeframe": "M5", "point": quote_point,
-            "bid": current_bid, "ask": current_ask,
-            "candles": candles_m5,
-            "candles_m15": candles_m15, "candles_h1": candles_h1,
-            "spread_points": spread_raw, "max_spread_points": float(config.max_spread_points),
-        }
-        apply_closed_candle_strategy_context(market, candles_m5, quote_point)
-        snapshot = f"dukascopy|repository|dukascopy:repository:{symbol.lower()}|{symbol}|M5|{candle_time}"
+        market, snapshot, candle_time = build_historical_market_snapshot(
+            symbol, current, candles_m5, candles_m15, candles_h1,
+            point=quote_point, max_spread_points=float(config.max_spread_points),
+            broker_key="dukascopy", server_key="repository",
+            feed_key=f"dukascopy:repository:{symbol.lower()}",
+            spread_fallback_price=0.0,
+        )
         decision = evaluate_signal_decision(
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=config,
