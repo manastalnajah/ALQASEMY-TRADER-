@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from math import isfinite
 import re
 from typing import Any, Mapping, Sequence
 
@@ -40,7 +41,9 @@ def construct_account_portfolio(
     """
     if not candidates:
         return {"approved": False, "accepted": [], "rejected": [], "reason": "no_candidates"}
-    if min(risk_per_trade_pct, max_portfolio_risk_pct, max_currency_exposure_pct) <= 0 or max_new_positions < 0:
+    limits = (risk_per_trade_pct, max_portfolio_risk_pct, max_currency_exposure_pct)
+    if (not all(isfinite(float(value)) for value in limits)
+            or min(limits) <= 0 or max_new_positions < 0):
         return {"approved": False, "accepted": [], "rejected": list(candidates),
                 "reason": "invalid_portfolio_risk_limits"}
 
@@ -54,30 +57,37 @@ def construct_account_portfolio(
             continue
         unique[symbol] = candidate
 
-    ranked = sorted(
-        unique.values(),
-        key=lambda item: str((item.get("market_data") or {}).get("symbol") or ""),
-    )
-    if len(ranked) > max_new_positions:
-        return {
-            "approved": False, "accepted": [],
-            "rejected": [
-                {"symbol": str((item.get("market_data") or {}).get("symbol") or "").upper(),
-                 "reason": "portfolio_capacity_exceeded_without_calibrated_allocator"}
-                for item in ranked
-            ],
-            "total_planned_risk_pct": 0.0,
-            "currency_exposure_pct": {},
-            "reason": "portfolio_capacity_exceeded_without_calibrated_allocator",
-        }
+    def _candidate_rank(item):
+        try:
+            score = float(item.get("candidate_score", 0.0) or 0.0)
+            confidence = float(item.get("confidence", 0.0) or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            score, confidence = float("-inf"), float("-inf")
+        if not isfinite(score):
+            score = float("-inf")
+        if not isfinite(confidence):
+            confidence = float("-inf")
+        symbol = str((item.get("market_data") or {}).get("symbol") or "").upper()
+        return (-score, -confidence, symbol)
+
+    # Rank candidates by the shared decision-layer quality score. If capacity
+    # is smaller than the candidate set, admit the strongest candidate rather
+    # than rejecting every symbol in the account cycle.
+    ranked = sorted(unique.values(), key=_candidate_rank)
     accepted = []
     currency_risk: dict[str, float] = defaultdict(float)
     total_risk_pct = 0.0
     for position in existing_positions:
         symbol = str(position.get("symbol") or "").upper()
         direction = str(position.get("direction") or "").upper()
-        risk_pct = float(position.get("risk_pct") or 0.0)
-        if risk_pct < 0 or direction not in {"BUY", "SELL"}:
+        raw_risk_pct = position.get("risk_pct")
+        try:
+            risk_pct = float(raw_risk_pct)
+        except (TypeError, ValueError, OverflowError):
+            existing_risk_unknown = True
+            continue
+        if (not isfinite(risk_pct) or risk_pct < 0
+                or direction not in {"BUY", "SELL"}):
             existing_risk_unknown = True
             continue
         total_risk_pct += risk_pct
@@ -113,11 +123,22 @@ def construct_account_portfolio(
         market = candidate.get("market_data") or {}
         symbol = str(market.get("symbol") or "").upper()
         direction = str(candidate.get("direction") or "").upper()
-        entry = float(candidate.get("entry_reference") or 0.0)
-        stop = float(candidate.get("risk_stop_reference") or candidate.get("invalidation_reference") or 0.0)
-        equity = float(market.get("equity") or market.get("balance") or 0.0)
-        tick_size = float(market.get("tick_size") or 0.0)
-        tick_value = float(market.get("tick_value_loss") or market.get("tick_value") or 0.0)
+        try:
+            entry = float(candidate.get("entry_reference") or 0.0)
+            stop = float(candidate.get("risk_stop_reference") or candidate.get("invalidation_reference") or 0.0)
+            equity = float(market.get("equity") or market.get("balance") or 0.0)
+            tick_size = float(market.get("tick_size") or 0.0)
+            tick_value = float(market.get("tick_value_loss") or market.get("tick_value") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            rejected.append({"symbol": symbol, "reason": "candidate_contract_or_risk_sizing_invalid"})
+            continue
+        if (direction not in {"BUY", "SELL"}
+                or not all(isfinite(value) for value in (entry, stop, equity, tick_size, tick_value))
+                or equity <= 0 or entry <= 0 or stop <= 0 or tick_size <= 0 or tick_value <= 0
+                or (direction == "BUY" and stop >= entry)
+                or (direction == "SELL" and stop <= entry)):
+            rejected.append({"symbol": symbol, "reason": "candidate_contract_or_risk_sizing_invalid"})
+            continue
         volume = calculate_volume_by_risk(
             balance=equity, risk_pct=risk_per_trade_pct, entry=entry,
             stop_loss=stop, tick_size=tick_size, tick_value=tick_value,
@@ -126,10 +147,16 @@ def construct_account_portfolio(
             volume_step=float(market.get("volume_step") or 0.0),
             max_volume=float(market.get("max_symbol_exposure_lots") or market.get("volume_max") or 0.0),
         )
-        if direction not in {"BUY", "SELL"} or equity <= 0 or volume <= 0:
+        if volume <= 0:
             rejected.append({"symbol": symbol, "reason": "candidate_contract_or_risk_sizing_invalid"})
             continue
-        commission = max(0.0, float(market.get("commission_per_lot") or 0.0))
+        if market.get("commission_known") is not True:
+            rejected.append({"symbol": symbol, "reason": "candidate_commission_profile_missing"})
+            continue
+        commission = float(market.get("commission_per_lot") or 0.0)
+        if not isfinite(commission) or commission < 0:
+            rejected.append({"symbol": symbol, "reason": "candidate_commission_invalid"})
+            continue
         volume_step = float(market.get("volume_step") or 0.0)
         volume_min = float(market.get("volume_min") or 0.0)
         loss_per_lot = abs(entry - stop) / tick_size * tick_value + commission

@@ -261,6 +261,7 @@ async def evaluate_and_execute_strategy(
                 "strategy_version": selected_strategy_version,
                 "regime": regime_name,
                 "confidence": float(selected_candidate.get("confidence") or 0.0),
+                "candidate_score": float(selected_candidate.get("candidate_score") or 0.0),
                 "entry_reference": candidate_entry,
                 "invalidation_reference": float(selected_candidate.get("invalidation_reference") or 0.0),
                 "target_reference": float(selected_candidate.get("target_reference") or 0.0),

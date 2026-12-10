@@ -9,6 +9,7 @@
 # ============================================================
 
 import asyncio
+import math
 
 import pandas as pd
 from sqlalchemy import text
@@ -80,38 +81,71 @@ async def _load_candles(
 
 async def _existing_portfolio_risk(db: AsyncSession, account_id: str, equity: float):
     """Value current open-position stop risk in the account currency."""
-    rows = (await db.execute(text("""
-        SELECT symbol, position_type, volume, open_price, sl
-        FROM open_positions
-        WHERE account_id = CAST(:account_id AS UUID)
-    """), {"account_id": account_id})).mappings().all()
+    # Include open positions and queued/live pending orders. Ignoring pending
+    # orders would understate the account's committed stop risk.
+    queries = [
+        """
+            SELECT symbol, position_type AS side, volume, open_price AS entry, sl AS stop
+            FROM open_positions
+            WHERE account_id = CAST(:account_id AS UUID)
+        """,
+        """
+            SELECT symbol, side, volume, price_open AS entry, stop_loss AS stop
+            FROM pending_orders
+            WHERE account_id = CAST(:account_id AS UUID)
+        """,
+        """
+            SELECT symbol, order_type AS side, lot_size AS volume,
+                   entry_price AS entry, stop_loss AS stop
+            FROM trade_commands
+            WHERE account_id = CAST(:account_id AS UUID)
+              AND status IN ('pending', 'processing')
+        """,
+    ]
+    rows = []
+    for query in queries:
+        rows.extend((await db.execute(text(query), {
+            "account_id": account_id,
+        })).mappings().all())
+
     exposures = []
     unknown = False
     for row in rows:
-        symbol = str(row["symbol"] or "").upper()
-        side_value = str(row["position_type"] or "").upper()
-        direction = "BUY" if side_value in {"0", "BUY"} else (
-            "SELL" if side_value in {"1", "SELL"} else ""
+        symbol = str(row.get("symbol") or "").upper()
+        side_value = str(row.get("side") or "").upper()
+        direction = "BUY" if side_value in {"0", "BUY", "BUY_LIMIT", "BUY_STOP"} else (
+            "SELL" if side_value in {"1", "SELL", "SELL_LIMIT", "SELL_STOP"} else ""
         )
-        entry, stop, volume = (
-            float(row["open_price"] or 0),
-            float(row["sl"] or 0),
-            float(row["volume"] or 0),
-        )
-        if not symbol or not direction or entry <= 0 or stop <= 0 or volume <= 0 or equity <= 0:
+        try:
+            entry = float(row.get("entry") or 0)
+            stop = float(row.get("stop") or 0)
+            volume = float(row.get("volume") or 0)
+        except (TypeError, ValueError, OverflowError):
+            unknown = True
+            continue
+        if (not symbol or not direction
+                or not all(math.isfinite(v) for v in (entry, stop, volume, equity))
+                or entry <= 0 or stop <= 0 or volume <= 0 or equity <= 0
+                or (direction == "BUY" and stop >= entry)
+                or (direction == "SELL" and stop <= entry)):
             unknown = True
             continue
         try:
             spec = await load_contract_spec(db, symbol, account_id=account_id)
             tick_size = float(spec.tick_size)
             tick_value = float(spec.tick_value_loss or spec.tick_value)
-            if tick_size <= 0 or tick_value <= 0:
-                raise ValueError("invalid position valuation")
-            commission = max(0.0, float(spec.commission_per_lot or 0.0))
+            commission = float(spec.commission_per_lot or 0.0)
+            if (not spec.commission_known
+                    or not all(math.isfinite(v) for v in (tick_size, tick_value, commission))
+                    or tick_size <= 0 or tick_value <= 0 or commission < 0):
+                raise ValueError("invalid or unverified position valuation")
             risk_cash = (abs(entry - stop) / tick_size * tick_value + commission) * volume
+            risk_pct = risk_cash / equity * 100.0
+            if not math.isfinite(risk_pct) or risk_pct < 0:
+                raise ValueError("invalid position risk")
             exposures.append({
                 "symbol": symbol, "direction": direction,
-                "risk_pct": risk_cash / equity * 100.0,
+                "risk_pct": risk_pct,
             })
         except (ValueError, TypeError, ArithmeticError):
             unknown = True
