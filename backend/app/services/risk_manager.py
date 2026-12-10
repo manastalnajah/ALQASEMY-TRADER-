@@ -66,40 +66,46 @@ async def _get_or_create_risk_state(db: AsyncSession, account_id: str, equity: f
     day_key = _utcnow().strftime("%Y-%m-%d")
     
     state = (await db.execute(text("""
-        SELECT * FROM risk_state 
-        WHERE account_id = :account_id AND day_key = :day_key 
+        SELECT * FROM risk_state
+        WHERE account_id = :account_id AND day_key = :day_key
         FOR UPDATE
     """), {"account_id": account_id, "day_key": day_key})).mappings().first()
-    
+
     if not state:
-        try:
-            await db.execute(text("""
-                INSERT INTO risk_state (account_id, day_key, day_start_equity, high_water_equity, trading_halted, halt_reason, updated_at)
-                VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
-                ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
-            """), {"account_id": account_id, "day_key": day_key, "equity": equity, "now": _utcnow()})
-            await db.commit()
-        except Exception as insert_err:
-            await db.rollback() 
-            system_logger.debug(f"Risk state insert handled gracefully: {insert_err}")
-            
+        # Keep this insert in the caller's transaction. Committing here would
+        # release validate_and_size's transaction-scoped advisory lock before
+        # the command is persisted, reopening a duplicate-order race.
+        await db.execute(text("""
+            INSERT INTO risk_state (
+                account_id, day_key, day_start_equity, high_water_equity,
+                trading_halted, halt_reason, updated_at
+            )
+            VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
+            ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
+        """), {
+            "account_id": account_id, "day_key": day_key,
+            "equity": equity, "now": _utcnow(),
+        })
         state = (await db.execute(text("""
-            SELECT * FROM risk_state 
+            SELECT * FROM risk_state
             WHERE account_id = :account_id AND day_key = :day_key
             FOR UPDATE
         """), {"account_id": account_id, "day_key": day_key})).mappings().first()
-        
+
+        # Never continue with an in-memory, non-persisted state: that would
+        # silently turn a database failure into permission to trade.
         if not state:
-            return {"day_key": day_key, "day_start_equity": equity, "high_water_equity": equity, "trading_halted": False, "halt_reason": ""}
+            raise RuntimeError("RISK_STATE_PERSISTENCE_FAILED")
 
     high = max(float(state["high_water_equity"] or equity), equity)
     if high != float(state["high_water_equity"] or 0):
         await db.execute(text("""
-            UPDATE risk_state SET high_water_equity=:high, updated_at=:now 
+            UPDATE risk_state SET high_water_equity=:high, updated_at=:now
             WHERE account_id=:account_id AND day_key=:day_key
-        """), {"high": high, "now": _utcnow(), "account_id": account_id, "day_key": day_key})
-        await db.commit()
-        
+        """), {
+            "high": high, "now": _utcnow(),
+            "account_id": account_id, "day_key": day_key,
+        })
     return dict(state, high_water_equity=high)
 
 
@@ -172,8 +178,15 @@ async def validate_and_size(db: AsyncSession, *, account_id: str, symbol: str, o
     # دعم أوامر الإيقاف والأوامر المعلقة
     if order_type not in {"BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"}:
         return None, "INVALID_ORDER_TYPE"
-    if entry <= 0 or stop <= 0 or target <= 0:
-        return None, "SL_TP_REQUIRED"
+    try:
+        entry, stop, target = float(entry), float(stop), float(target)
+    except (TypeError, ValueError, OverflowError):
+        return None, "INVALID_PRICE_INPUT"
+    if not all(math.isfinite(value) and value > 0 for value in (entry, stop, target)):
+        return None, "INVALID_PRICE_INPUT"
+    is_buy = order_type.startswith("BUY")
+    if (is_buy and not stop < entry < target) or (not is_buy and not target < entry < stop):
+        return None, "INVALID_SL_TP_GEOMETRY"
 
     lock_key = f"ALQASEMY:{account_id}:{symbol}"
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": lock_key})

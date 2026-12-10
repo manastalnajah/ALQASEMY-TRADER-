@@ -163,6 +163,11 @@ async def process_new_command(
             signal_key=command.signal_key,
         )
         if not sized:
+            # Persist a triggered account halt before returning the HTTP error.
+            # This keeps the daily-loss / drawdown lock sticky for the rest of
+            # the risk day without committing inside validate_and_size.
+            if reason in {"DAILY_LOSS_LIMIT", "MAX_DRAWDOWN"}:
+                await db.commit()
             system_logger.warning(
                 "🛑 رفض أمر %s %s: %s",
                 command.order_type, command.symbol, reason,
