@@ -1,6 +1,8 @@
 """Preserve verified broker cost metadata when a live terminal cannot refresh it."""
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 
 def merge_symbol_cost_profile(incoming: dict, existing) -> dict:
     existing = existing or ()
@@ -52,3 +54,16 @@ def merge_symbol_cost_profile(incoming: dict, existing) -> dict:
         "swap_rollover3days": rollover,
         "server_timezone": server_timezone,
     }
+
+
+
+def validate_iana_timezone(value: str | None) -> str:
+    """Validate an optional IANA timezone identifier before persisting broker metadata."""
+    zone = str(value or "").strip()
+    if not zone:
+        return ""
+    try:
+        ZoneInfo(zone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Invalid IANA broker timezone: {zone}") from exc
+    return zone

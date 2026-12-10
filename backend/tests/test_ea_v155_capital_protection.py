@@ -10,3 +10,12 @@ def test_ea_preserves_all_time_drawdown_highwater_across_daily_reset():
     assert "if(!GlobalVariableCheck(GVHighWater()))" in reset
     assert "GlobalVariableSet(GVHighWater(),  equity);" not in reset
     assert "UseManualRiskFallback   = false" in source
+
+
+def test_ea_refuses_to_start_without_an_iana_broker_timezone():
+    source = (Path(__file__).parents[1] / "ALQASEMY_TRADER_EA_v15.5.0.mq5").read_text(
+        encoding="utf-8"
+    )
+    init = source[source.index("int OnInit()"):source.index("void OnDeinit")]
+    assert "BROKER_SERVER_TIMEZONE_REQUIRED" in init
+    assert "return INIT_PARAMETERS_INCORRECT;" in init

@@ -40,5 +40,7 @@ def test_sell_position_peak_price_is_updated_using_sell_direction():
     source = (Path(__file__).parents[1] / "app" / "services" / "position_manager.py").read_text(
         encoding="utf-8"
     )
-    call = source[source.index("state = await self.command_repo.update_peak_profit"):source.index("# --------------------------------------------------------\n        # 3.")]
+    start = source.index("state = await self.command_repo.update_peak_profit")
+    end = source.index("if state is None", start)
+    call = source[start:end]
     assert "position_type=side" in call

@@ -62,7 +62,7 @@ input int    QuoteSyncSeconds         = 8;   // Keep quote age below the backend
 input int    HistorySyncSeconds       = 900; // Trade history is not a high-frequency feed
 input int    HttpTimeoutMs           = 5000;
 input bool   BackendSendsUTC         = true;
-input string BrokerServerTimeZone    = ""; // IANA zone, e.g. Europe/London; blank keeps legacy offset mode.
+input string BrokerServerTimeZone    = ""; // Required IANA zone, e.g. Europe/London.
 input bool   WarnIfSyncScopeWide     = true;
 input bool   ReportTPExtensions      = false;
 input bool   EnablePositionMgmtPoll  = true;   // ✅ جديد: تفعيل polling أوامر الإدارة
@@ -3530,6 +3530,11 @@ void RunSyncStep()
 //====================================================================
 int OnInit()
 {
+   if(BrokerServerTimeZone == "")
+   {
+      LogError("BROKER_SERVER_TIMEZONE_REQUIRED: set the broker's IANA timezone before enabling the EA.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
    trade.SetExpertMagicNumber(Magic);
    trade.SetDeviationInPoints((ulong)PipsToPoints(_Symbol, MaxDeviationPips));
 
@@ -3565,10 +3570,7 @@ int OnInit()
    g_exec_mutex_key   = MutexName();
    g_exec_mutex_token = BuildInstanceToken();
 
-   if(BrokerServerTimeZone == "")
-      LogWarn("BROKER_SERVER_TIMEZONE_UNSET: candle timestamps use legacy current-offset UTC conversion; historical DST and swap modelling are not verified.");
-   else
-      LogInfo("Broker server timezone configured: " + BrokerServerTimeZone);
+   LogInfo("Broker server timezone configured: " + BrokerServerTimeZone);
 
    if(WarnIfSyncScopeWide && SyncScope == ALL_ACCOUNT_POSITIONS)
       LogWarn("SyncScope = ALL_ACCOUNT_POSITIONS. Make sure Backend DB keys rows by (account_number, magic, ticket).");
