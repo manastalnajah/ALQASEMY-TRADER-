@@ -129,24 +129,48 @@ def _source_gates() -> dict[str, Any]:
 
 
 def _broker_profile_readiness() -> dict[str, Any]:
+    # The repository intentionally contains no verified EURUSD account profile;
+    # the generic template is not evidence for a specific broker/account.
+    eurusd_path = BACKEND_ROOT / "config/historical_broker_profile_eurusd.pending.json"
+    eurusd = {
+        "status": "BLOCKED",
+        "reason": "EURUSD_TARGET_BROKER_PROFILE_MISSING",
+    }
+    if eurusd_path.is_file():
+        eurusd_payload = json.loads(eurusd_path.read_text(encoding="utf-8"))
+        eurusd = {"status": "PENDING", "profile": eurusd_payload}
+
     pending_path = BACKEND_ROOT / "config/historical_broker_profile_gbpusd.pending.json"
     if not pending_path.is_file():
-        return {"status": "BLOCKED", "reason": "GBPUSD_PENDING_BROKER_PROFILE_MISSING"}
-    payload = json.loads(pending_path.read_text(encoding="utf-8"))
-    symbol_profile = payload.get("symbols", {}).get("GBPUSD", {})
-    required = (
-        "broker_symbol", "digits", "point", "tick_size", "tick_value_per_lot",
-        "contract_size", "volume_min", "volume_max", "volume_step",
-        "spread_price", "spread_source", "slippage_price_per_side",
-        "commission_per_lot_round_turn_account_currency",
-        "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
-    )
-    missing = [key for key in required if symbol_profile.get(key) in (None, "")]
+        gbpusd = {"status": "BLOCKED", "reason": "GBPUSD_PENDING_BROKER_PROFILE_MISSING"}
+    else:
+        payload = json.loads(pending_path.read_text(encoding="utf-8"))
+        contract = payload.get("contract", {})
+        costs = payload.get("execution_costs", {})
+        required_contract = (
+            "broker_symbol", "digits", "point", "tick_size",
+            "tick_value_per_lot_account_currency", "contract_size",
+            "volume_min", "volume_max", "volume_step",
+        )
+        required_costs = (
+            "spread_price", "spread_source", "slippage_price_per_side",
+            "commission_per_lot_round_turn_account_currency",
+            "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
+        )
+        missing = (
+            [f"contract.{key}" for key in required_contract if contract.get(key) in (None, "")]
+            + [f"execution_costs.{key}" for key in required_costs if costs.get(key) in (None, "")]
+        )
+        gbpusd = {
+            "status": "PASS" if not missing else "BLOCKED",
+            "missing_or_unverified_fields": missing,
+            "reason": payload.get("run_policy", {}).get("reason")
+            or "Target broker evidence is required before a qualifying financial backtest.",
+        }
     return {
-        "status": "PASS" if not missing else "BLOCKED",
-        "missing_or_unverified_fields": missing,
-        "reason": payload.get("readiness", {}).get("reason")
-        or "Target broker evidence is required before a qualifying financial backtest.",
+        "status": "PASS" if eurusd.get("status") == "PASS" and gbpusd.get("status") == "PASS" else "BLOCKED",
+        "symbols": {"EURUSD": eurusd, "GBPUSD": gbpusd},
+        "reason": "Both symbols require account-specific contract and execution-cost evidence.",
     }
 
 
