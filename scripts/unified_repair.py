@@ -35,6 +35,40 @@ def read(root: Path, relative: str) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
+def _h1_freshness_evidence(summary: dict, csv_freshness_counts: dict[str, int],
+                             total: int, stale: int, csv_rows: int,
+                             csv_stale: int, has_paired_csv: bool) -> dict[str, object]:
+    """Reconcile stale H1 bars while distinguishing explained reopening from unsafe data."""
+    freshness_counts = summary.get("h1_staleness_classification_counts") or {}
+    freshness_complete = (
+        summary.get("h1_staleness_classification_complete") is True
+        and sum(int(v or 0) for v in freshness_counts.values()) == total
+        and sum(csv_freshness_counts.values()) == total
+        and csv_freshness_counts == {str(k): int(v) for k, v in freshness_counts.items()}
+    )
+    stale_with_gap = int(freshness_counts.get("STALE_WITH_M5_GAP", 0) or 0)
+    stale_after_reopen = int(freshness_counts.get("STALE_AFTER_M5_REOPEN", 0) or 0)
+    unexplained_stale = int(freshness_counts.get("UNEXPLAINED_H1_STALE", 0) or 0)
+    invalid_freshness = sum(int(freshness_counts.get(key, 0) or 0) for key in (
+        "MISSING_H1_REFERENCE", "INVALID_H1_AGE", "FUTURE_H1_REFERENCE", "INVALID_M5_GAP",
+    ))
+    stale_reconciles = stale == stale_with_gap + stale_after_reopen + unexplained_stale
+    unresolved_or_unverified = unexplained_stale + invalid_freshness
+    passed = (
+        freshness_complete and stale_reconciles and unresolved_or_unverified == 0
+        and has_paired_csv and csv_rows == total and csv_stale == stale
+    )
+    return {
+        "passed": passed,
+        "freshness_complete": freshness_complete,
+        "stale_reconciles": stale_reconciles,
+        "stale_with_gap": stale_with_gap,
+        "stale_after_reopen": stale_after_reopen,
+        "unexplained_or_invalid": unresolved_or_unverified,
+        "freshness_counts": freshness_counts,
+    }
+
+
 def item(items: list[dict[str, Any]], key: str, status: str, detail: str) -> None:
     items.append({"id": key, "status": status, "detail": detail})
 
@@ -136,27 +170,20 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
                             freshness = str(row.get("h1_freshness_classification") or "").strip()
                             if freshness:
                                 csv_freshness_counts[freshness] = csv_freshness_counts.get(freshness, 0) + 1
-                freshness_counts = summary.get("h1_staleness_classification_counts") or {}
-                freshness_complete = (
-                    summary.get("h1_staleness_classification_complete") is True
-                    and sum(int(v or 0) for v in freshness_counts.values()) == total
-                    and sum(csv_freshness_counts.values()) == total
-                    and csv_freshness_counts == {str(k): int(v) for k, v in freshness_counts.items()}
+                freshness_evidence = _h1_freshness_evidence(
+                    summary, csv_freshness_counts, total, stale, csv_rows, csv_stale,
+                    paired_csv is not None,
                 )
-                stale_with_gap = int(freshness_counts.get("STALE_WITH_M5_GAP", 0) or 0)
-                unexplained = sum(int(freshness_counts.get(key, 0) or 0) for key in (
-                    "UNEXPLAINED_H1_STALE", "MISSING_H1_REFERENCE", "INVALID_H1_AGE",
-                    "FUTURE_H1_REFERENCE", "INVALID_M5_GAP",
-                ))
-                stale_reconciles = stale == stale_with_gap + int(freshness_counts.get("UNEXPLAINED_H1_STALE", 0) or 0)
-                unresolved_or_unverified = unexplained + stale_with_gap
-                h1_evidence_ok = (
-                    freshness_complete and stale_reconciles and unresolved_or_unverified == 0
-                    and paired_csv is not None and csv_rows == total and csv_stale == stale
-                )
+                h1_evidence_ok = bool(freshness_evidence["passed"])
                 item(results, f"h1_data_evidence:{file.stem}",
                      "PASS" if h1_evidence_ok else "BLOCKED",
-                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, stale_coincident_with_m5_gap={stale_with_gap}, unexplained_or_invalid={unexplained}, unresolved_or_unverified={unresolved_or_unverified}, freshness_summary={freshness_counts}, freshness_csv={csv_freshness_counts}, csv_rows={csv_rows}, stale_samples={stale_samples}")
+                     f"tested={total}, stale_summary={stale}, stale_csv={csv_stale}, "
+                     f"stale_with_initial_m5_gap={freshness_evidence['stale_with_gap']}, "
+                     f"stale_after_reopen={freshness_evidence['stale_after_reopen']}, "
+                     f"unexplained_or_invalid={freshness_evidence['unexplained_or_invalid']}, "
+                     f"freshness_complete={freshness_evidence['freshness_complete']}, "
+                     f"freshness_summary={freshness_evidence['freshness_counts']}, "
+                     f"freshness_csv={csv_freshness_counts}, csv_rows={csv_rows}, stale_samples={stale_samples}")
                 statuses = summary.get("h1_atr_status_counts") or {}
                 complete = (
                     total > 0 and summary.get("h1_atr_diagnostics_complete") is True

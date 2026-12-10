@@ -110,3 +110,35 @@ def test_broker_profile_readiness_blocks_missing_fields_for_both_symbols(tmp_pat
     assert result["symbols"]["EURUSD"]["status"] == "BLOCKED"
     assert result["symbols"]["GBPUSD"]["status"] == "BLOCKED"
     assert "contract.digits" in result["symbols"]["EURUSD"]["missing_or_unverified_fields"]
+
+
+
+def test_h1_evidence_accepts_explained_reopening_but_keeps_stale_count():
+    from scripts.unified_repair import _h1_freshness_evidence
+
+    summary = {
+        "h1_staleness_classification_complete": True,
+        "h1_staleness_classification_counts": {
+            "FRESH": 90, "STALE_WITH_M5_GAP": 1, "STALE_AFTER_M5_REOPEN": 9,
+        },
+    }
+    csv_counts = {"FRESH": 90, "STALE_WITH_M5_GAP": 1, "STALE_AFTER_M5_REOPEN": 9}
+    result = _h1_freshness_evidence(summary, csv_counts, 100, 10, 100, 10, True)
+    assert result["passed"] is True
+    assert result["stale_with_gap"] == 1
+    assert result["stale_after_reopen"] == 9
+
+
+def test_h1_evidence_still_blocks_unexplained_or_invalid_stale_data():
+    from scripts.unified_repair import _h1_freshness_evidence
+
+    summary = {
+        "h1_staleness_classification_complete": True,
+        "h1_staleness_classification_counts": {
+            "FRESH": 98, "STALE_WITH_M5_GAP": 1, "UNEXPLAINED_H1_STALE": 1,
+        },
+    }
+    csv_counts = {"FRESH": 98, "STALE_WITH_M5_GAP": 1, "UNEXPLAINED_H1_STALE": 1}
+    result = _h1_freshness_evidence(summary, csv_counts, 100, 2, 100, 2, True)
+    assert result["passed"] is False
+    assert result["unexplained_or_invalid"] == 1
