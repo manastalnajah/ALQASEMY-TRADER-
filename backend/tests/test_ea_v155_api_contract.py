@@ -275,3 +275,28 @@ def test_symbol_specs_sync_supports_batch_and_legacy_payloads():
     assert 'raw_json.get("symbols")' in source
     assert "At least one symbol specification is required" in source
     assert "Every symbol specification must be an object" in source
+
+
+def test_synthetic_broker_fixture_is_explicitly_non_tradable():
+    import json
+    from pathlib import Path
+    from app.domain.schemas import AccountHeartbeat
+    from app.services.symbol_profile import merge_symbol_cost_profile
+
+    fixture_path = Path(__file__).resolve().parent / "fixtures" / "synthetic_broker_onboarding.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert "SYNTHETIC TEST DATA ONLY" in fixture["_fixture_notice"]
+    account = AccountHeartbeat.parse_obj(fixture["account"])
+    assert account.is_trade_allowed is False
+    assert account.account_number == 99000001
+
+    assert {item["base_symbol"] for item in fixture["symbols"]} == {"EURUSD", "GBPUSD"}
+    for item in fixture["symbols"]:
+        assert item["account_currency"] == account.currency
+        assert item["tick_value"] > 0 and item["tick_value_loss"] > 0
+        assert item["commission_known"] is False
+        assert item["margin_known"] is False
+        profile = merge_symbol_cost_profile(item, None)
+        assert profile["commission_known"] is False
+        assert profile["margin_known"] is False
+    assert fixture["expected_profile"]["pnl_backtest_allowed"] is False
