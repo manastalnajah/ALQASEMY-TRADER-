@@ -212,13 +212,13 @@ jobs:
           YEAR: ${{ matrix.year }}
         run: |
           NEXT_YEAR=$((YEAR + 1))
-          python scripts/diagnose_signal_rejections.py \
+          python scripts/run_unified_repair_validation.py \
             --data-dir ../data/dukascopy \
             --symbols "$SYMBOL" \
             --start "${YEAR}-01-01T00:00:00Z" \
             --end "${NEXT_YEAR}-01-01T00:00:00Z" \
             --output-dir ../reports/local_historical_backtests \
-            --summary-only
+            --skip-tests
       - name: Upload yearly rejection summary and per-candle CSV
         uses: actions/upload-artifact@v4
         with:
@@ -226,6 +226,7 @@ jobs:
           path: |
             reports/local_historical_backtests/${{ matrix.symbol }}_REJECTION_DIAGNOSTICS_*.json
             reports/local_historical_backtests/${{ matrix.symbol }}_REJECTION_DIAGNOSTICS_*.csv
+            reports/local_historical_backtests/UNIFIED_REPAIR_VALIDATION_*.json
           if-no-files-found: error
           retention-days: 90
 
