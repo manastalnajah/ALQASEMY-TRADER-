@@ -1052,7 +1052,12 @@ async def sync_symbol_specs(
         account_currency=str(account["currency"] or "").upper()
         if not account_currency:
             raise HTTPException(409, "Account currency must be synchronized before contract valuation")
-        specs_data=[raw_json]
+        # Accept the legacy single-symbol payload and the Flutter/EA batch contract.
+        specs_data = raw_json.get("symbols") if isinstance(raw_json.get("symbols"), list) else [raw_json]
+        if not specs_data:
+            raise HTTPException(422, "At least one symbol specification is required")
+        if any(not isinstance(item, dict) for item in specs_data):
+            raise HTTPException(422, "Every symbol specification must be an object")
 
         count = 0
         for s in specs_data:
@@ -1599,3 +1604,161 @@ async def report_position_command(
         await db.rollback()
         logger.exception("Position command report failed: %s", exc)
         raise HTTPException(500, "Position command report failed")
+
+
+# =====================================================================
+# Broker connection profile — Flutter read model
+# =====================================================================
+
+@router.get("/connection/profile")
+async def get_broker_connection_profile(
+    account_number: int = Query(gt=0),
+    broker: str = Query(min_length=1, max_length=128),
+    server: str = Query(min_length=1, max_length=128),
+    x_mt5_key: Optional[str] = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return sanitized account identity and live broker-contract readiness.
+
+    This is a read model for the Flutter connection wizard. It deliberately
+    excludes credentials and never fabricates missing symbol or cost values.
+    """
+    _authorize(x_mt5_key)
+    _, broker_key, server_key = _identity_keys(broker, server)
+    account = (await db.execute(text("""
+        SELECT id, account_number, broker_name, broker_key, server, server_key,
+               currency, leverage, is_connected, is_active, is_trade_allowed,
+               ea_id, ea_version, balance, equity, last_sync, last_heartbeat
+        FROM trading_accounts
+        WHERE broker_key=:broker_key AND server_key=:server_key
+          AND account_number=:account_number
+        LIMIT 1
+    """), {
+        "broker_key": broker_key, "server_key": server_key,
+        "account_number": account_number,
+    })).mappings().first()
+    if not account:
+        raise HTTPException(404, "Broker account is not registered; synchronize MT5 account first")
+
+    rows = (await db.execute(text("""
+        SELECT ss.symbol, ss.base_symbol, ss.digits, ss.point, ss.tick_size,
+               ss.volume_min, ss.volume_max, ss.volume_step, ss.contract_size,
+               ss.profit_currency, ss.margin_currency, ss.calculation_mode,
+               ss.stops_level_points, ss.freeze_level_points, ss.updated_at AS spec_updated_at,
+               av.account_currency, av.tick_value, av.tick_value_profit, av.tick_value_loss,
+               av.commission_per_lot, av.commission_known, av.commission_source,
+               av.commission_basis, av.commission_sample_positions,
+               av.swap_long, av.swap_short, av.swap_mode, av.swap_rollover3days,
+               av.server_timezone, av.margin_per_lot, av.margin_known,
+               av.updated_at AS valuation_updated_at
+        FROM symbol_specs ss
+        LEFT JOIN account_symbol_valuations av
+          ON av.account_id=CAST(:account_id AS UUID) AND av.symbol=ss.symbol
+        WHERE ss.broker_key=:broker_key AND ss.server_key=:server_key
+        ORDER BY ss.symbol
+    """), {
+        "account_id": str(account["id"]), "broker_key": broker_key,
+        "server_key": server_key,
+    })).mappings().all()
+
+    symbols = []
+    for row in rows:
+        blockers = []
+        structural = all(row.get(k) is not None and float(row[k]) > 0
+                         for k in ("point", "tick_size", "volume_min", "volume_max",
+                                   "volume_step", "contract_size"))
+        valuation = (
+            bool(row.get("account_currency"))
+            and str(row.get("account_currency") or "").upper()
+                == str(account.get("currency") or "").upper()
+            and row.get("tick_value_loss") is not None
+            and float(row.get("tick_value_loss") or 0) > 0
+            and row.get("tick_value_profit") is not None
+            and float(row.get("tick_value_profit") or 0) > 0
+        )
+        if not structural:
+            blockers.append("BROKER_SYMBOL_SPEC_INCOMPLETE")
+        if not valuation:
+            blockers.append("ACCOUNT_CURRENCY_VALUATION_MISSING_OR_MISMATCHED")
+        if row.get("commission_known") is not True:
+            blockers.append("COMMISSION_PROFILE_UNVERIFIED")
+        if row.get("margin_known") is not True:
+            blockers.append("MARGIN_PROFILE_UNVERIFIED")
+        symbols.append({
+            "symbol": row["symbol"],
+            "base_symbol": row["base_symbol"],
+            "specifications": {
+                "digits": row["digits"], "point": row["point"],
+                "tick_size": row["tick_size"], "volume_min": row["volume_min"],
+                "volume_max": row["volume_max"], "volume_step": row["volume_step"],
+                "contract_size": row["contract_size"],
+                "profit_currency": row["profit_currency"],
+                "margin_currency": row["margin_currency"],
+                "calculation_mode": row["calculation_mode"],
+                "stops_level_points": row["stops_level_points"],
+                "freeze_level_points": row["freeze_level_points"],
+            },
+            "valuation": {
+                "account_currency": row["account_currency"],
+                "tick_value": row["tick_value"],
+                "tick_value_profit": row["tick_value_profit"],
+                "tick_value_loss": row["tick_value_loss"],
+            },
+            "costs": {
+                "commission_per_lot": row["commission_per_lot"],
+                "commission_known": bool(row["commission_known"]),
+                "commission_source": row["commission_source"],
+                "commission_basis": row["commission_basis"],
+                "commission_sample_positions": row["commission_sample_positions"],
+                "swap_long": row["swap_long"], "swap_short": row["swap_short"],
+                "swap_mode": row["swap_mode"],
+                "swap_rollover3days": row["swap_rollover3days"],
+                "server_timezone": row["server_timezone"],
+                "margin_per_lot": row["margin_per_lot"],
+                "margin_known": bool(row["margin_known"]),
+            },
+            "updated_at": {
+                "specifications": row["spec_updated_at"],
+                "valuation": row["valuation_updated_at"],
+            },
+            "live_trade_ready": not blockers,
+            "blockers": blockers,
+        })
+
+    account_ready = bool(account["is_connected"] and account["is_active"]
+                         and account["is_trade_allowed"] and account["currency"])
+    return {
+        "status": "success",
+        "account": {
+            "account_id": str(account["id"]),
+            "account_number": account["account_number"],
+            "broker": account["broker_name"],
+            "broker_key": account["broker_key"],
+            "server": account["server"],
+            "server_key": account["server_key"],
+            "currency": account["currency"],
+            "leverage": account["leverage"],
+            "connected": bool(account["is_connected"]),
+            "active": bool(account["is_active"]),
+            "trade_allowed": bool(account["is_trade_allowed"]),
+            "ea_id": account["ea_id"],
+            "ea_version": account["ea_version"],
+            "balance": account["balance"],
+            "equity": account["equity"],
+            "last_sync": account["last_sync"],
+            "last_heartbeat": account["last_heartbeat"],
+            "connection_ready": account_ready,
+        },
+        "symbols": symbols,
+        "summary": {
+            "symbols_discovered": len(symbols),
+            "symbols_ready": sum(1 for item in symbols if item["live_trade_ready"]),
+            "symbols_blocked": sum(1 for item in symbols if not item["live_trade_ready"]),
+            "trading_ready": account_ready and bool(symbols)
+                and all(item["live_trade_ready"] for item in symbols),
+        },
+        "security": {
+            "credentials_returned": False,
+            "note": "MT5 passwords must remain inside the MetaTrader terminal; never send them to this API.",
+        },
+    }

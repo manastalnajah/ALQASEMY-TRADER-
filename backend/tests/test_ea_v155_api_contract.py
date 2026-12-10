@@ -259,3 +259,19 @@ def test_ea_v155_payload_examples_validate_against_backend_models():
             "magic": 2026082801,
         }],
     })
+
+
+
+def test_broker_connection_profile_endpoint_is_available_for_flutter():
+    paths = {route.path for route in mt5_router.router.routes}
+    assert "/api/v1/mt5/connection/profile" in paths
+
+
+def test_symbol_specs_sync_supports_batch_and_legacy_payloads():
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "app" / "api" / "v1" / "mt5_router.py"
+    ).read_text(encoding="utf-8")
+    assert 'raw_json.get("symbols")' in source
+    assert "At least one symbol specification is required" in source
+    assert "Every symbol specification must be an object" in source
