@@ -1,4 +1,5 @@
 import os
+import math
 from dataclasses import dataclass
 from dotenv import load_dotenv
 
@@ -109,6 +110,38 @@ class TradingConfig:
     # No built-in secret: set CONTROL_API_KEY explicitly in the deployment environment.
     control_api_key: str = os.getenv("CONTROL_API_KEY", "")
     require_control_api_key: bool = os.getenv("REQUIRE_CONTROL_API_KEY", "true").lower() == "true"
+
+    def __post_init__(self):
+        positive_floats = (
+            "risk_per_trade_pct", "max_portfolio_risk_pct",
+            "max_currency_exposure_pct", "max_symbol_exposure_lots",
+            "max_daily_loss_pct", "max_drawdown_pct",
+            "min_margin_level_pct", "max_margin_usage_pct",
+            "max_spread_pips", "atr_sl_multiplier", "reward_risk",
+        )
+        for name in positive_floats:
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be positive and finite")
+        for name in ("max_daily_loss_pct", "max_drawdown_pct",
+                     "max_currency_exposure_pct", "max_margin_usage_pct",
+                     "max_portfolio_risk_pct"):
+            if float(getattr(self, name)) > 100:
+                raise ValueError(f"{name} cannot exceed 100 percent")
+        if self.risk_per_trade_pct > 5:
+            raise ValueError("risk_per_trade_pct cannot exceed 5 percent")
+        if not math.isfinite(float(self.max_spread_points)) or self.max_spread_points < 0:
+            raise ValueError("max_spread_points must be finite and non-negative")
+        if self.max_open_positions < 1 or self.max_pending_orders < 0:
+            raise ValueError("open/pending order limits are invalid")
+        if self.account_stale_seconds < 1 or self.max_command_age_minutes < 1:
+            raise ValueError("account freshness and command TTL must be positive")
+        if self.command_processing_lease_seconds < 30 or (
+            self.command_processing_lease_seconds >= self.max_command_age_minutes * 60
+        ):
+            raise ValueError("command processing lease must be >=30s and shorter than command TTL")
+        if self.atr_period < 2 or self.pending_expiry_minutes < 1 or self.signal_cooldown_minutes < 0:
+            raise ValueError("indicator and command timing settings are invalid")
 
 
 config = TradingConfig()

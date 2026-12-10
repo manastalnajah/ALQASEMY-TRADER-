@@ -93,7 +93,7 @@ input int CandleRecoveryRoundsPerSync= 10;
 //====================================================================
 input group "=== EXECUTION ==="
 input long Magic                     = 2026082801;
-input bool AllowTrading              = true;
+input bool AllowTrading              = false; // Explicit opt-in only after broker profile and Demo validation.
 input double MaxDeviationPips       = 2.0;
 input int  MinCommandAgeSeconds      = 0;
 input int  MaxCommandAgeSeconds      = 3600;
@@ -3528,8 +3528,43 @@ void RunSyncStep()
 //====================================================================
 // LIFECYCLE
 //====================================================================
+bool ValidateRiskInputs(string &reason)
+{
+   if(!MathIsValidNumber(MaxRiskPerTradePct) || MaxRiskPerTradePct <= 0.0 || MaxRiskPerTradePct > 5.0)
+   { reason = "INVALID_MAX_RISK_PER_TRADE_PCT"; return false; }
+   if(!MathIsValidNumber(MaxDailyLossPct) || MaxDailyLossPct <= 0.0 || MaxDailyLossPct > 100.0)
+   { reason = "INVALID_MAX_DAILY_LOSS_PCT"; return false; }
+   if(!MathIsValidNumber(MaxDrawdownPct) || MaxDrawdownPct <= 0.0 || MaxDrawdownPct > 100.0)
+   { reason = "INVALID_MAX_DRAWDOWN_PCT"; return false; }
+   if(!MathIsValidNumber(MaxSymbolExposureLots) || MaxSymbolExposureLots <= 0.0)
+   { reason = "INVALID_MAX_SYMBOL_EXPOSURE_LOTS"; return false; }
+   if(!MathIsValidNumber(MinMarginLevelPct) || MinMarginLevelPct <= 0.0)
+   { reason = "INVALID_MIN_MARGIN_LEVEL_PCT"; return false; }
+   if(!MathIsValidNumber(MaxSpreadPips) || MaxSpreadPips <= 0.0 ||
+      !MathIsValidNumber(MaxDeviationPips) || MaxDeviationPips <= 0.0)
+   { reason = "INVALID_SPREAD_OR_DEVIATION_LIMIT"; return false; }
+   if(MaxOpenPositionsTotal < 1 || MaxOpenPositionsPerSymbol < 1 ||
+      MaxPendingOrdersTotal < 0 || MaxPendingOrdersPerSymbol < 0)
+   { reason = "INVALID_POSITION_OR_PENDING_LIMIT"; return false; }
+   if(MaxCommandAgeSeconds < 60 || MaxCommandAgeSeconds > 3600 ||
+      MinCommandAgeSeconds < 0 || MinCommandAgeSeconds >= MaxCommandAgeSeconds)
+   { reason = "INVALID_COMMAND_AGE_WINDOW"; return false; }
+   if(MutexTTLSeconds < 10 || Magic <= 0)
+   { reason = "INVALID_MUTEX_OR_MAGIC_CONFIGURATION"; return false; }
+   if(UseManualRiskFallback)
+   { reason = "MANUAL_RISK_FALLBACK_MUST_REMAIN_DISABLED"; return false; }
+   return true;
+}
+
+
 int OnInit()
 {
+   string risk_reason = "";
+   if(!ValidateRiskInputs(risk_reason))
+   {
+      LogError("RISK_CONFIGURATION_INVALID: " + risk_reason);
+      return INIT_PARAMETERS_INCORRECT;
+   }
    if(BrokerServerTimeZone == "")
    {
       LogError("BROKER_SERVER_TIMEZONE_REQUIRED: set the broker's IANA timezone before enabling the EA.");
