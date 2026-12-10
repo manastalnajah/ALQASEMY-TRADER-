@@ -226,7 +226,11 @@ def test_floating_equity_cutoff_liquidates_open_position(
     ]
     result = run_backtest(
         bars,
-        [{"direction":"BUY","stop_distance":2,"target_distance":20},None,None],
+        [
+            {"direction":"BUY","stop_distance":2,"target_distance":20},
+            {"direction":"BUY","stop_distance":2,"target_distance":20},
+            None,
+        ],
         cfg(
             risk_pct=2, tick_size=0.01, tick_value=1,
             volume_min=0.01, volume_max=1, volume_step=0.01, max_volume=1,
