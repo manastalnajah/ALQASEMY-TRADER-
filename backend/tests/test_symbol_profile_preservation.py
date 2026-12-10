@@ -37,3 +37,15 @@ def test_confirmed_terminal_values_replace_existing_broker_profile():
     assert merged["swap_long"] == -2.0
     assert merged["swap_mode"] == 0
     assert merged["server_timezone"] == "UTC"
+
+
+def test_non_finite_broker_cost_values_are_rejected():
+    import pytest
+
+    incoming = {
+        "commission_known": True, "commission_per_lot": float("nan"),
+        "margin_known": False, "margin_per_lot": 0.0,
+        "swap_known": False, "server_timezone": "",
+    }
+    with pytest.raises(ValueError, match="commission_per_lot"):
+        merge_symbol_cost_profile(incoming, None)

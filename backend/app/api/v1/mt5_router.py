@@ -1129,7 +1129,11 @@ async def sync_symbol_specs(
                 WHERE account_id=CAST(:account_id AS UUID) AND symbol=:symbol
             """),{"account_id":account_id,"symbol":symbol})).first()
             from app.services.symbol_profile import merge_symbol_cost_profile, validate_iana_timezone
-            profile = merge_symbol_cost_profile(s, existing_commission)
+            try:
+                profile = merge_symbol_cost_profile(s, existing_commission)
+                profile["server_timezone"] = validate_iana_timezone(profile["server_timezone"])
+            except ValueError as exc:
+                raise HTTPException(422, str(exc))
             commission_per_lot = profile["commission_per_lot"]
             commission_known = profile["commission_known"]
             commission_source = profile["commission_source"]
@@ -1138,10 +1142,6 @@ async def sync_symbol_specs(
             swap_mode = profile["swap_mode"]
             rollover_day = profile["swap_rollover3days"]
             server_timezone = profile["server_timezone"]
-            try:
-                server_timezone = validate_iana_timezone(server_timezone)
-            except ValueError as exc:
-                raise HTTPException(422, str(exc))
             margin_per_lot = profile["margin_per_lot"]
             margin_known = profile["margin_known"]
             if swap_mode is not None and not 0 <= int(swap_mode) <= 7:

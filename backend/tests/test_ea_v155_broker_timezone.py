@@ -16,4 +16,6 @@ def test_ea_v155_exports_broker_timezone_swap_and_margin_contracts():
     assert "margin_known" in source
     assert "UNAVAILABLE_FROM_SYMBOL_INFO" in source
     assert "CANDLE_SYNC_WATERMARK_INCOMPLETE" in source
-    assert "BROKER_SERVER_TIMEZONE_UNSET" in source
+    assert "BROKER_SERVER_TIMEZONE_REQUIRED" in source
+    assert "return INIT_PARAMETERS_INCORRECT;" in source
+    assert '"swap_known":%s' in source
