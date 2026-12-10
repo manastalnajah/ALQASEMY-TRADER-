@@ -93,6 +93,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     regime_counts = Counter()
     regime_reason_counts = Counter()
     decision_stage_counts = Counter()
+    # Count only decisions rejected by the shared consensus/selection gate.
+    # Final approval and post-consensus ATR vetoes are reported separately.
+    consensus_counts = Counter()
     atr_invalid = 0
 
     for i in selected_indices:
@@ -221,6 +224,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "regime_counts": dict(regime_counts),
         "regime_reason_counts": dict(regime_reason_counts),
         "decision_stage_counts": dict(decision_stage_counts),
+        "consensus_rejection_counts": dict(consensus_counts),
         "invalid_atr_after_consensus": atr_invalid,
         "warmup_skips": dict(skip_counts),
         "spread_filter_note": f"Entry layer receives observed ASK-BID spread in Dukascopy quote points; configured MAX_SPREAD_POINTS={config.max_spread_points}. Dukascopy quote precision is not asserted to equal broker MT5 SYMBOL_POINT.",
