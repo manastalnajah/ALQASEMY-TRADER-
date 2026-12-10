@@ -391,8 +391,8 @@ class MarketRegimeClassifier:
         if None in (er_h1, er_m15, ema_fast, ema_slow):
             return self._unknown(identity, "regime_features_unavailable")
         trend_gap = abs(ema_fast - ema_slow) / max(abs(h1[-1]), 1e-12)
-        recent_er = _efficiency_ratio(h1[-11:])
-        prior_er = _efficiency_ratio(h1[-21:-10])
+        recent_er = _efficiency_ratio(h1[-21:])
+        prior_er = _efficiency_ratio(h1[-41:-20])
         momentum_decay = bool(
             recent_er is not None and prior_er is not None
             and prior_er >= 0.30 and recent_er < prior_er * 0.55
