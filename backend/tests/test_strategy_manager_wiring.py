@@ -1,5 +1,6 @@
 from app.strategies.strategy_manager import manager
 from app.services.regime_strategy_engine import Regime, StrategyRegistry
+from app.services.signal_decision import enabled_strategy_names
 
 
 def test_registry_exposes_only_the_phase_one_intraday_strategy():
@@ -31,3 +32,12 @@ def test_canonical_strategy_requires_its_market_regime():
     assert result["decision"] == "HOLD"
     assert result["status"] == "regime_not_supported"
     assert result["regime"] == "UNKNOWN"
+
+
+def test_stale_environment_cannot_reactivate_retired_strategies():
+    class OldDeploymentConfig:
+        enabled_strategies = (
+            "golden", "mean_reversion", "orb_breakout", "smart_limits"
+        )
+
+    assert enabled_strategy_names(OldDeploymentConfig()) == ("trend_following",)
