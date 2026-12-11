@@ -45,3 +45,15 @@ def test_session_fade_version_is_bumped_for_weekend_safe_session_selection():
     strategy = PreviousSessionFloorFadeStrategy()
     assert strategy.spec.version == "1.1.0"
     assert StrategyRegistry().get("previous_session_floor_fade").spec.version == "1.1.0"
+
+
+
+def test_latest_complete_session_wins_over_older_complete_session():
+    friday = date(2026, 12, 4)
+    sunday = date(2026, 12, 6)
+    monday = date(2026, 12, 7)
+    selected = _previous_completed_session(
+        _bars(friday, 100) + _bars(sunday, 110), monday
+    )
+    assert len(selected) == 110
+    assert selected[0]["open_time"].startswith("2026-12-06")
