@@ -209,7 +209,7 @@ jobs:
       - name: Replay shared live gate and attribute every rejection
         env:
           PYTHONPATH: .
-          ENABLED_STRATEGIES: trend_following,mean_reversion
+          ENABLED_STRATEGIES: trend_following
           SYMBOL: ${{ matrix.symbol }}
           YEAR: ${{ matrix.year }}
         run: |

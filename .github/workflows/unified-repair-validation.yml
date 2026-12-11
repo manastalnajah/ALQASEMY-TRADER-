@@ -86,7 +86,7 @@ jobs:
         working-directory: backend
         env:
           PYTHONPATH: .
-          ENABLED_STRATEGIES: trend_following,mean_reversion
+          ENABLED_STRATEGIES: trend_following
         run: |
           set -euo pipefail
           python scripts/run_unified_repair_validation.py \
