@@ -38,3 +38,44 @@ Calibration uses only completed training-window trades. The test fold is never u
 
 ## Validation status
 This change must pass backend CI and a new historical run before performance claims are made. The prior 2025 results are diagnostic/in-sample evidence and must not be reused as an independent promotion dataset. The broker cost-profile verification, MT5 tick replay, and demo execution requirements remain unchanged.
+
+
+## Finalization pass — strategy diagnostics and session correctness
+
+### Hierarchical empirical calibration (research only)
+The first calibration run produced zero calibrated portfolio trades because exact
+(direction × UTC session × five-point score bucket) cohorts were too fragmented.
+The calibration now uses a conservative hierarchical backoff:
+
+1. exact direction/session/score cohort (minimum 8 completed training trades);
+2. direction/session (minimum 12);
+3. direction (minimum 20);
+4. strategy-wide pool (minimum 30).
+
+All cohort statistics use only completed trades from the expanding training
+prefix and net PnL after the simulator's modeled spread, slippage and commission.
+A sufficiently sampled losing cohort is a hard rejection; it cannot be rescued
+by a broader profitable cohort. Backoff is allowed only when the more specific
+cohort is missing or under-sampled. The chosen calibration level, sample count,
+expectancy, rejection reason and acceptance counts are retained in diagnostics.
+This changes research evaluation only; it does not switch calibration on in live
+trade decisions.
+
+### Session strategy corrections
+- Previous-session floor fade now uses the most recent available completed UTC
+  trading date rather than the previous calendar date. This handles Friday-to-
+  Monday and holiday gaps without accidentally using a partial current session.
+- Liquidity-sweep fade now requires a meaningful sweep depth and a confirmed
+  rejection candle. When the market regime is TRENDING, the fade must align with
+  the established H1 EMA direction and slope; countertrend fades are rejected.
+- These additional playbooks remain disabled by default until their own
+  per-symbol, per-session walk-forward evidence supports promotion.
+
+### Acceptance rule
+A successful unit/CI run proves implementation integrity, not trading edge.
+No strategy is promoted from these code changes alone. Promotion still requires
+positive net expectancy and profit factor above 1 after realistic broker costs,
+a majority of positive chronological OOS folds, bounded drawdown, robustness
+across EURUSD and GBPUSD, and subsequent MT5 tick/demo validation. Synthetic
+cost profiles remain research assumptions, not verified MetaQuotes account
+specifications.
