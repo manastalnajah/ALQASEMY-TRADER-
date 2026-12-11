@@ -237,7 +237,7 @@ jobs:
     # cost sensitivity, not a broker-verified or institutionally complete PnL result.
     if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[run-cost-stress-2025]') }}
     needs: backend-tests
-    name: Illustrative cost-stress PnL ${{ matrix.symbol }} ${{ matrix.year }}
+    name: Synthetic ${{ matrix.scenario }} cost PnL ${{ matrix.symbol }} ${{ matrix.year }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -245,6 +245,7 @@ jobs:
       matrix:
         symbol: [EURUSD, GBPUSD]
         year: [2025]
+        scenario: [low_cost, base_cost, high_cost]
     defaults:
       run:
         working-directory: backend
@@ -259,26 +260,34 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Create illustrative cost-stress profile (not broker-verified)
+      - name: Create synthetic MetaQuotes-Demo research profile (not verified)
         env:
           SYMBOL: ${{ matrix.symbol }}
+          SCENARIO: ${{ matrix.scenario }}
         shell: bash
         run: |
           set -euo pipefail
           case "$SYMBOL" in EURUSD|GBPUSD) ;; *) echo "Unsupported symbol: $SYMBOL"; exit 2 ;; esac
+          case "$SCENARIO" in
+            low_cost) COMMISSION=5.0; SLIPPAGE=0.00001 ;;
+            base_cost) COMMISSION=7.0; SLIPPAGE=0.00002 ;;
+            high_cost) COMMISSION=10.0; SLIPPAGE=0.00004 ;;
+            *) echo "Unsupported scenario: $SCENARIO"; exit 2 ;;
+          esac
           cat > /tmp/metaquotes_demo_profile.json <<JSON
           {
-            "profile_name": "Illustrative-cost-stress-not-broker-verified",
-            "broker": "NOT_VERIFIED",
-            "server": "NOT_VERIFIED",
+            "profile_name": "Synthetic-MetaQuotes-Demo-research-only",
+            "broker": "MetaQuotes Ltd (identity supplied; costs/specifications synthetic)",
+            "server": "MetaQuotes-Demo (identity supplied; contract values unverified)",
             "account_type": "DEMO",
             "account_currency": "USD",
             "leverage": 100,
-            "symbol_spec_source": "5-digit USD-quoted FX baseline; verify against current MT5 SYMBOL_TRADE_TICK_VALUE before demo acceptance",
-            "execution_cost_scenario": "observed BID/ASK OHLC plus assumed 7 USD round-turn commission and 0.2 pip slippage per side; excludes swap and margin",
+            "profile_classification": "SYNTHETIC_RESEARCH_ONLY_NOT_BROKER_VERIFIED",
+            "symbol_spec_source": "Assumed generic 5-digit USD-quoted FX research baseline; not extracted from MT5",
+            "execution_cost_scenario": "$SCENARIO; observed historical BID/ASK spread plus assumed commission and slippage; swap and margin excluded",
             "symbols": {
               "$SYMBOL": {
-                "scenario_name": "illustrative_cost_stress_7usd_commission_0.2pip_slippage_no_swap_no_margin",
+                "scenario_name": "synthetic_$SCENARIO",
                 "point": 0.00001,
                 "tick_size": 0.00001,
                 "tick_value_per_lot": 1.0,
@@ -286,14 +295,14 @@ jobs:
                 "volume_max": 500.0,
                 "volume_step": 0.01,
                 "max_volume": 2.0,
-                "slippage_price_per_side": 0.00002,
-                "commission_per_lot_round_turn": 7.0
+                "slippage_price_per_side": $SLIPPAGE,
+                "commission_per_lot_round_turn": $COMMISSION
               }
             }
           }
           JSON
           python -m json.tool /tmp/metaquotes_demo_profile.json >/dev/null
-      - name: Run yearly ${{ matrix.symbol }} PnL and walk-forward replay
+      - name: Run yearly ${{ matrix.symbol }} ${{ matrix.scenario }} PnL and walk-forward replay
         env:
           PYTHONPATH: .
           SYMBOL: ${{ matrix.symbol }}
@@ -320,8 +329,27 @@ jobs:
           assert report.get("symbol") == expected, (report.get("symbol"), expected)
           assert report.get("walk_forward", {}).get("fold_count", 0) > 0, "walk-forward folds missing"
           assert report.get("data", {}).get("tested_m5_bars", 0) > 10000, "insufficient M5 coverage"
-          assert "metrics" in report.get("full_period", {}), "full-period metrics missing"
-          print(json.dumps({"symbol": expected, "report": path, "tested_m5_bars": report["data"]["tested_m5_bars"], "walk_forward_folds": report["walk_forward"]["fold_count"], "metrics": report["full_period"]["metrics"]}, ensure_ascii=False))
+          report["research_context"] = {
+              "broker_identity": "MetaQuotes Ltd / MetaQuotes-Demo (user-supplied identity only)",
+              "profile_classification": "SYNTHETIC_RESEARCH_ONLY_NOT_BROKER_VERIFIED",
+              "cost_scenario": __import__("os").environ.get("SCENARIO", "unknown"),
+              "historical_period": "2025",
+              "period_status": "DEVELOPMENT_DATA_PREVIOUSLY_USED_FOR_DIAGNOSTICS_AND_STRATEGY_REENGINEERING; NOT_INDEPENDENT_OUT_OF_SAMPLE",
+              "assumptions": [
+                  "generic 5-digit USD-quoted FX contract values; not MT5-captured",
+                  "historical BID/ASK spread from the Dukascopy feed",
+                  "assumed round-turn commission and per-side slippage",
+                  "swap and historical margin are not modelled"
+              ],
+              "prohibited_interpretations": [
+                  "not a verified MetaQuotes-Demo broker-cost report",
+                  "not proof of live profitability or readiness",
+                  "not an independent untouched out-of-sample validation"
+              ]
+          }
+          with open(path, "w", encoding="utf-8") as stream:
+              json.dump(report, stream, ensure_ascii=False, indent=2)
+          print(json.dumps({"symbol": expected, "scenario": report["research_context"]["cost_scenario"], "classification": report["research_context"]["profile_classification"], "report": path, "tested_m5_bars": report["data"]["tested_m5_bars"], "walk_forward_folds": report["walk_forward"]["fold_count"], "metrics": report["full_period"]["metrics"]}, ensure_ascii=False))
           PY
       - name: Verify incomplete-cost classification
         env:
@@ -341,10 +369,10 @@ jobs:
           assert model.get("commission_verified_with_target_broker") is False
           print("PASS: report explicitly labels unverified costs and missing swap/margin.")
           PY
-      - name: Upload illustrative cost-stress ${{ matrix.symbol }} PnL report
+      - name: Upload synthetic ${{ matrix.scenario }} cost-stress ${{ matrix.symbol }} PnL report
         uses: actions/upload-artifact@v4
         with:
-          name: illustrative-cost-stress-${{ matrix.symbol }}-pnl-${{ matrix.year }}
+          name: synthetic-${{ matrix.scenario }}-cost-stress-${{ matrix.symbol }}-pnl-${{ matrix.year }}
           path: backend/reports/local_historical_backtests/${{ matrix.symbol }}_M5_LOCAL_*.json
           if-no-files-found: error
           retention-days: 90
