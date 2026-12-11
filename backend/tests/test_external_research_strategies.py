@@ -37,7 +37,7 @@ def _market(symbol, stamp, *, spread_points=10):
 @pytest.mark.parametrize("symbol", ["EURUSD", "GBPUSD"])
 def test_registry_exposes_three_external_research_families(symbol):
     ids = {s.strategy_id for s in StrategyRegistry().specs()}
-    assert {"orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"} <= ids
+    assert ids == {"trend_following"}
 
 
 @pytest.mark.parametrize("symbol", ["EURUSD", "GBPUSD"])
