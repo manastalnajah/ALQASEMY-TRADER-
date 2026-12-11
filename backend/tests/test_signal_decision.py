@@ -104,7 +104,7 @@ def test_shared_gate_emits_only_versioned_trend_candidate_without_live_promotion
     assert result["promotion"]["reason"] == (
         "persisted_research_approval_required_at_execution_boundary"
     )
-    assert result["selection_policy"]["arbitration"] == (
+    assert result["selection_policy"]["selection_mode"] == (
         "single_strategy_no_cross_strategy_consensus"
     )
 
@@ -170,7 +170,7 @@ def test_transition_fallback_can_only_emit_trend_following(monkeypatch):
     assert result["selected_strategy"] == "trend_following"
     assert set(result["strategy_candidates"]) == {"trend_following"}
     assert set(result["strategy_votes"]) == {"trend_following"}
-    assert result["selection_policy"]["arbitration"] == (
+    assert result["selection_policy"]["selection_mode"] == (
         "single_strategy_no_cross_strategy_consensus"
     )
 

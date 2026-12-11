@@ -1,7 +1,7 @@
-"""Diagnostic-only replay: attribute M5 decisions to regime and named-strategy outcomes.
+"""Diagnostic-only replay of the single trend-following M5 decision path.
 
-This script deliberately does not create trading commands or change strategy thresholds.
-It mirrors the weighted production strategy selector and emits per-bar JSON/CSV evidence.
+This script creates no trading commands, PnL, or live approvals.
+It mirrors the shared trend-only production gate and emits per-bar JSON/CSV evidence.
 """
 from __future__ import annotations
 
@@ -276,11 +276,11 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     strategy_candidate_selected_counts = Counter()
     strategy_candidate_directions = {name: Counter() for name in config.enabled_strategies}
     strategy_candidate_rejection_reasons = Counter()
-    named_strategy_directions = {name: Counter() for name in config.enabled_strategies}
-    named_strategy_statuses = {name: Counter() for name in config.enabled_strategies}
-    named_strategy_reasons = {name: Counter() for name in config.enabled_strategies}
-    portfolio_arbitration_counts = Counter()
-    portfolio_no_candidate_bars = 0
+    strategy_vote_directions = {name: Counter() for name in config.enabled_strategies}
+    strategy_vote_statuses = {name: Counter() for name in config.enabled_strategies}
+    strategy_vote_reasons = {name: Counter() for name in config.enabled_strategies}
+    selection_policy_counts = Counter()
+    no_candidate_bars = 0
     candidate_generation_bars = 0
     regime_counts = Counter()
     regime_reason_counts = Counter()
@@ -292,9 +292,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     h1_staleness_classification_counts = Counter()
     h1_freshness_tracker = _H1FreshnessTracker(max_continuity_minutes=10.0)
     decision_stage_counts = Counter()
-    # Count only decisions rejected by the shared consensus/selection gate.
-    # Final approval and post-consensus ATR vetoes are reported separately.
-    consensus_counts = Counter()
+    # Count only decisions rejected by the shared trend-following gate.
+    # Final approval and post-signal ATR vetoes are reported separately.
+    decision_rejection_counts = Counter()
     atr_invalid = 0
 
     for i in selected_indices:
@@ -381,7 +381,6 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             market, structure, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=config,
         )
-        result = decision["consensus"]
         decision_stage_counts[decision["stage"]] += 1
         regime = decision.get("regime", {})
         regime_counts[regime.get("name", "UNKNOWN")] += 1
@@ -390,14 +389,14 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         selection_policy = decision.get("selection_policy") or {}
         candidate_count = int(selection_policy.get("candidate_count", 0) or 0)
         eligible_candidate_count = int(selection_policy.get("eligible_candidate_count", 0) or 0)
-        arbitration = str(selection_policy.get("arbitration") or "unspecified")
+        selection_mode = str(selection_policy.get("selection_mode") or "single_strategy")
         if candidate_count:
             candidate_generation_bars += 1
-            portfolio_arbitration_counts[arbitration] += 1
+            selection_policy_counts[selection_mode] += 1
         else:
-            # Arbitration is not meaningful on a candle where no strategy
-            # candidate existed; keep these bars in a separate denominator.
-            portfolio_no_candidate_bars += 1
+            # Selection-mode attribution is meaningful only when a trend
+            # candidate exists; keep no-candidate bars in a separate denominator.
+            no_candidate_bars += 1
         if h1_atr_details["status"] != "VALID":
             signature = (
                 f"status={h1_atr_details['status']};"
@@ -411,9 +410,9 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
 
         for name, strategy_result in decision.get("strategy_votes", {}).items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
-            named_strategy_directions.setdefault(name, Counter())[direction] += 1
-            named_strategy_statuses.setdefault(name, Counter())[str(strategy_result.get("status") or "unknown")] += 1
-            named_strategy_reasons.setdefault(name, Counter())[str(strategy_result.get("reason") or "unspecified")] += 1
+            strategy_vote_directions.setdefault(name, Counter())[direction] += 1
+            strategy_vote_statuses.setdefault(name, Counter())[str(strategy_result.get("status") or "unknown")] += 1
+            strategy_vote_reasons.setdefault(name, Counter())[str(strategy_result.get("reason") or "unspecified")] += 1
 
         candidates = decision.get("strategy_candidates") or {}
         for name, candidate in candidates.items():
@@ -428,15 +427,15 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
                 strategy_candidate_rejection_reasons[f"{name}:below_minimum_quality_score"] += 1
             elif not decision.get("approved"):
                 strategy_candidate_rejection_reasons[
-                    f"{name}:portfolio_arbitration:{decision.get('reason') or 'rejected'}"
+                    f"{name}:decision_gate:{decision.get('reason') or 'rejected'}"
                 ] += 1
             else:
-                strategy_candidate_rejection_reasons[f"{name}:not_selected_by_portfolio"] += 1
+                strategy_candidate_rejection_reasons[f"{name}:not_selected_by_single_strategy_gate"] += 1
 
         if decision["approved"]:
             atr = float(calculate_atr(pd.DataFrame(candles_m5), 14).iloc[-1])
             if pd.isna(atr) or atr <= 0:
-                final_reason = "invalid_atr_after_consensus"
+                final_reason = "invalid_atr_after_signal_gate"
                 atr_invalid += 1
             else:
                 final_reason = "approved_full_gate"
@@ -448,13 +447,13 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             elif regime.get("name") == "HIGH_VOLATILITY":
                 final_reason = regime_reason
             else:
-                final_reason = "no_unambiguous_strategy_signal"
+                final_reason = str(decision.get("reason") or "no_trend_following_signal")
         elif eligible_candidate_count == 0:
-            final_reason = "all_candidates_below_minimum_quality_score"
+            final_reason = "trend_candidate_below_quality_floor"
         else:
-            final_reason = arbitration
+            final_reason = str(decision.get("reason") or "eligible_trend_candidate_rejected_by_gate")
         if final_reason != "approved_full_gate":
-            consensus_counts[f'{decision["stage"]}:{final_reason}'] += 1
+            decision_rejection_counts[f'{decision["stage"]}:{final_reason}'] += 1
 
         record.update({
             "approved": final_reason == "approved_full_gate",
@@ -462,12 +461,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "spread_points": spread_raw,
             "quant_regime": quant_report.get("market_regime") if isinstance(quant_report, dict) else None,
             "quant_signal": quant_report.get("suggested_signal") if isinstance(quant_report, dict) else None,
-            "consensus_direction": result.direction,
+            "decision_direction": str(decision.get("direction") or "HOLD"),
             "decision_stage": decision["stage"],
             "regime_reason": regime_reason,
-            "portfolio_candidate_count": candidate_count,
-            "portfolio_eligible_candidate_count": eligible_candidate_count,
-            "portfolio_arbitration": arbitration if candidate_count else None,
+            "strategy_candidate_count": candidate_count,
+            "eligible_candidate_count": eligible_candidate_count,
+            "selection_mode": selection_mode if candidate_count else None,
             "h1_age_minutes_at_decision": h1_age_minutes,
             "h1_atr_input_diagnostics": h1_atr_details,
             "strategy_votes": decision.get("strategy_votes", {}),
@@ -476,10 +475,10 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         })
         rows.append(record)
 
-    # A primary rejection is one final decision per candle; layer vetoes overlap.
+    # A primary rejection is one final decision per candle; supporting evidence can overlap.
     primary = Counter(row["final_reason"] for row in rows)
     total = len(rows)
-    selected_alpha_candidates = primary["approved_full_gate"]
+    approved_strategy_decisions = primary["approved_full_gate"]
     raw_strategy_candidates = sum(strategy_candidate_counts.values())
     report = {
         "mode": "DIAGNOSTIC_ONLY_NO_TRADES_NO_PNL",
@@ -489,13 +488,13 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "period_end_exclusive_utc": end.isoformat(),
         "tested_m5_bars": total,
         "raw_strategy_candidates": raw_strategy_candidates,
-        "selected_alpha_candidates": selected_alpha_candidates,
+        "approved_strategy_decisions": approved_strategy_decisions,
         "approved_full_gate": primary["approved_full_gate"],
         "rejected_total": total - primary["approved_full_gate"],
         "primary_decision_outcomes": dict(primary),
         "candidate_generation_bars": candidate_generation_bars,
-        "portfolio_no_candidate_bars": portfolio_no_candidate_bars,
-        "portfolio_arbitration_counts": dict(portfolio_arbitration_counts),
+        "no_candidate_bars": no_candidate_bars,
+        "selection_policy_counts": dict(selection_policy_counts),
         "h1_atr_input_diagnostic_counts": dict(h1_atr_input_diagnostic_counts),
         "h1_atr_status_counts": dict(h1_atr_status_counts),
         "h1_atr_diagnostics_complete": sum(h1_atr_status_counts.values()) == total,
@@ -509,20 +508,20 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "strategy_candidate_selected_counts": dict(strategy_candidate_selected_counts),
         "strategy_candidate_direction_counts": {k: dict(v) for k, v in strategy_candidate_directions.items()},
         "strategy_candidate_rejection_reasons": dict(strategy_candidate_rejection_reasons),
-        "named_strategy_direction_counts": {k: dict(v) for k, v in named_strategy_directions.items()},
-        "named_strategy_status_counts": {k: dict(v) for k, v in named_strategy_statuses.items()},
-        "named_strategy_reason_counts": {k: dict(v) for k, v in named_strategy_reasons.items()},
+        "strategy_vote_direction_counts": {k: dict(v) for k, v in strategy_vote_directions.items()},
+        "strategy_vote_status_counts": {k: dict(v) for k, v in strategy_vote_statuses.items()},
+        "strategy_vote_reason_counts": {k: dict(v) for k, v in strategy_vote_reasons.items()},
         "regime_counts": dict(regime_counts),
         "regime_reason_counts": dict(regime_reason_counts),
         "decision_stage_counts": dict(decision_stage_counts),
-        "consensus_rejection_counts": dict(consensus_counts),
-        "invalid_atr_after_consensus": atr_invalid,
+        "decision_rejection_counts": dict(decision_rejection_counts),
+        "invalid_atr_after_signal_gate": atr_invalid,
         "max_spread_pips": float(config.max_spread_pips),
         "max_spread_points_legacy_fallback": float(config.max_spread_points),
         "warmup_skips": dict(skip_counts),
         "spread_filter_note": f"Entry layer gates normalized ASK-BID spread in pips; configured MAX_SPREAD_PIPS={config.max_spread_pips}. Dukascopy quote_point={quote_point}; this is normalized independently of broker MT5 SYMBOL_POINT.",
-        "scope_note": "Uses the same shared analytical + named-strategy approval gate as production. Execution, broker sizing, fills, and PnL are not simulated.",
-        "policy": "Independent strategy candidates are ranked by weighted selection; opposing candidates are rejected only when the score margin is insufficient; UNKNOWN and HIGH_VOLATILITY remain hard vetoes.",
+        "scope_note": "Uses the same single trend-following decision gate as production. Execution, broker sizing, fills and PnL are not simulated.",
+        "policy": "Only trend_following@3.1.0 is evaluated. One strategy candidate is scored; no cross-strategy voting or arbitration occurs. Closed-candle synchronization, regime, spread, entry geometry and account-risk gates remain independent.",
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"

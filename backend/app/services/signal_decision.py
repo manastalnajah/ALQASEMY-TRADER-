@@ -206,7 +206,8 @@ def evaluate_signal_decision(
             "candidate_count": int(signal is not None),
             "eligible_candidate_count": int(selected is not None),
             "minimum_candidate_score": MIN_CANDIDATE_SCORE,
-            "arbitration": "single_strategy_no_cross_strategy_consensus",
+            "selection_mode": "single_strategy",
+            "strategy_count": 1,
             "candidate_scores": ([{
                 "strategy_id": ACTIVE_STRATEGY_ID,
                 "direction": signal.direction.value,

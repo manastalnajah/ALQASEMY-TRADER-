@@ -100,7 +100,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             no_trade_reasons[trace.get("reason") or "unknown"] += 1
         regime_counts[trace.get("regime") or "UNKNOWN_OR_WARMUP"] += 1
         policy = trace.get("selection_policy") or {}
-        selection_policy_counts[policy.get("arbitration") or trace.get("reason") or "not_evaluated"] += 1
+        selection_policy_counts[policy.get("selection_mode") or trace.get("reason") or "not_evaluated"] += 1
         candidates = trace.get("strategy_candidates") or {}
         votes = trace.get("strategy_votes") or {}
         for strategy_id, vote in votes.items():
@@ -137,9 +137,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
                 "regime": trace.get("regime") or "",
                 "regime_confidence": trace.get("regime_confidence"),
                 "regime_reason": trace.get("regime_reason") or "",
-                "arbitration": policy.get("arbitration") or "",
-                "candidate_scores_json": json.dumps(policy.get("candidate_scores") or [], ensure_ascii=False, separators=(",", ":")),
-                "strategy_candidates_json": json.dumps(candidates, ensure_ascii=False, separators=(",", ":")),
+                "selection_mode": policy.get("selection_mode") or "",
+                                "strategy_candidates_json": json.dumps(candidates, ensure_ascii=False, separators=(",", ":")),
                 "regime_evidence_json": json.dumps(trace.get("regime_evidence") or {}, ensure_ascii=False, separators=(",", ":")),
             })
 

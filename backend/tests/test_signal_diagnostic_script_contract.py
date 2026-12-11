@@ -2,7 +2,7 @@ import ast
 from pathlib import Path
 
 
-def test_diagnostic_consensus_counter_is_initialized_before_reporting():
+def test_decision_rejection_counter_is_initialized_and_reported():
     script = Path(__file__).parents[1] / "scripts" / "diagnose_signal_rejections.py"
     tree = ast.parse(script.read_text(encoding="utf-8"))
     run_symbol = next(
@@ -12,20 +12,20 @@ def test_diagnostic_consensus_counter_is_initialized_before_reporting():
     )
     initialized = any(
         isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "consensus_counts" for target in node.targets)
+        and any(isinstance(target, ast.Name) and target.id == "decision_rejection_counts" for target in node.targets)
         for node in ast.walk(run_symbol)
     )
     used = any(
         isinstance(node, ast.Subscript)
         and isinstance(node.value, ast.Name)
-        and node.value.id == "consensus_counts"
+        and node.value.id == "decision_rejection_counts"
         for node in ast.walk(run_symbol)
     )
-    assert initialized, "consensus_counts must be initialized within run_symbol"
-    assert used, "consensus_counts should be part of rejection attribution"
+    assert initialized
+    assert used
 
 
-def test_portfolio_arbitration_is_counted_only_when_candidates_exist():
+def test_trend_only_diagnostic_has_no_portfolio_arbitration_path():
     script = Path(__file__).parents[1] / "scripts" / "diagnose_signal_rejections.py"
     source = script.read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -39,12 +39,13 @@ def test_portfolio_arbitration_is_counted_only_when_candidates_exist():
         if isinstance(node, ast.Name)
     }
     assert "candidate_count" in names
-    assert "portfolio_no_candidate_bars" in names
+    assert "no_candidate_bars" in names
     assert "candidate_generation_bars" in names
-    assert "h1_atr_input_diagnostic_counts" in names
+    assert "selection_policy_counts" in names
     run_source = source[source.index("def run_symbol"):source.index("def main")]
+    assert "portfolio_arbitration" not in run_source
+    assert "weighted" not in run_source
     assert '"alpha_candidate_generated"' not in run_source
-
 
 
 def test_h1_atr_diagnostic_is_emitted_for_valid_and_invalid_inputs():
