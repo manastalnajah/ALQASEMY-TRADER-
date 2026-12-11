@@ -70,7 +70,6 @@ def fit_candidate_calibration(
     exact = defaultdict(_new_stats)
     direction_session = defaultdict(_new_stats)
     direction_only = defaultdict(_new_stats)
-    global_stats = _new_stats()
     valid_trade_count = 0
 
     for trade in training_trades:
@@ -92,9 +91,6 @@ def fit_candidate_calibration(
         _record(exact, (direction, session, _bucket(score_value)), pnl_value)
         _record(direction_session, (direction, session), pnl_value)
         _record(direction_only, (direction,), pnl_value)
-        global_stats["trades"] += 1
-        global_stats["wins"] += int(pnl_value > 0)
-        global_stats["net"] += pnl_value
 
     exact_buckets = {
         "|".join(key): _summarize(value, min_samples)
@@ -108,8 +104,6 @@ def fit_candidate_calibration(
         key[0]: _summarize(value, max(min_samples, 20))
         for key, value in direction_only.items()
     }
-    global_bucket = _summarize(global_stats, max(min_samples, 30)) if valid_trade_count else None
-
     return {
         "method": "hierarchical_beta_smoothed_net_expectancy",
         "training_trade_count": valid_trade_count,
@@ -118,13 +112,11 @@ def fit_candidate_calibration(
         "fallback_buckets": {
             "direction_session": session_buckets,
             "direction": direction_buckets,
-            "global": global_bucket,
         },
         "eligible_cohort_counts": {
             "exact": sum(v["eligible"] for v in exact_buckets.values()),
             "direction_session": sum(v["eligible"] for v in session_buckets.values()),
             "direction": sum(v["eligible"] for v in direction_buckets.values()),
-            "global": int(bool(global_bucket and global_bucket["eligible"])),
         },
     }
 
@@ -170,14 +162,6 @@ def _resolve_cohort(signal: Mapping, calibration: Mapping) -> tuple[dict | None,
                 if direction_cohort["eligible"]
                 else (None, "direction", "observed_cohort_not_profitable")
             )
-
-    global_cohort = fallbacks.get("global")
-    if global_cohort is not None and global_cohort["sample_count"] >= global_cohort["minimum_samples"]:
-        return (
-            (global_cohort, "global", "")
-            if global_cohort["eligible"]
-            else (None, "global", "observed_cohort_not_profitable")
-        )
 
     return None, "", "insufficient_training_evidence"
 
@@ -230,10 +214,6 @@ def apply_candidate_calibration(
                 bool(v.get("eligible"))
                 for v in (calibration.get("fallback_buckets") or {}).get("direction", {}).values()
             )
-            + int(bool(
-                (calibration.get("fallback_buckets") or {}).get("global", {})
-                and (calibration.get("fallback_buckets") or {})["global"].get("eligible")
-            ))
         ),
     }
 }
