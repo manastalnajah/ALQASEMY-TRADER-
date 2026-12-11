@@ -48,7 +48,9 @@ class TradingConfig:
     entry_candle_retention: int = _int("ENTRY_CANDLE_RETENTION", 20000)
     candle_sync_batch_size: int = _int("CANDLE_SYNC_BATCH_SIZE", 1000)
 
-    enabled_strategies: tuple[str, ...] = tuple(s.strip().lower() for s in os.getenv("ENABLED_STRATEGIES", "trend_following").split(",") if s.strip())
+    # Phase 1 is intentionally fixed: stale deployment variables cannot re-enable retired alphas.
+    enabled_strategies: tuple[str, ...] = ("trend_following",)
+    default_strategy: str = "trend_following"
 
     # Conservative capital-protection defaults; deployments may override via environment.
     risk_per_trade_pct: float = _float("RISK_PER_TRADE_PCT", 0.5)
@@ -81,20 +83,6 @@ class TradingConfig:
     max_spread_pips: float = _float("MAX_SPREAD_PIPS", 3.5)
     # Legacy point-unit fallback for older integrations; new live/replay paths use pips.
     max_spread_points: float = _float("MAX_SPREAD_POINTS", 35.0)
-
-    # Golden Setup
-    golden_ema_period: int = _int("GOLDEN_EMA_PERIOD", 200)
-    golden_rsi_period: int = _int("GOLDEN_RSI_PERIOD", 14)
-    golden_adx_threshold: float = _float("GOLDEN_ADX_THRESHOLD", 25.0)
-    golden_max_ema_distance: float = _float("GOLDEN_MAX_EMA_DISTANCE", 0.015)
-
-    # RSI Reversion
-    rsi_oversold_level: float = _float("RSI_OVERSOLD_LEVEL", 30.0)
-    rsi_overbought_level: float = _float("RSI_OVERBOUGHT_LEVEL", 70.0)
-
-    allow_golden_setup: bool = os.getenv("ALLOW_GOLDEN_SETUP", "true").lower() == "true"
-    allow_smart_limits: bool = os.getenv("ALLOW_SMART_LIMITS", "false").lower() == "true"
-    allow_scalping: bool = os.getenv("ALLOW_SCALPING", "false").lower() == "true"
 
     # Fail-closed command gate: both independent flags must be explicitly true.
     # This prevents an old ENABLE_NEW_TRADE_COMMANDS=true deployment value

@@ -181,23 +181,6 @@ def _parse_timestamp(value: Any) -> datetime | None:
         return None
 
 
-def _previous_completed_session(
-    candles: Sequence[Mapping[str, Any]], current_day, *, minimum_bars: int = 100
-) -> list[Mapping[str, Any]]:
-    """Return the latest earlier UTC date with a complete usable session window."""
-    sessions: dict[Any, list[Mapping[str, Any]]] = {}
-    for candle in candles:
-        stamp = _parse_timestamp(candle.get("open_time"))
-        if stamp is not None and stamp.date() < current_day:
-            sessions.setdefault(stamp.date(), []).append(candle)
-    complete_dates = [
-        day for day, session in sessions.items() if len(session) >= minimum_bars
-    ]
-    if not complete_dates:
-        return []
-    return sessions[max(complete_dates)]
-
-
 def _timeframes_sync_reason(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
                                m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> str | None:
     """Return a precise synchronization failure, or None for a valid snapshot."""
@@ -282,48 +265,12 @@ def _atr(candles: Sequence[Mapping[str, Any]], period: int = 14) -> float | None
     return atr
 
 
-def _rsi(values: Sequence[float], period: int = 14) -> float | None:
-    if len(values) < period + 1:
-        return None
-    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
-    gains = [max(x, 0.0) for x in changes]
-    losses = [max(-x, 0.0) for x in changes]
-    avg_gain, avg_loss = mean(gains[:period]), mean(losses[:period])
-    for i in range(period, len(changes)):
-        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
-        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-    if avg_loss <= 1e-15:
-        return 100.0 if avg_gain > 0 else 50.0
-    return 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
-
-
 def _efficiency_ratio(values: Sequence[float], period: int = 20) -> float | None:
     if len(values) < period + 1:
         return None
     window = values[-period - 1:]
     path = sum(abs(window[i] - window[i - 1]) for i in range(1, len(window)))
     return abs(window[-1] - window[0]) / path if path > 1e-15 else 0.0
-
-
-def _has_rejection_candle(open_: float, high: float, low: float, close: float,
-                          direction: str) -> bool:
-    """Require a meaningful rejection wick and a close near the candle extreme."""
-    values = (open_, high, low, close)
-    if not all(math.isfinite(float(value)) for value in values):
-        return False
-    candle_range = high - low
-    body = abs(close - open_)
-    if candle_range <= 1e-12 or body <= 1e-12:
-        return False
-    if direction == "BUY":
-        lower_wick = min(open_, close) - low
-        close_location = (close - low) / candle_range
-        return lower_wick >= max(body * 0.8, candle_range * 0.15) and close_location >= 0.65
-    if direction == "SELL":
-        upper_wick = high - max(open_, close)
-        close_location = (close - low) / candle_range
-        return upper_wick >= max(body * 0.8, candle_range * 0.15) and close_location <= 0.35
-    return False
 
 
 class MarketRegimeClassifier:

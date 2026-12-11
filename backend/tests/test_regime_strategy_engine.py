@@ -167,7 +167,7 @@ def test_live_promotion_gate_never_approves_without_versioned_oos_and_portfolio_
     stamp = datetime.now(timezone.utc)
     identity = _identity(stamp)
     signal = StrategySignal(
-        "trend_following", "2.0.0", identity, Direction.BUY, 0.8, "test",
+        "trend_following", "3.1.0", identity, Direction.BUY, 0.8, "test",
         Regime.TRENDING, 1.1, 1.099, 1.102, "BUY",
     )
     result = ResearchPromotionGate().evaluate(signal, {})
@@ -256,15 +256,6 @@ def test_account_portfolio_admits_single_candidate_within_risk_limits():
     assert len(result["accepted"]) == 1
     assert result["total_planned_risk_pct"] <= 0.5
 
-
-
-def test_rejection_candle_requires_wick_rejection_and_close_near_extreme():
-    from app.services.regime_strategy_engine import _has_rejection_candle
-
-    assert _has_rejection_candle(1.1000, 1.1016, 1.0980, 1.1015, "BUY")
-    assert _has_rejection_candle(1.1015, 1.1030, 1.0999, 1.1000, "SELL")
-    assert not _has_rejection_candle(1.1000, 1.1020, 1.0995, 1.1015, "BUY")
-    assert not _has_rejection_candle(1.1000, 1.1010, 1.0990, 1.1005, "SELL")
 
 
 def test_phase_one_strategy_version_is_explicit_and_unique():

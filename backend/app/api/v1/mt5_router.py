@@ -188,7 +188,7 @@ async def run_strategy_in_background(
             }
             result=await evaluate_and_execute_strategy(
                 db=db,account_id=account_id,
-                strategy_name=getattr(config,"default_strategy","golden_setup"),
+                strategy_name=getattr(config,"default_strategy","trend_following"),
                 market_data=market_data)
             if result.get("decision","HOLD")!="HOLD":
                 logger.info("Signal %s %s account_id=%s",result.get("decision"),symbol,account_id)

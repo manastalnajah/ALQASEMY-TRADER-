@@ -198,6 +198,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
                     "target_reference": 1.103,
                     "regime": "TRENDING",
                     "reason": "test",
+                    "selection_eligible": True,
                     "selected_for_portfolio": True,
                     "candidate_score": 88.0,
                 },

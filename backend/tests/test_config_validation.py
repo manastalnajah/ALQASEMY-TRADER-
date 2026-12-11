@@ -9,6 +9,8 @@ def test_default_trading_config_has_safe_finite_limits():
     assert settings.max_daily_loss_pct == 3.0
     assert settings.max_drawdown_pct == 10.0
     assert settings.max_spread_pips == 3.5
+    assert settings.enabled_strategies == ("trend_following",)
+    assert settings.default_strategy == "trend_following"
 
 
 @pytest.mark.parametrize("field,value", [
