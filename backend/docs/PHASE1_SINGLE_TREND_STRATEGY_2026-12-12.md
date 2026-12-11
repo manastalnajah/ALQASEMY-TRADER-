@@ -64,3 +64,9 @@ and its 2025 EURUSD/GBPUSD signal replay and rejection diagnostics. Reports from
 that run must be reviewed before this strategy can be described as profitable.
 No claim of daily profit or live readiness is made. MetaTrader tick-level
 execution and demo-account verification remain separate required stages.
+
+
+## Execution trigger
+
+The final phase-one commit triggers the existing backend test suite and, after it
+passes, 2025 signal replay and rejection diagnostics for EURUSD and GBPUSD.
