@@ -1,6 +1,10 @@
 from datetime import date, datetime, timedelta, timezone
 
-from app.services.regime_strategy_engine import _previous_completed_session
+from app.services.regime_strategy_engine import (
+    PreviousSessionFloorFadeStrategy,
+    StrategyRegistry,
+    _previous_completed_session,
+)
 
 
 def _bars(day, count=100):
@@ -12,24 +16,29 @@ def _bars(day, count=100):
 
 
 def test_previous_session_uses_friday_when_current_day_is_monday():
+    thursday = date(2026, 12, 3)
     friday = date(2026, 12, 4)
     monday = date(2026, 12, 7)
-    thursday = date(2026, 12, 3)
-    candles = _bars(thursday) + _bars(friday)
-    selected = _previous_completed_session(candles, monday, minimum_bars=100)
+    selected = _previous_completed_session(_bars(thursday) + _bars(friday), monday)
     assert len(selected) == 100
     assert selected[0]["open_time"].startswith("2026-12-04")
 
 
 def test_previous_session_requires_a_complete_prior_session():
     current_day = date(2026, 12, 7)
-    selected = _previous_completed_session(_bars(current_day), current_day)
-    assert selected == []
+    assert _previous_completed_session(_bars(current_day), current_day) == []
 
 
-def test_previous_session_does_not_mix_multiple_dates():
+def test_previous_session_does_not_mix_a_partial_session_with_prior_day():
     prior_day = date(2026, 12, 6)
     current_day = date(2026, 12, 7)
-    candles = _bars(prior_day, 99) + _bars(current_day, 120)
-    selected = _previous_completed_session(candles, current_day, minimum_bars=100)
+    selected = _previous_completed_session(
+        _bars(prior_day, 99) + _bars(current_day, 120), current_day
+    )
     assert selected == []
+
+
+def test_session_fade_version_is_bumped_for_weekend_safe_session_selection():
+    strategy = PreviousSessionFloorFadeStrategy()
+    assert strategy.spec.version == "1.1.0"
+    assert StrategyRegistry().get("previous_session_floor_fade").spec.version == "1.1.0"
