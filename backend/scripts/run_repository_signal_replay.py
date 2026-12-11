@@ -1,8 +1,8 @@
 """Offline signal-only historical replay using repository Dukascopy data.
 
 This diagnostic needs no broker contract profile because it does not calculate PnL,
-position size, fills, commissions, or equity. It evaluates the shared weighted,
-regime-aware strategy selector against historical paired BID/ASK bars.
+position size, fills, commissions, or equity. It evaluates the shared single
+trend-following decision gate against historical paired BID/ASK bars.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import pandas as pd
 from app.config import config as live_settings
 from app.strategies.strategy_manager import manager as live_strategy_manager
 from app.services.signal_decision import enabled_strategy_names
-from app.services.historical_backtest import build_consensus_signals, validate_closed_bars
+from app.services.historical_backtest import build_strategy_signals, validate_closed_bars
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 
 
@@ -41,7 +41,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
     observed_spread = (m1["ask_open"] - m1["bid_open"]).astype(float)
     fallback_spread_price = float(observed_spread.median())
     decision_trace: list[dict] = []
-    strategy_signal_matrix = build_consensus_signals(
+    strategy_signal_matrix = build_strategy_signals(
         frames["M5"].to_dict("records"),
         frames["M15"].to_dict("records"),
         frames["H1"].to_dict("records"),

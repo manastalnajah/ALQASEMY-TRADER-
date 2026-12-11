@@ -4,9 +4,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.services import historical_backtest, signal_decision
-from app.services.consensus_engine import REQUIRED_LAYERS, StrategyVote
 from app.services.historical_backtest import (
-    validate_closed_bars, build_consensus_signals, resolve_historical_data_source, _as_candles,
+    validate_closed_bars, build_strategy_signals, resolve_historical_data_source, _as_candles,
 )
 
 
@@ -107,7 +106,7 @@ def test_validate_closed_bars_rejects_invalid_ohlc():
 def test_replay_requires_symbol_point_specification():
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     with pytest.raises(ValueError, match="point"):
-        build_consensus_signals(
+        build_strategy_signals(
             _bars(start, 60, 5), _bars(start, 60, 15),
             _bars(start, 60, 60), "EURUSD", 0.0001, point=0.0,
         )
@@ -191,7 +190,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
             "selected_strategy": "trend_following",
             "strategy_candidates": {
                 "trend_following": {
-                    "strategy_version": "2.0.0",
+                    "strategy_version": "3.1.0",
                     "direction": "BUY",
                     "confidence": 0.8,
                     "entry_reference": 1.101,
@@ -202,18 +201,6 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
                     "selected_for_portfolio": True,
                     "candidate_score": 88.0,
                 },
-                "mean_reversion": {
-                    "strategy_version": "2.0.0",
-                    "direction": "SELL",
-                    "confidence": 0.7,
-                    "entry_reference": 1.101,
-                    "invalidation_reference": 1.102,
-                    "target_reference": 1.099,
-                    "regime": "RANGING",
-                    "reason": "independent test candidate",
-                    "selected_for_portfolio": False,
-                    "candidate_score": 70.0,
-                },
             },
         }
 
@@ -222,7 +209,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
     monkeypatch.setattr(historical_backtest, "evaluate_signal_decision", fake_decision)
 
     decision_trace = []
-    matrix = build_consensus_signals(
+    matrix = build_strategy_signals(
         m5, m15, h1, "EURUSD",
         spread_price=0.0001, point=0.00001,
         feed_key="demo-feed", broker_key="demo-broker",
@@ -234,18 +221,15 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
     assert evaluated
     assert evaluated[0]["reason"] == "test_candidate"
     assert evaluated[0]["selected_strategy"] == "trend_following"
-    assert set(evaluated[0]["strategy_candidates"]) == {"trend_following", "mean_reversion"}
-    assert set(matrix) == {"trend_following", "mean_reversion", "orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"}
-    assert all(matrix[name] == [None] * len(m5) for name in ("orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"))
+    assert set(evaluated[0]["strategy_candidates"]) == {"trend_following"}
+    assert set(matrix) == {"trend_following"}
     trend_emitted = [item for item in matrix["trend_following"] if item is not None]
-    range_emitted = [item for item in matrix["mean_reversion"] if item is not None]
-    assert trend_emitted and range_emitted
-    assert all(item["strategy_version"] == "2.0.0" for item in trend_emitted + range_emitted)
-    assert all(item["stop_distance"] == pytest.approx(0.001) for item in trend_emitted + range_emitted)
-    assert all(item["target_distance"] == pytest.approx(0.002) for item in trend_emitted + range_emitted)
+    assert trend_emitted
+    assert all(item["strategy_version"] == "3.1.0" for item in trend_emitted)
+    assert all(item["stop_distance"] == pytest.approx(0.001) for item in trend_emitted)
+    assert all(item["target_distance"] == pytest.approx(0.002) for item in trend_emitted)
     assert all(item["selected_for_portfolio"] is True for item in trend_emitted)
-    assert all(item["selected_for_portfolio"] is False for item in range_emitted)
-    assert all("selection_eligible" in item for item in trend_emitted + range_emitted)
+    assert all(item["selection_eligible"] is True for item in trend_emitted)
 
 
 def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():

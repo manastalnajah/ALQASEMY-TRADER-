@@ -95,6 +95,11 @@ def test_shared_gate_emits_only_versioned_trend_candidate_without_live_promotion
     assert set(result["strategy_candidates"]) == {"trend_following"}
     assert result["strategy_candidates"]["trend_following"]["strategy_version"] == "3.1.0"
     assert set(result["strategy_votes"]) == {"trend_following"}
+    selected_result = result["named_consensus"].results["trend_following"]
+    assert selected_result["sl"] == 1.100
+    assert selected_result["tp"] == 1.103
+    assert selected_result["invalidation_reference"] == 1.100
+    assert selected_result["target_reference"] == 1.103
     assert result["promotion"]["approved"] is False
     assert result["promotion"]["reason"] == (
         "persisted_research_approval_required_at_execution_boundary"

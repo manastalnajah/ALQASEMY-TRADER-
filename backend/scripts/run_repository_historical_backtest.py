@@ -26,7 +26,7 @@ from app.services.backtesting import BacktestConfig, run_backtest, walk_forward_
 from app.services.candidate_calibration import fit_candidate_calibration, apply_candidate_calibration
 from app.services.historical_backtest import (
     _as_candles,
-    build_consensus_signals,
+    build_strategy_signals,
     validate_closed_bars,
 )
 from app.services.portfolio_research import build_portfolio_research_report
@@ -165,7 +165,7 @@ def run_local_symbol_report(
         raise ValueError(f"not enough complete M5 bars for {symbol}")
     broker_key, server_key = "dukascopy", "repository"
     feed_key = f"dukascopy:repository:{symbol.lower()}"
-    strategy_signals_all = build_consensus_signals(
+    strategy_signals_all = build_strategy_signals(
         frames["M5"].to_dict("records"),
         frames["M15"].to_dict("records"),
         frames["H1"].to_dict("records"),

@@ -194,7 +194,7 @@ def build_historical_market_snapshot(
     return market, snapshot_id, candle_time
 
 
-def build_consensus_signals(
+def build_strategy_signals(
     m5_rows, m15_rows, h1_rows, symbol: str,
     spread_price: float, point: float, max_spread_points: float | None = None,
     atr_sl_multiplier: float | None = None, reward_risk: float | None = None,
@@ -204,11 +204,11 @@ def build_consensus_signals(
     return_strategy_signals: bool = False,
     decision_trace: list[dict] | None = None,
 ):
-    """Generate signals through the exact fail-closed gate used by live evaluation.
+    """Generate trend-only research signals through the same fail-closed live gate.
 
-    Each decision sees only closed candles. The named strategy manager and settings
+    Each decision sees only closed candles. The strategy manager and settings
     default to the same singletons used by strategy_evaluator, but can be injected
-    in tests without introducing database, broker, or order-execution dependencies.
+    in tests without database, broker, or order-execution dependencies.
     """
     if point <= 0:
         raise ValueError("symbol point specification is required")
@@ -355,6 +355,10 @@ def build_consensus_signals(
     return signals
 
 
+# Backward-compatible import alias only; this builder performs no strategy consensus.
+build_consensus_signals = build_strategy_signals
+
+
 async def run_symbol_historical_report(
     db: AsyncSession, *, symbol: str, start: datetime, end: datetime,
     costs: Mapping[str, float], initial_balance: float = 10000.0,
@@ -459,7 +463,7 @@ async def run_symbol_historical_report(
     m5 = validate_closed_bars(rows["M5"], "M5")
     if len(m5) < train_size + test_size + 2:
         raise ValueError(f"not enough M5 bars for requested walk-forward: {len(m5)}")
-    strategy_matrix = build_consensus_signals(
+    strategy_matrix = build_strategy_signals(
         rows["M5"], rows["M15"], rows["H1"], symbol,
         float(costs["spread_price"]), point=float(specs["point"]), feed_key=feed_key,
         broker_key=broker_key, server_key=server_key,

@@ -50,6 +50,17 @@ def _build_protection(market_data: dict, decision: str, entry: float, sl: float,
         digits=int(market_data.get("digits", 0)),
     )
 
+def _protection_is_directionally_valid(decision: str, entry: float, sl: float, tp: float) -> bool:
+    values = (entry, sl, tp)
+    if not all(math.isfinite(float(value)) and float(value) > 0 for value in values):
+        return False
+    side = str(decision or "").upper()
+    if side.startswith("BUY"):
+        return sl < entry < tp
+    if side.startswith("SELL"):
+        return tp < entry < sl
+    return False
+
 
 def _calculate_dynamic_lot(symbol: str, entry: float, sl: float, market_data: dict) -> float:
     balance = _safe_float(market_data.get("balance") or market_data.get("equity"))
@@ -266,12 +277,23 @@ async def evaluate_and_execute_strategy(
             candidate_entry = _safe_float(final_result.get("entry_price", 0.0))
             if candidate_entry <= 0:
                 candidate_entry = _price(market_data, final_decision)
-            candidate_sl, candidate_tp = _build_protection(
-                market_data, final_decision, candidate_entry, 0.0, 0.0
-            )
+            candidate_sl = _safe_float(selected_candidate.get("invalidation_reference"), 0.0)
+            candidate_tp = _safe_float(selected_candidate.get("target_reference"), 0.0)
             if candidate_entry <= 0 or candidate_sl <= 0 or candidate_tp <= 0:
-                return {"status": "blocked", "decision": "HOLD",
-                        "message": "candidate_central_protection_invalid"}
+                return {
+                    "status": "blocked", "decision": "HOLD",
+                    "message": "candidate_strategy_protection_missing",
+                }
+            candidate_sl, candidate_tp = _build_protection(
+                market_data, final_decision, candidate_entry, candidate_sl, candidate_tp
+            )
+            if not _protection_is_directionally_valid(
+                final_decision, candidate_entry, candidate_sl, candidate_tp
+            ):
+                return {
+                    "status": "blocked", "decision": "HOLD",
+                    "message": "candidate_strategy_protection_invalid",
+                }
             return {
                 "status": "candidate",
                 "decision": final_decision,
@@ -329,9 +351,18 @@ async def evaluate_and_execute_strategy(
 
         sl_raw = _safe_float(final_result.get("sl", market_data.get("sl", 0.0)))
         tp_raw = _safe_float(final_result.get("tp", market_data.get("tp", 0.0)))
-        
+        if sl_raw <= 0 or tp_raw <= 0:
+            return {
+                "status": "blocked", "decision": "HOLD",
+                "message": "strategy_authored_stop_or_target_missing",
+            }
+
         sl, tp = _build_protection(market_data, final_decision, entry, sl_raw, tp_raw)
-        if sl <= 0 or tp <= 0: return {"status": "blocked", "decision": "HOLD", "message": "Invalid SL/TP"}
+        if not _protection_is_directionally_valid(final_decision, entry, sl, tp):
+            return {
+                "status": "blocked", "decision": "HOLD",
+                "message": "strategy_authored_stop_or_target_invalid",
+            }
 
         calculated_lot_size = _calculate_dynamic_lot(symbol, entry, sl, market_data)
         if calculated_lot_size <= 0: return {"status": "blocked", "decision": "HOLD", "message": "Risk block: Lot <= 0"}

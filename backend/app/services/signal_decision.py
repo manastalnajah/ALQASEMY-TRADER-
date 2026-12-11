@@ -150,6 +150,10 @@ def evaluate_signal_decision(
         results[ACTIVE_STRATEGY_ID] = {
             "decision": selected.direction.value,
             "entry_price": selected.entry_reference,
+            "sl": selected.stop_reference,
+            "tp": selected.target_reference,
+            "invalidation_reference": selected.stop_reference,
+            "target_reference": selected.target_reference,
             "reason": selected.reason,
             "strategy_id": ACTIVE_STRATEGY_ID,
             "strategy_version": selected.strategy_version,
