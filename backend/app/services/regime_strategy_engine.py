@@ -185,16 +185,17 @@ def _previous_completed_session(
     candles: Sequence[Mapping[str, Any]], current_day, *, minimum_bars: int = 100
 ) -> list[Mapping[str, Any]]:
     """Return the latest earlier UTC date with a complete usable session window."""
-    dated = []
+    sessions: dict[Any, list[Mapping[str, Any]]] = {}
     for candle in candles:
         stamp = _parse_timestamp(candle.get("open_time"))
         if stamp is not None and stamp.date() < current_day:
-            dated.append((stamp.date(), candle))
-    if not dated:
+            sessions.setdefault(stamp.date(), []).append(candle)
+    complete_dates = [
+        day for day, session in sessions.items() if len(session) >= minimum_bars
+    ]
+    if not complete_dates:
         return []
-    latest_date = max(day for day, _ in dated)
-    session = [candle for day, candle in dated if day == latest_date]
-    return session if len(session) >= minimum_bars else []
+    return sessions[max(complete_dates)]
 
 
 def _timeframes_sync_reason(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
