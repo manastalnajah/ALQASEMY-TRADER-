@@ -49,8 +49,10 @@ The calibration now uses a conservative hierarchical backoff:
 
 1. exact direction/session/score cohort (minimum 8 completed training trades);
 2. direction/session (minimum 12);
-3. direction (minimum 20);
-4. strategy-wide pool (minimum 30).
+3. direction within the same strategy (minimum 20).
+
+No cross-direction global fallback is permitted, so profitable BUY history cannot
+mask a losing or untested SELL cohort (and vice versa).
 
 All cohort statistics use only completed trades from the expanding training
 prefix and net PnL after the simulator's modeled spread, slippage and commission.
