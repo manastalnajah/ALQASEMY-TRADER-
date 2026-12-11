@@ -1,7 +1,7 @@
-"""Canonical facade for the regime-aware alpha registry.
+"""Single-strategy facade for the phase-one intraday trend engine.
 
-Legacy aliases (golden, RSI, smart-limits, scalping and MA crossover) are
-intentionally retired from live signal generation. They must not duplicate votes.
+Only trend_following is registered. Legacy strategy names are intentionally
+rejected so no retired module can create a second signal path.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ class StrategyManager:
         strategy = self.registry.get(strategy_id)
         if strategy is None:
             system_logger.warning(
-                "Retired or unknown strategy ID %s; only canonical IDs are supported",
+                "Retired or unknown strategy ID %s; only trend_following is supported",
                 strategy_name,
             )
             return {"decision": "HOLD", "status": "retired_or_unknown_strategy"}
