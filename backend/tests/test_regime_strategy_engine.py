@@ -267,10 +267,10 @@ def test_rejection_candle_requires_wick_rejection_and_close_near_extreme():
     assert not _has_rejection_candle(1.1000, 1.1010, 1.0990, 1.1005, "SELL")
 
 
-def test_strategy_versions_advance_for_rejection_confirmed_entries():
+def test_phase_one_strategy_version_is_explicit_and_unique():
     specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
+    assert set(specs) == {"trend_following"}
     assert specs["trend_following"].version == "3.1.0"
-    assert specs["mean_reversion"].version == "2.1.0"
 
 
 
