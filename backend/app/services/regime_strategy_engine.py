@@ -181,6 +181,22 @@ def _parse_timestamp(value: Any) -> datetime | None:
         return None
 
 
+def _previous_completed_session(
+    candles: Sequence[Mapping[str, Any]], current_day, *, minimum_bars: int = 100
+) -> list[Mapping[str, Any]]:
+    """Return the latest earlier UTC date with a complete usable session window."""
+    dated = []
+    for candle in candles:
+        stamp = _parse_timestamp(candle.get("open_time"))
+        if stamp is not None and stamp.date() < current_day:
+            dated.append((stamp.date(), candle))
+    if not dated:
+        return []
+    latest_date = max(day for day, _ in dated)
+    session = [candle for day, candle in dated if day == latest_date]
+    return session if len(session) >= minimum_bars else []
+
+
 def _timeframes_sync_reason(identity: MarketIdentity, h1: Sequence[Mapping[str, Any]],
                                m15: Sequence[Mapping[str, Any]], m5: Sequence[Mapping[str, Any]]) -> str | None:
     """Return a precise synchronization failure, or None for a valid snapshot."""
@@ -727,19 +743,8 @@ class PreviousSessionFloorFadeStrategy:
         # Use the most recent available completed UTC trading date, not
         # calendar-day-minus-one. FX has no Saturday/Sunday session, so the
         # old rule silently disabled this playbook after every weekend/holiday.
-        prior_dates = [
-            ts.date() for c in m5[:-1]
-            if (ts := _parse_timestamp(c.get("open_time"))) and ts.date() < stamp.date()
-        ]
-        if not prior_dates:
-            return None
-        previous_session_date = max(prior_dates)
-        prior = [
-            c for c in m5[:-1]
-            if (ts := _parse_timestamp(c.get("open_time")))
-            and ts.date() == previous_session_date
-        ]
-        if len(prior) < 100:
+        prior = _previous_completed_session(m5[:-1], stamp.date(), minimum_bars=100)
+        if not prior:
             return None
         highs = [_finite(c.get("high")) for c in prior]
         lows = [_finite(c.get("low")) for c in prior]
