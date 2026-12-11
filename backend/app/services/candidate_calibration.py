@@ -220,13 +220,20 @@ def apply_candidate_calibration(
         "unseen_cohort_rejections": unseen,
         "rejection_reasons": dict(rejection_reasons),
         "accepted_by_calibration_level": dict(accepted_levels),
-        "calibrated_cohort_count": sum(
-            bool(v.get("eligible")) for v in (calibration.get("buckets") or {}).values()
-        ) + sum(
-            bool(v.get("eligible"))
-            for group in (calibration.get("fallback_buckets") or {}).values()
-            if isinstance(group, dict)
-            for v in group.values()
+        "calibrated_cohort_count": (
+            sum(bool(v.get("eligible")) for v in (calibration.get("buckets") or {}).values())
+            + sum(
+                bool(v.get("eligible"))
+                for v in (calibration.get("fallback_buckets") or {}).get("direction_session", {}).values()
+            )
+            + sum(
+                bool(v.get("eligible"))
+                for v in (calibration.get("fallback_buckets") or {}).get("direction", {}).values()
+            )
+            + int(bool(
+                (calibration.get("fallback_buckets") or {}).get("global", {})
+                and (calibration.get("fallback_buckets") or {})["global"].get("eligible")
+            ))
         ),
     }
 }
