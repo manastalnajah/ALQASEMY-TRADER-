@@ -46,6 +46,8 @@ def test_trend_only_diagnostic_has_no_portfolio_arbitration_path():
     assert "portfolio_arbitration" not in run_source
     assert "weighted" not in run_source
     assert '"alpha_candidate_generated"' not in run_source
+    assert "QuantAnalyzer" not in source
+    assert "MarketStructureEngine" not in source
 
 
 def test_h1_atr_diagnostic_is_emitted_for_valid_and_invalid_inputs():

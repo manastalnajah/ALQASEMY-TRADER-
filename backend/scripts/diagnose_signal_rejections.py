@@ -18,8 +18,6 @@ from app.indicators.atr import calculate_atr
 from app.services.historical_backtest import (
     _as_candles, build_historical_market_snapshot, validate_closed_bars,
 )
-from app.services.market_structure_engine import MarketStructureEngine
-from app.services.quant_analyzer import QuantAnalyzer
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 from app.services.signal_decision import evaluate_signal_decision
 from app.services.regime_strategy_engine import _atr as _calculate_h1_wilder_atr
@@ -267,8 +265,6 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     m15_close_times = m15["close_time"].to_numpy(dtype="datetime64[ns]")
     h1_close_times = h1["close_time"].to_numpy(dtype="datetime64[ns]")
 
-    quant = QuantAnalyzer()
-    structure_engine = MarketStructureEngine(quant)
     rows: list[dict] = []
     skip_counts = Counter()
     strategy_candidate_counts = Counter()
@@ -362,8 +358,6 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         candles_m5 = _as_candles(window_m5)
         candles_m15 = _as_candles(closed_m15)
         candles_h1 = _as_candles(closed_h1)
-        quant_report = quant.analyze_single_asset([float(x) for x in window_m5["close"]])
-        structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
         spread_raw = (
             (float(current["ask_open"]) - float(current["bid_open"])) / quote_point
             if pd.notna(current.get("ask_open")) and pd.notna(current.get("bid_open"))
@@ -378,7 +372,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             spread_fallback_price=fallback_spread_price,
         )
         decision = evaluate_signal_decision(
-            market, structure, quant_report, snapshot, candle_time,
+            market, {}, {}, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=config,
         )
         decision_stage_counts[decision["stage"]] += 1
@@ -459,8 +453,6 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             "approved": final_reason == "approved_full_gate",
             "final_reason": final_reason,
             "spread_points": spread_raw,
-            "quant_regime": quant_report.get("market_regime") if isinstance(quant_report, dict) else None,
-            "quant_signal": quant_report.get("suggested_signal") if isinstance(quant_report, dict) else None,
             "decision_direction": str(decision.get("direction") or "HOLD"),
             "decision_stage": decision["stage"],
             "regime_reason": regime_reason,

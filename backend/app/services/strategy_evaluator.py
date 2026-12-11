@@ -156,14 +156,6 @@ async def evaluate_and_execute_strategy(
         return {"status": "error", "decision": "HOLD"}
 
     # ==================================================
-    # 🧮 توليد خريطة السوق
-    # ==================================================
-    close_prices = [float(c["close"]) for c in candles_list]
-    quant_report = quant_analyzer.analyze_single_asset(close_prices)
-    structure_report = msce.analyze_structure(candles_h1, candles_m15, candles_list)
-    z_score = quant_report.get("z_score", 0.0)
-
-    # ==================================================
     # 🛡️ نظام المراقبة النشطة (Active Trade Management)
     # ==================================================
     account_number_int = int(market_data.get("account_number", 0))
@@ -181,6 +173,11 @@ async def evaluate_and_execute_strategy(
             pos_type = str(open_position["position_type"]).upper()
             pos_side = "BUY" if pos_type in ["0", "BUY"] else "SELL"
 
+            # Legacy structural analytics remain available for managing an
+            # existing position, but are not computed for a new trend signal.
+            close_prices = [float(c["close"]) for c in candles_list]
+            quant_report = quant_analyzer.analyze_single_asset(close_prices)
+            structure_report = msce.analyze_structure(candles_h1, candles_m15, candles_list)
             eval_pos = msce.evaluate_open_position(pos_side, structure_report, quant_report)
 
             if eval_pos["action"] == "CLOSE":
@@ -237,7 +234,7 @@ async def evaluate_and_execute_strategy(
 
         # Shared fail-closed gate is also used by historical diagnostic replay.
         decision = evaluate_signal_decision(
-            market_data, structure_report, quant_report, snapshot_id, candle_time,
+            market_data, {}, {}, snapshot_id, candle_time,
             strategy_manager=strategy_manager, settings=config,
         )
         votes = decision["votes"]
@@ -343,7 +340,7 @@ async def evaluate_and_execute_strategy(
 
         system_logger.info(
             f"✅ ACTUAL SIGNAL APPROVED: {final_decision} on {symbol} (Strategy: {executed_strategy})\n"
-            f"   Context -> H1: {structure_report['H1']['trend']} | M15: {structure_report['M15']['trend']} | M15 BOS: {structure_report['M15']['bos']}"
+            f"   Context -> regime: {decision.get('regime', {}).get('name', 'UNKNOWN')} | strategy: {decision.get('selected_strategy') or 'none'}"
         )
 
         entry = _safe_float(final_result.get("entry_price", 0.0))
