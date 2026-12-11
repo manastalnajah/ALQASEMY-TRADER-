@@ -710,8 +710,8 @@ class OpeningRangeBreakoutStrategy:
 
 
 class PreviousSessionFloorFadeStrategy:
-    """Fade a sweep of the prior UTC day's extreme only after reclaim/rejection."""
-    spec = StrategySpec("previous_session_floor_fade", "1.0.0", "session_fade",
+    """Fade the most recent completed UTC trading session's extreme after reclaim."""
+    spec = StrategySpec("previous_session_floor_fade", "1.1.0", "session_fade",
         frozenset({Regime.RANGING}), ("M5",),
         frozenset({"long", "short", "previous_session_extreme", "reclaim", "atr_protection"}))
 
@@ -724,9 +724,21 @@ class PreviousSessionFloorFadeStrategy:
         stamp = _parse_timestamp(m5[-1].get("open_time"))
         if point <= 0 or not atr or stamp is None or not _spread_is_acceptable(market):
             return None
-        prior_day = stamp.date().toordinal() - 1
-        prior = [c for c in m5[:-1] if (ts := _parse_timestamp(c.get("open_time")))
-                 and ts.date().toordinal() == prior_day]
+        # Use the most recent available completed UTC trading date, not
+        # calendar-day-minus-one. FX has no Saturday/Sunday session, so the
+        # old rule silently disabled this playbook after every weekend/holiday.
+        prior_dates = [
+            ts.date() for c in m5[:-1]
+            if (ts := _parse_timestamp(c.get("open_time"))) and ts.date() < stamp.date()
+        ]
+        if not prior_dates:
+            return None
+        previous_session_date = max(prior_dates)
+        prior = [
+            c for c in m5[:-1]
+            if (ts := _parse_timestamp(c.get("open_time")))
+            and ts.date() == previous_session_date
+        ]
         if len(prior) < 100:
             return None
         highs = [_finite(c.get("high")) for c in prior]
@@ -763,8 +775,8 @@ class PreviousSessionFloorFadeStrategy:
 
 
 class LiquiditySweepFadeStrategy:
-    """Require a wick through a prior confirmed swing and a close back inside."""
-    spec = StrategySpec("liquidity_sweep_fade", "1.0.0", "liquidity_sweep",
+    """Fade a confirmed swing sweep only with rejection and trend-aware alignment."""
+    spec = StrategySpec("liquidity_sweep_fade", "1.1.0", "liquidity_sweep",
         frozenset({Regime.TRENDING, Regime.RANGING}), ("M5",),
         frozenset({"long", "short", "swing_liquidity", "reclaim", "atr_protection"}))
 
@@ -795,16 +807,39 @@ class LiquiditySweepFadeStrategy:
             stop = h + 0.15 * atr
         else:
             return None
+
+        sweep_depth_atr = (
+            (swing_low - l) if direction is Direction.BUY else (h - swing_high)
+        ) / atr
+        if sweep_depth_atr < 0.10 or not _has_rejection_candle(o, h, l, c, direction.value):
+            return None
+
+        # In a directional regime, a liquidity grab is only faded when it
+        # re-enters in the direction of the established H1 trend. Countertrend
+        # fades during a strong trend are not treated as mean-reversion setups.
+        if regime.regime is Regime.TRENDING:
+            h1_closes = _series(h1, "close")
+            h1_fast, h1_slow = _ema(h1_closes, 20), _ema(h1_closes, 50)
+            h1_fast_prev = _ema(h1_closes[:-2], 20) if len(h1_closes) > 52 else None
+            if None in (h1_fast, h1_slow, h1_fast_prev):
+                return None
+            aligned_long = h1_fast > h1_slow and h1_fast > h1_fast_prev
+            aligned_short = h1_fast < h1_slow and h1_fast < h1_fast_prev
+            if (direction is Direction.BUY and not aligned_long) or (
+                direction is Direction.SELL and not aligned_short
+            ):
+                return None
+
         risk = abs(entry - stop)
         if risk <= max(2 * point, spread * point) or risk > 2.5 * atr:
             return None
         target = entry + 2.0 * risk if direction is Direction.BUY else entry - 2.0 * risk
         return StrategySignal(self.spec.strategy_id, self.spec.version, identity, direction,
-            0.71, "Prior 20-bar swing liquidity swept and reclaimed on a closed M5 candle",
+            0.71, "Prior swing liquidity swept with rejection and regime-aligned reclaim",
             regime.regime, entry, stop, target, direction.value,
             {"swing_high": swing_high, "swing_low": swing_low, "atr_m5": atr,
-             "spread_points": spread, "sweep_depth_atr":
-             ((swing_low - l) if direction is Direction.BUY else (h - swing_high)) / atr,
+             "spread_points": spread, "sweep_depth_atr": sweep_depth_atr,
+             "rejection_confirmed": True, "trend_aligned": regime.regime is Regime.TRENDING,
              "planned_reward_risk": 2.0})
 
 
