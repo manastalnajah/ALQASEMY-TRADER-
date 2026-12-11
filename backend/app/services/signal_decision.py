@@ -19,14 +19,8 @@ MIN_CANDIDATE_SCORE = 65.0
 
 
 def enabled_strategy_names(settings: Any = None) -> tuple[str, ...]:
-    """Return the one explicitly enabled phase-1 alpha."""
-    if settings is None:
-        from app.config import config as settings
-    configured = {
-        str(name).strip().lower()
-        for name in getattr(settings, "enabled_strategies", (ACTIVE_STRATEGY_ID,))
-    }
-    return (ACTIVE_STRATEGY_ID,) if ACTIVE_STRATEGY_ID in configured else ()
+    """Phase 1 ignores stale multi-strategy environment values."""
+    return (ACTIVE_STRATEGY_ID,)
 
 
 def _clamp01(value: float) -> float:
