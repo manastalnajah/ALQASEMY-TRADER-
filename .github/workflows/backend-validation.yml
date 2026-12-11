@@ -233,18 +233,17 @@ jobs:
           retention-days: 90
 
   historical-cost-stress-pnl:
-    # Runs only when explicitly requested by a tagged push. This is an illustrative
-    # cost sensitivity, not a broker-verified or institutionally complete PnL result.
-    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[run-cost-stress-2025]') }}
+    # Multi-year walk-forward cost sensitivity. Profiles are synthetic research
+    # assumptions, not verified MetaQuotes account specifications.
+    if: ${{ github.event_name == 'push' && (contains(github.event.head_commit.message, '[run-cost-stress-2020-2025]') || contains(github.event.head_commit.message, '[run-cost-stress-2025]')) }}
     needs: backend-tests
-    name: Synthetic ${{ matrix.scenario }} cost PnL ${{ matrix.symbol }} ${{ matrix.year }}
+    name: Synthetic ${{ matrix.scenario }} cost PnL ${{ matrix.symbol }} 2020-2025
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         symbol: [EURUSD, GBPUSD]
-        year: [2025]
         scenario: [low_cost, base_cost, high_cost]
     defaults:
       run:
@@ -302,44 +301,46 @@ jobs:
           }
           JSON
           python -m json.tool /tmp/metaquotes_demo_profile.json >/dev/null
-      - name: Run yearly ${{ matrix.symbol }} ${{ matrix.scenario }} PnL and walk-forward replay
+      - name: Run full 2020-2025 ${{ matrix.symbol }} ${{ matrix.scenario }} walk-forward PnL
         env:
           PYTHONPATH: .
           SYMBOL: ${{ matrix.symbol }}
-          YEAR: ${{ matrix.year }}
           SCENARIO: ${{ matrix.scenario }}
         run: |
           set -euo pipefail
-          NEXT_YEAR=$((YEAR + 1))
           python scripts/run_repository_historical_backtest.py \
             --symbols "$SYMBOL" \
-            --start "${YEAR}-01-01T00:00:00Z" \
-            --end "${NEXT_YEAR}-01-01T00:00:00Z" \
+            --start "2020-01-01T00:00:00Z" \
+            --end "2026-01-01T00:00:00Z" \
             --profile-json /tmp/metaquotes_demo_profile.json \
             --initial-balance 10000 \
-            --train-size 8000 \
-            --test-size 2000 \
+            --train-size 20000 \
+            --test-size 5000 \
             --output-dir reports/local_historical_backtests
-          REPORT="reports/local_historical_backtests/${SYMBOL}_M5_LOCAL_${YEAR}0101_${NEXT_YEAR}0101.json"
+          REPORT="reports/local_historical_backtests/${SYMBOL}_M5_LOCAL_20200101_20260101.json"
           test -s "$REPORT"
-          python - "$REPORT" "$SYMBOL" <<'PY'
+          python - "$REPORT" "$SYMBOL" "$SCENARIO" <<'PY'
           import json, sys
-          path, expected = sys.argv[1:]
+          path, expected_symbol, scenario = sys.argv[1:]
           with open(path, encoding="utf-8") as stream:
               report = json.load(stream)
-          assert report.get("symbol") == expected, (report.get("symbol"), expected)
-          assert report.get("walk_forward", {}).get("fold_count", 0) > 0, "walk-forward folds missing"
-          assert report.get("data", {}).get("tested_m5_bars", 0) > 10000, "insufficient M5 coverage"
+          assert report.get("symbol") == expected_symbol
+          assert report.get("period", {}).get("start", "").startswith("2020-01-01")
+          assert report.get("period", {}).get("end_exclusive", "").startswith("2026-01-01")
+          assert report.get("walk_forward", {}).get("fold_count", 0) >= 10, "insufficient chronological folds"
+          assert report.get("data", {}).get("tested_m5_bars", 0) > 100000, "insufficient multi-year M5 coverage"
           assert "metrics" in report.get("full_period", {}), "full-period metrics missing"
           report["research_context"] = {
               "broker_identity": "MetaQuotes Ltd / MetaQuotes-Demo (user-supplied identity only)",
               "profile_classification": "SYNTHETIC_RESEARCH_ONLY_NOT_BROKER_VERIFIED",
-              "cost_scenario": __import__("os").environ.get("SCENARIO", "unknown"),
-              "historical_period": "2025",
-              "period_status": "DEVELOPMENT_DATA_PREVIOUSLY_USED_FOR_DIAGNOSTICS_AND_STRATEGY_REENGINEERING; NOT_INDEPENDENT_OUT_OF_SAMPLE",
+              "cost_scenario": scenario,
+              "historical_period": "2020-2025",
+              "walk_forward_train_bars": 20000,
+              "walk_forward_test_bars": 5000,
+              "period_status": "CHRONOLOGICAL_EXPANDING_WALK_FORWARD; 2025 WAS PREVIOUSLY USED IN STRATEGY DEVELOPMENT AND IS NOT AN UNTOUCHED FINAL HOLDOUT",
               "assumptions": [
                   "generic 5-digit USD-quoted FX contract values; not MT5-captured",
-                  "historical BID/ASK spread from the Dukascopy feed",
+                  "historical paired BID/ASK spread from Dukascopy",
                   "assumed round-turn commission and per-side slippage",
                   "swap and historical margin are not modelled"
               ],
@@ -351,14 +352,21 @@ jobs:
           }
           with open(path, "w", encoding="utf-8") as stream:
               json.dump(report, stream, ensure_ascii=False, indent=2)
-          print(json.dumps({"symbol": expected, "scenario": report["research_context"]["cost_scenario"], "classification": report["research_context"]["profile_classification"], "report": path, "tested_m5_bars": report["data"]["tested_m5_bars"], "walk_forward_folds": report["walk_forward"]["fold_count"], "metrics": report["full_period"]["metrics"]}, ensure_ascii=False))
+          print(json.dumps({
+              "symbol": expected_symbol,
+              "scenario": scenario,
+              "classification": report["research_context"]["profile_classification"],
+              "report": path,
+              "tested_m5_bars": report["data"]["tested_m5_bars"],
+              "walk_forward_folds": report["walk_forward"]["fold_count"],
+              "metrics": report["full_period"]["metrics"]
+          }, ensure_ascii=False))
           PY
       - name: Verify incomplete-cost classification
         env:
           SYMBOL: ${{ matrix.symbol }}
-          YEAR: ${{ matrix.year }}
         run: |
-          REPORT="reports/local_historical_backtests/${SYMBOL}_M5_LOCAL_${YEAR}0101_$((YEAR + 1))0101.json"
+          REPORT="reports/local_historical_backtests/${SYMBOL}_M5_LOCAL_20200101_20260101.json"
           test -s "$REPORT"
           python - "$REPORT" <<'PY'
           import json, sys
@@ -369,12 +377,12 @@ jobs:
           assert model.get("swap_financing_modelled") is False
           assert model.get("margin_modelled") is False
           assert model.get("commission_verified_with_target_broker") is False
-          print("PASS: report explicitly labels unverified costs and missing swap/margin.")
+          print("PASS: multi-year report explicitly labels unverified costs and missing swap/margin.")
           PY
-      - name: Upload synthetic ${{ matrix.scenario }} cost-stress ${{ matrix.symbol }} PnL report
+      - name: Upload synthetic ${{ matrix.scenario }} cost-stress ${{ matrix.symbol }} 2020-2025 report
         uses: actions/upload-artifact@v4
         with:
-          name: synthetic-${{ matrix.scenario }}-cost-stress-${{ matrix.symbol }}-pnl-${{ matrix.year }}
-          path: backend/reports/local_historical_backtests/${{ matrix.symbol }}_M5_LOCAL_*.json
+          name: synthetic-${{ matrix.scenario }}-cost-stress-${{ matrix.symbol }}-pnl-2020-2025
+          path: backend/reports/local_historical_backtests/${{ matrix.symbol }}_M5_LOCAL_20200101_20260101.json
           if-no-files-found: error
           retention-days: 90
