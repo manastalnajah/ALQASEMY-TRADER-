@@ -2,21 +2,21 @@ from app.strategies.strategy_manager import manager
 from app.services.regime_strategy_engine import Regime, StrategyRegistry
 
 
-def test_registry_contains_only_canonical_disjoint_alpha_families():
+def test_registry_exposes_only_the_phase_one_intraday_strategy():
     registry = StrategyRegistry()
     specs = {item.strategy_id: item for item in registry.specs()}
-    assert set(specs) == {"trend_following", "mean_reversion", "orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"}
+    assert set(specs) == {"trend_following"}
+    assert specs["trend_following"].version == "3.1.0"
     assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
-    assert specs["mean_reversion"].supported_regimes == frozenset({Regime.RANGING})
-    assert specs["orb_breakout"].supported_regimes == frozenset({Regime.TRENDING, Regime.RANGING})
-    assert specs["previous_session_floor_fade"].supported_regimes == frozenset({Regime.RANGING})
-    assert specs["liquidity_sweep_fade"].supported_regimes == frozenset({Regime.TRENDING, Regime.RANGING})
 
 
-def test_legacy_aliases_are_retired_and_cannot_create_alpha_votes():
-    for legacy_id in ("golden_setup", "golden", "rsi_reversion",
-                      "scalping", "smart_limits", "ma_crossover"):
-        result = manager.execute(legacy_id, {})
+def test_all_previous_strategy_ids_are_retired_and_cannot_create_alpha_votes():
+    for old_id in (
+        "golden_setup", "golden", "rsi_reversion", "scalping",
+        "smart_limits", "ma_crossover", "mean_reversion", "orb_breakout",
+        "previous_session_floor_fade", "liquidity_sweep_fade",
+    ):
+        result = manager.execute(old_id, {})
         assert result["decision"] == "HOLD"
         assert result["status"] == "retired_or_unknown_strategy"
 
