@@ -216,4 +216,3 @@ def apply_candidate_calibration(
             )
         ),
     }
-}
