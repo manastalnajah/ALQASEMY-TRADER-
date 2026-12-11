@@ -307,6 +307,7 @@ jobs:
           PYTHONPATH: .
           SYMBOL: ${{ matrix.symbol }}
           YEAR: ${{ matrix.year }}
+          SCENARIO: ${{ matrix.scenario }}
         run: |
           set -euo pipefail
           NEXT_YEAR=$((YEAR + 1))
@@ -329,6 +330,7 @@ jobs:
           assert report.get("symbol") == expected, (report.get("symbol"), expected)
           assert report.get("walk_forward", {}).get("fold_count", 0) > 0, "walk-forward folds missing"
           assert report.get("data", {}).get("tested_m5_bars", 0) > 10000, "insufficient M5 coverage"
+          assert "metrics" in report.get("full_period", {}), "full-period metrics missing"
           report["research_context"] = {
               "broker_identity": "MetaQuotes Ltd / MetaQuotes-Demo (user-supplied identity only)",
               "profile_classification": "SYNTHETIC_RESEARCH_ONLY_NOT_BROKER_VERIFIED",
