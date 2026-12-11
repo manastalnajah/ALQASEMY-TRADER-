@@ -29,13 +29,16 @@ def test_previous_session_requires_a_complete_prior_session():
     assert _previous_completed_session(_bars(current_day), current_day) == []
 
 
-def test_previous_session_does_not_mix_a_partial_session_with_prior_day():
-    prior_day = date(2026, 12, 6)
-    current_day = date(2026, 12, 7)
+def test_previous_session_skips_partial_sunday_and_uses_friday():
+    friday = date(2026, 12, 4)
+    sunday = date(2026, 12, 6)
+    monday = date(2026, 12, 7)
     selected = _previous_completed_session(
-        _bars(prior_day, 99) + _bars(current_day, 120), current_day
+        _bars(friday, 100) + _bars(sunday, 99) + _bars(monday, 120),
+        monday,
     )
-    assert selected == []
+    assert len(selected) == 100
+    assert selected[0]["open_time"].startswith("2026-12-04")
 
 
 def test_session_fade_version_is_bumped_for_weekend_safe_session_selection():
