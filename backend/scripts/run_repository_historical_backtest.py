@@ -143,7 +143,7 @@ def run_local_symbol_report(
     max_drawdown_pct: float = live_settings.max_drawdown_pct,
     max_spread_points: float = live_settings.max_spread_points,
 ) -> dict:
-    """Replay one symbol using production consensus and the shared OHLC simulator."""
+    """Replay one symbol using the production trend-only gate and shared OHLC simulator."""
     symbol = symbol.strip().upper()
     if not symbol or start >= end:
         raise ValueError("symbol and valid UTC date range are required")
@@ -338,9 +338,9 @@ def run_local_symbol_report(
         "symbol": symbol,
         "decision_timeframe": "M5",
         "strategy_gate": {
-            "implementation": "regime_selected_canonical_alpha_models",
+            "implementation": "single_trend_following_decision_gate",
             "enabled_strategies": list(enabled_strategy_names(live_settings)),
-            "selection_policy": "weighted_independent_strategy_selection; transition eligibility is evidence-gated; UNKNOWN and HIGH_VOLATILITY vetoed",
+            "selection_policy": "trend_following_only; H1/M15/M5 continuation; no cross-strategy consensus; transition candidates require trend evidence; UNKNOWN and HIGH_VOLATILITY vetoed",
             "portfolio_identity": {"broker_key": broker_key, "server_key": server_key, "feed_key": feed_key},
         },
         "period": {

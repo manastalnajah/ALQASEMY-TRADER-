@@ -78,7 +78,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
 
     counts = Counter()
     no_trade_reasons = Counter()
-    arbitration_counts = Counter()
+    selection_policy_counts = Counter()
     regime_counts = Counter()
     strategy_reason_counts = defaultdict(Counter)
     strategy_stats = {
@@ -100,7 +100,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             no_trade_reasons[trace.get("reason") or "unknown"] += 1
         regime_counts[trace.get("regime") or "UNKNOWN_OR_WARMUP"] += 1
         policy = trace.get("selection_policy") or {}
-        arbitration_counts[policy.get("arbitration") or trace.get("reason") or "not_evaluated"] += 1
+        selection_policy_counts[policy.get("arbitration") or trace.get("reason") or "not_evaluated"] += 1
         candidates = trace.get("strategy_candidates") or {}
         votes = trace.get("strategy_votes") or {}
         for strategy_id, vote in votes.items():
@@ -161,13 +161,13 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
         "no_trade_decisions": counts["no_trade_decisions"],
         "selected_strategy_counts": dict(Counter(row["selected_strategy"] for row in audit_events if row["approved"])),
         "no_trade_reason_counts": dict(no_trade_reasons),
-        "arbitration_reason_counts": dict(arbitration_counts),
+        "selection_policy_reason_counts": dict(selection_policy_counts),
         "market_regime_counts": dict(regime_counts),
         "per_strategy": normalized_strategy_stats,
         "per_strategy_non_candidate_reason_counts": {key: dict(value) for key, value in strategy_reason_counts.items()},
         "explanation_contract": {
             "why_entry": "decision_reason + selected_strategy_reason + regime evidence + candidate evidence in event ledger",
-            "why_strategy_selected": "candidate scores, eligibility, direction, arbitration and selected_for_portfolio in event ledger",
+            "why_strategy_selected": "single trend-following candidate quality score, eligibility and H1/M15/M5 evidence; no cross-strategy arbitration",
             "score_warning": "candidate_score is a heuristic ranking score, not a win probability",
         },
     }
@@ -193,12 +193,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime) -> d
             "pnl_calculated": False,
             "reason": "Signal replay cannot establish net profitability. The exact target MT5 broker/account profiles still lack verified contract, commission, slippage and swap evidence.",
         },
-        "consensus": {
+        "signal_summary": {
             "buy_signals": buy,
             "sell_signals": sell,
             "no_signal_or_veto": no_signal,
             "signal_rate_pct": (buy + sell) / len(selected) * 100 if selected else 0.0,
-            "policy": "regime-selected strategy playbook emits an independent candidate; strategy disagreement is not a veto; hard data, volatility and risk controls remain separate",
+            "policy": "trend_following_only; one alpha candidate; no cross-strategy consensus; closed-candle, regime, spread and account-risk gates remain independent",
             "strategy_gate": {
                 "implementation": "shared_live_evaluate_signal_decision",
                 "enabled_strategies": list(enabled_strategy_names(live_settings)),
