@@ -85,3 +85,14 @@ def test_calibration_rejects_naive_timestamps_and_nonfinite_training_values():
     ]
     calibration = fit_candidate_calibration(trades, min_samples=1)
     assert calibration["training_trade_count"] == 0
+
+
+
+def test_profitable_buy_history_never_calibrates_an_unseen_sell_candidate():
+    training = [_trade(i, direction="BUY", pnl=20) for i in range(25)]
+    calibration = fit_candidate_calibration(training, min_samples=8)
+    filtered, stats = apply_candidate_calibration(
+        [_signal(direction="SELL")], calibration
+    )
+    assert filtered == [None]
+    assert stats["rejection_reasons"]["insufficient_training_evidence"] == 1
