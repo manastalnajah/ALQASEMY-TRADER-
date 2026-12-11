@@ -4,7 +4,6 @@ from app.services.regime_strategy_engine import (
     Direction,
     MarketIdentity,
     MarketRegimeClassifier,
-    MeanReversionStrategy,
     Regime,
     RegimeAssessment,
     ResearchPromotionGate,
@@ -147,21 +146,17 @@ def test_timeframe_snapshot_mismatch_fails_closed():
     assert result.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
-def test_trend_and_mean_reversion_are_disjoint_regime_families():
+def test_only_trend_following_is_registered_for_phase_one():
     registry = StrategyRegistry()
     specs = {spec.strategy_id: spec for spec in registry.specs()}
+    assert set(specs) == {"trend_following"}
     assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
-    assert specs["mean_reversion"].supported_regimes == frozenset({Regime.RANGING})
     selector = StrategySelector()
     assert [s.spec.strategy_id for s in selector.select(
         RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRENDING,
                          0.9, {}, "test"), registry
-    )] == ["trend_following", "orb_breakout", "liquidity_sweep_fade"]
-    assert [s.spec.strategy_id for s in selector.select(
-        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.RANGING,
-                         0.9, {}, "test"), registry
-    )] == ["mean_reversion", "orb_breakout", "previous_session_floor_fade", "liquidity_sweep_fade"]
-    for regime in (Regime.UNKNOWN, Regime.TRANSITION, Regime.HIGH_VOLATILITY):
+    )] == ["trend_following"]
+    for regime in (Regime.RANGING, Regime.UNKNOWN, Regime.TRANSITION, Regime.HIGH_VOLATILITY):
         assert selector.select(
             RegimeAssessment(_identity(datetime.now(timezone.utc)), regime,
                              0.9, {}, "test"), registry
