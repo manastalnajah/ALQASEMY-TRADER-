@@ -67,6 +67,8 @@ def build_profile(account: dict, symbol: str, contract: dict,
     commission = contract.get("commission_per_lot")
     commission_samples = int(contract.get("commission_sample_positions") or 0)
     if (contract.get("commission_known") is not True
+            or contract.get("commission_source") != "MT5_DEAL_HISTORY_ROUND_TURN"
+            or contract.get("commission_basis") != "ROUND_TURN_PER_LOT"
             or commission_samples < min_commission_positions
             or not _finite(commission)):
         missing.append("execution_costs.commission_per_lot_round_turn_account_currency")
@@ -173,7 +175,7 @@ async def export(args) -> int:
                        ss.volume_step,ss.stops_level_points,ss.freeze_level_points,ss.contract_size,
                        ss.profit_currency,ss.margin_currency,ss.calculation_mode,
                        av.account_currency,av.tick_value_loss,av.commission_per_lot,av.commission_known,
-                       av.commission_source,av.commission_sample_positions,
+                       av.commission_source,av.commission_basis,av.commission_sample_positions,
                        av.swap_long,av.swap_short,av.swap_mode,av.swap_rollover3days,
                        av.server_timezone,av.margin_per_lot,av.margin_known
                 FROM symbol_specs ss
