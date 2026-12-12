@@ -8,7 +8,7 @@ from app.services.regime_strategy_engine import (
     RegimeAssessment,
     ResearchPromotionGate,
     StrategyRegistry,
-    StrategySelector,
+    StrategyEngine,
     StrategySignal,
     TrendFollowingStrategy,
     _atr,
@@ -146,39 +146,45 @@ def test_timeframe_snapshot_mismatch_fails_closed():
     assert result.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
-def test_specialized_playbooks_are_registered_only_for_their_market_families():
+def test_registry_exposes_only_trend_following_and_retires_all_other_playbooks():
     registry = StrategyRegistry()
     specs = {spec.strategy_id: spec for spec in registry.specs()}
-    assert set(specs) == {
-        "trend_following", "breakout", "pullback_continuation",
-        "range_trading", "reversal",
-    }
+
+    assert set(specs) == {"trend_following"}
+    assert specs["trend_following"].version == "3.1.0"
     assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
-    assert specs["pullback_continuation"].supported_regimes == frozenset({Regime.TRENDING})
-    assert specs["breakout"].supported_regimes == frozenset({Regime.TRENDING, Regime.TRANSITION})
-    assert specs["range_trading"].supported_regimes == frozenset({Regime.RANGING})
-    assert specs["reversal"].supported_regimes == frozenset({Regime.TRANSITION})
-    selector = StrategySelector()
-    assert {s.spec.strategy_id for s in selector.select(
-        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRENDING,
-                         0.9, {}, "test"), registry
-    )} == {"trend_following", "pullback_continuation", "breakout"}
-    assert {s.spec.strategy_id for s in selector.select(
-        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.RANGING,
-                         0.9, {}, "test"), registry
-    )} == {"range_trading"}
-    assert {s.spec.strategy_id for s in selector.select(
-        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRANSITION,
-                         0.9, {}, "test"), registry
-    )} == {"breakout", "reversal"}
-    assert selector.select(
-        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.HIGH_VOLATILITY,
-                         0.9, {}, "test"), registry
-    ) == ()
-    assert selector.select(
-        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.UNKNOWN,
-                         0.9, {}, "test"), registry
-    ) == ()
+    assert tuple(s.spec.strategy_id for s in registry.all()) == ("trend_following",)
+    for retired_id in (
+        "breakout", "pullback_continuation", "range_trading", "reversal",
+        "mean_reversion", "orb_breakout",
+    ):
+        assert registry.get(retired_id) is None
+
+
+def test_strategy_engine_invokes_exactly_one_canonical_strategy(monkeypatch):
+    engine = StrategyEngine()
+    strategy = engine.registry.get("trend_following")
+    stamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    identity = _identity(stamp)
+    assessment = RegimeAssessment(identity, Regime.TRENDING, 0.9, {}, "test")
+    calls = []
+
+    monkeypatch.setattr(engine.classifier, "classify", lambda *args: assessment)
+
+    def evaluate(*args):
+        calls.append("trend_following")
+        return None
+
+    monkeypatch.setattr(strategy, "evaluate", evaluate)
+    result = engine.evaluate(
+        {"symbol": "EURUSD"}, "snapshot-1", stamp.isoformat()
+    )
+
+    assert calls == ["trend_following"]
+    assert len(result.evaluations) == 1
+    assert result.evaluations[0].spec.strategy_id == "trend_following"
+    assert result.evaluations[0].status == "no_signal"
+    assert result.selected is None
 
 
 def test_live_promotion_gate_never_approves_without_versioned_oos_and_portfolio_evidence():
@@ -278,7 +284,7 @@ def test_account_portfolio_admits_single_candidate_within_risk_limits():
 
 def test_each_strategy_has_an_explicit_version_and_unique_identity():
     specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
-    assert len(specs) == 5
+    assert len(specs) == 1
     assert len({spec.strategy_id for spec in specs.values()}) == len(specs)
     assert specs["trend_following"].version == "3.1.0"
     assert all(spec.version for spec in specs.values())
