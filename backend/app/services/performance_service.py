@@ -212,7 +212,7 @@ class PerformanceService:
                 profile_rows = (await db.execute(text("""
                     WITH position_costs AS (
                         SELECT symbol, position_ticket,
-                               SUM(ABS(COALESCE(commission, 0))) AS total_cost,
+                               ABS(SUM(COALESCE(commission, 0))) AS total_cost,
                                SUM(volume) AS closed_volume,
                                BOOL_AND(commission_complete) AS all_commission_complete,
                                MIN(close_time) AS observed_from,
