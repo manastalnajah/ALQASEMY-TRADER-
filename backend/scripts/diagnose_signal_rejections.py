@@ -469,7 +469,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         regime_counts[regime.get("name", "UNKNOWN")] += 1
         regime_reason = str(regime.get("reason") or "unspecified")
         regime_reason_counts[regime_reason] += 1
-        if regime.get("name") == "TRANSITION":
+        if (regime.get("name") == "TRANSITION"
+                or regime_reason == "transition_trend_only_eligibility"):
+            # Successful emerging-trend candidates are intentionally relabelled
+            # TRENDING by the decision layer; retain them in the source TRANSITION
+            # population so eligibility counts include both accepted and rejected
+            # preconditions rather than only the residual no-signal bars.
             evidence = regime.get("evidence") or {}
             for feature_name in transition_feature_samples:
                 try:
