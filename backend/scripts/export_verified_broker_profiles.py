@@ -30,6 +30,8 @@ def build_profile(account: dict, symbol: str, contract: dict,
                   min_slippage_samples: int, min_commission_positions: int) -> dict:
     """Build the exact unified-audit profile schema from verified DB evidence."""
     missing: list[str] = []
+    if not account.get("currency"):
+        missing.append("account.currency")
     contract_fields = {
         "broker_symbol": symbol,
         "digits": contract.get("digits"),
@@ -169,7 +171,7 @@ async def export(args) -> int:
                 SELECT ss.symbol,ss.digits,ss.point,ss.tick_size,ss.volume_min,ss.volume_max,
                        ss.volume_step,ss.stops_level_points,ss.freeze_level_points,ss.contract_size,
                        ss.profit_currency,ss.margin_currency,ss.calculation_mode,
-                       av.tick_value_loss,av.commission_per_lot,av.commission_known,
+                       av.account_currency,av.tick_value_loss,av.commission_per_lot,av.commission_known,
                        av.commission_source,av.commission_sample_positions,
                        av.swap_long,av.swap_short,av.swap_mode,av.swap_rollover3days,
                        av.server_timezone,av.margin_per_lot,av.margin_known
@@ -181,6 +183,9 @@ async def export(args) -> int:
                     "account_id":str(account["id"])})).mappings().first()
             if not contract:
                 contract = {}
+            elif str(contract.get("account_currency") or "").upper() != str(account.get("currency") or "").upper():
+                contract = dict(contract)
+                contract["tick_value_loss"] = None
             spread = (await db.execute(text("""
                 SELECT COUNT(*) AS sample_count,
                        percentile_cont(0.95) WITHIN GROUP (ORDER BY spread_price) AS spread_p95,
@@ -205,6 +210,7 @@ async def export(args) -> int:
                       AND fill_price IS NOT NULL AND fill_price>0
                       AND entry_price IS NOT NULL AND entry_price>0
                       AND executed_volume IS NOT NULL AND executed_volume>0
+                      AND UPPER(order_type) IN ('BUY','SELL')
                       AND updated_at >= :since
                 ) fills
             """), {"account_id":str(account["id"]),"symbol":symbol,"since":since})).mappings().first() or {}
