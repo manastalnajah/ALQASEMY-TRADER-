@@ -54,13 +54,13 @@ def build_profile(account: dict, symbol: str, contract: dict,
 
     spread_count = int(spread.get("sample_count") or 0)
     spread_p95 = spread.get("spread_p95")
-    if spread_count < min_spread_samples or not _finite(spread_p95):
+    if spread_count < min_spread_samples or not _finite(spread_p95) or float(spread_p95 or 0) <= 0:
         missing.append("execution_costs.spread_price")
     if spread_count < min_spread_samples:
         missing.append("execution_costs.spread_sample_count")
     slip_count = int(slippage.get("sample_count") or 0)
     slip_p95 = slippage.get("adverse_slippage_p95")
-    if slip_count < min_slippage_samples or not _finite(slip_p95):
+    if slip_count < min_slippage_samples or not _finite(slip_p95) or float(slip_p95 or 0) < 0:
         missing.append("execution_costs.slippage_price_per_side")
     commission = contract.get("commission_per_lot")
     commission_samples = int(contract.get("commission_sample_positions") or 0)
@@ -194,9 +194,9 @@ async def export(args) -> int:
                        percentile_cont(0.95) WITHIN GROUP (ORDER BY adverse_slippage) AS adverse_slippage_p95
                 FROM (
                     SELECT GREATEST(
-                        CASE WHEN UPPER(order_type) LIKE 'BUY%%'
+                        CASE WHEN UPPER(order_type)='BUY'
                              THEN fill_price-entry_price
-                             WHEN UPPER(order_type) LIKE 'SELL%%'
+                             WHEN UPPER(order_type)='SELL'
                              THEN entry_price-fill_price
                              ELSE ABS(fill_price-entry_price) END, 0
                     ) AS adverse_slippage
