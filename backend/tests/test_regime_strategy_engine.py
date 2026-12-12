@@ -146,21 +146,39 @@ def test_timeframe_snapshot_mismatch_fails_closed():
     assert result.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
-def test_only_trend_following_is_registered_for_phase_one():
+def test_specialized_playbooks_are_registered_only_for_their_market_families():
     registry = StrategyRegistry()
     specs = {spec.strategy_id: spec for spec in registry.specs()}
-    assert set(specs) == {"trend_following"}
+    assert set(specs) == {
+        "trend_following", "breakout", "pullback_continuation",
+        "range_trading", "reversal",
+    }
     assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
+    assert specs["pullback_continuation"].supported_regimes == frozenset({Regime.TRENDING})
+    assert specs["breakout"].supported_regimes == frozenset({Regime.TRENDING, Regime.TRANSITION})
+    assert specs["range_trading"].supported_regimes == frozenset({Regime.RANGING})
+    assert specs["reversal"].supported_regimes == frozenset({Regime.TRANSITION})
     selector = StrategySelector()
-    assert [s.spec.strategy_id for s in selector.select(
+    assert {s.spec.strategy_id for s in selector.select(
         RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRENDING,
                          0.9, {}, "test"), registry
-    )] == ["trend_following"]
-    for regime in (Regime.RANGING, Regime.UNKNOWN, Regime.TRANSITION, Regime.HIGH_VOLATILITY):
-        assert selector.select(
-            RegimeAssessment(_identity(datetime.now(timezone.utc)), regime,
-                             0.9, {}, "test"), registry
-        ) == ()
+    )} == {"trend_following", "pullback_continuation", "breakout"}
+    assert {s.spec.strategy_id for s in selector.select(
+        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.RANGING,
+                         0.9, {}, "test"), registry
+    )} == {"range_trading"}
+    assert {s.spec.strategy_id for s in selector.select(
+        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.TRANSITION,
+                         0.9, {}, "test"), registry
+    )} == {"breakout", "reversal"}
+    assert selector.select(
+        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.HIGH_VOLATILITY,
+                         0.9, {}, "test"), registry
+    ) == ()
+    assert selector.select(
+        RegimeAssessment(_identity(datetime.now(timezone.utc)), Regime.UNKNOWN,
+                         0.9, {}, "test"), registry
+    ) == ()
 
 
 def test_live_promotion_gate_never_approves_without_versioned_oos_and_portfolio_evidence():
@@ -258,10 +276,12 @@ def test_account_portfolio_admits_single_candidate_within_risk_limits():
 
 
 
-def test_phase_one_strategy_version_is_explicit_and_unique():
+def test_each_strategy_has_an_explicit_version_and_unique_identity():
     specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
-    assert set(specs) == {"trend_following"}
+    assert len(specs) == 5
+    assert len({spec.strategy_id for spec in specs.values()}) == len(specs)
     assert specs["trend_following"].version == "3.1.0"
+    assert all(spec.version for spec in specs.values())
 
 
 
