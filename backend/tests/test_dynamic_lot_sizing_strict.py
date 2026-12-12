@@ -103,3 +103,20 @@ def test_lot_size_is_not_a_user_override_and_is_calculated_from_risk_inputs():
     assert small == 0.23
     assert large == 0.93
     assert large > small
+
+
+
+def test_risk_manager_helper_fails_closed_when_commission_is_unverified():
+    unknown_costs = contract(commission=0.0)
+    unknown_costs = ContractSpec(
+        **{
+            **{
+                field: getattr(unknown_costs, field)
+                for field in unknown_costs.__dataclass_fields__
+            },
+            "commission_known": False,
+        }
+    )
+    assert calculate_position_size(
+        10000, 0.5, 1.1, 1.099, unknown_costs
+    ) == 0.0
