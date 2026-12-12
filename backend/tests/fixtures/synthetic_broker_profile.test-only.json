@@ -1,0 +1,56 @@
+{
+  "_meta": {
+    "profile_name": "SYNTHETIC_TEST_ONLY",
+    "purpose": "Deterministic unit-test fixture only; not a broker quote or trading configuration.",
+    "test_only": true,
+    "quantitative_pnl_backtest_enabled": false,
+    "live_trading_enabled": false,
+    "warning": "All numeric values below are illustrative test inputs. Never copy them into pending broker profiles, production DB rows, or historical PnL reports."
+  },
+  "account": {
+    "broker": "Synthetic Test Broker",
+    "server": "SYNTHETIC-TEST",
+    "account_type": "TEST",
+    "account_currency": "USD"
+  },
+  "symbols": {
+    "EURUSD": {
+      "broker_symbol": "EURUSD",
+      "digits": 5,
+      "point": 0.00001,
+      "tick_size": 0.00001,
+      "tick_value_per_lot_account_currency": 1.0,
+      "contract_size": 100000,
+      "volume_min": 0.01,
+      "volume_max": 100.0,
+      "volume_step": 0.01,
+      "stops_level_points": 0,
+      "freeze_level_points": 0,
+      "spread_price": 0.00012,
+      "slippage_price_per_side": 0.00003,
+      "commission_per_lot_round_turn_account_currency": 7.0,
+      "swap_long_per_lot": -3.0,
+      "swap_short_per_lot": 1.0,
+      "triple_swap_day": 3
+    },
+    "GBPUSD": {
+      "broker_symbol": "GBPUSD",
+      "digits": 5,
+      "point": 0.00001,
+      "tick_size": 0.00001,
+      "tick_value_per_lot_account_currency": 1.0,
+      "contract_size": 100000,
+      "volume_min": 0.01,
+      "volume_max": 100.0,
+      "volume_step": 0.01,
+      "stops_level_points": 0,
+      "freeze_level_points": 0,
+      "spread_price": 0.00016,
+      "slippage_price_per_side": 0.00004,
+      "commission_per_lot_round_turn_account_currency": 7.0,
+      "swap_long_per_lot": -4.0,
+      "swap_short_per_lot": 1.5,
+      "triple_swap_day": 3
+    }
+  }
+}
