@@ -30,8 +30,11 @@ normalized, account-scoped snapshot and returns a sanitized read model.
    --server <server_key> --account-number <login> --symbols EURUSD,GBPUSD`.
    The exporter requires at least 1,000 spread samples, 10 matched BUY/SELL
    fills for adverse-slippage p95, and 3 complete commission position histories.
-   It writes the exact profile files consumed by the unified audit. Missing
-   evidence leaves each symbol BLOCKED; it never inserts generic or zero costs.
+   It writes the exact profile files consumed by the unified audit. It also
+   emits a per-account `historical_backtest_costs_*.json` manifest only when
+   every requested symbol is VERIFIED; this file can be passed to
+   `scripts/run_historical_backtest.py --costs-json`. Missing evidence leaves
+   each symbol BLOCKED and no cost manifest is emitted.
 
 ## Readiness semantics
 
