@@ -984,8 +984,12 @@ async def sync_market_quotes(
             await db.execute(text("""
                 INSERT INTO broker_spread_samples (
                     account_id,symbol,bid,ask,spread_price,quote_time,received_at
-                ) VALUES (
-                    :account_id,:symbol,:bid,:ask,:spread_price,:quote_time,NOW()
+                )
+                SELECT :account_id,:symbol,:bid,:ask,:spread_price,:quote_time,NOW()
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM broker_spread_samples
+                    WHERE account_id=:account_id AND symbol=:symbol
+                      AND quote_time > :quote_time - INTERVAL '5 minutes'
                 )
                 ON CONFLICT (account_id,symbol,quote_time) DO NOTHING
             """), {
