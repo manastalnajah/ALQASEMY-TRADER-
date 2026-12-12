@@ -74,3 +74,26 @@ def test_diagnostic_summary_exposes_complete_h1_atr_and_stale_counts():
     assert '"h1_atr_diagnostics_complete"' in source
     assert '"h1_stale_over_60m"' in source
     assert '"h1_stale_samples"' in source
+
+
+def test_h1_atr_diagnostic_counters_include_valid_windows_and_separate_invalid_causes():
+    from collections import Counter
+    from scripts.diagnose_signal_rejections import _record_h1_atr_diagnostic
+
+    statuses, inputs = Counter(), Counter()
+    invalid = {
+        "status": "INVALID_OR_INCOMPLETE",
+        "invalid_ohlc_rows": 2,
+        "missing_or_nonfinite_ohlc": {"high": 1, "low": 0, "close": 1},
+        "zero_range_rows": 0,
+    }
+    valid = {"status": "VALID", "invalid_ohlc_rows": 0}
+    _record_h1_atr_diagnostic(statuses, inputs, valid)
+    _record_h1_atr_diagnostic(statuses, inputs, invalid)
+
+    assert statuses == {"VALID": 1, "INVALID_OR_INCOMPLETE": 1}
+    assert inputs["status=VALID"] == 1
+    assert inputs[
+        "status=INVALID_OR_INCOMPLETE;invalid_rows=2;"
+        "missing_high=1;missing_low=0;missing_close=1;zero_range=0"
+    ] == 1

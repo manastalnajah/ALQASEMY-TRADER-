@@ -121,6 +121,30 @@ def _h1_atr_input_diagnostics(frame: pd.DataFrame, period: int = 14) -> dict:
     }
 
 
+def _record_h1_atr_diagnostic(status_counts: Counter, input_counts: Counter,
+                              details: dict) -> None:
+    """Count every H1 ATR input assessment, including valid windows.
+
+    Keep the complete status distribution separate from invalid-input signatures
+    so an empty invalid-signature map cannot be mistaken for missing diagnostics.
+    """
+    status = str(details.get("status") or "UNKNOWN")
+    status_counts[status] += 1
+    if status == "VALID":
+        input_counts["status=VALID"] += 1
+        return
+    missing = details.get("missing_or_nonfinite_ohlc") or {}
+    signature = (
+        f"status={status};"
+        f"invalid_rows={int(details.get('invalid_ohlc_rows', 0) or 0)};"
+        f"missing_high={int(missing.get('high', 0) or 0)};"
+        f"missing_low={int(missing.get('low', 0) or 0)};"
+        f"missing_close={int(missing.get('close', 0) or 0)};"
+        f"zero_range={int(details.get('zero_range_rows', 0) or 0)}"
+    )
+    input_counts[signature] += 1
+
+
 def _minutes_between(later, earlier) -> float | None:
     if pd.isna(later) or pd.isna(earlier):
         return None
@@ -282,6 +306,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     regime_reason_counts = Counter()
     h1_atr_input_diagnostic_counts = Counter()
     h1_atr_status_counts = Counter()
+    h1_atr_invalid_input_signature_counts = Counter()
     h1_stale_over_60m = 0
     h1_age_values = []
     h1_stale_samples = []
@@ -321,7 +346,19 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         )
         h1_staleness_classification_counts[h1_freshness_class] += 1
         h1_atr_details = _h1_atr_input_diagnostics(closed_h1)
-        h1_atr_status_counts[h1_atr_details["status"]] += 1
+        _record_h1_atr_diagnostic(
+            h1_atr_status_counts, h1_atr_input_diagnostic_counts, h1_atr_details
+        )
+        if h1_atr_details["status"] != "VALID":
+            missing = h1_atr_details["missing_or_nonfinite_ohlc"]
+            signature = (
+                f"status={h1_atr_details['status']};"
+                f"invalid_rows={h1_atr_details['invalid_ohlc_rows']};"
+                f"missing_high={missing['high']};missing_low={missing['low']};"
+                f"missing_close={missing['close']};"
+                f"zero_range={h1_atr_details['zero_range_rows']}"
+            )
+            h1_atr_invalid_input_signature_counts[signature] += 1
         if h1_age_minutes is not None:
             h1_age_values.append(h1_age_minutes)
             if h1_age_minutes > 60.0:
@@ -391,17 +428,6 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             # Selection-mode attribution is meaningful only when a trend
             # candidate exists; keep no-candidate bars in a separate denominator.
             no_candidate_bars += 1
-        if h1_atr_details["status"] != "VALID":
-            signature = (
-                f"status={h1_atr_details['status']};"
-                f"invalid_rows={h1_atr_details['invalid_ohlc_rows']};"
-                f"missing_high={h1_atr_details['missing_or_nonfinite_ohlc']['high']};"
-                f"missing_low={h1_atr_details['missing_or_nonfinite_ohlc']['low']};"
-                f"missing_close={h1_atr_details['missing_or_nonfinite_ohlc']['close']};"
-                f"zero_range={h1_atr_details['zero_range_rows']}"
-            )
-            h1_atr_input_diagnostic_counts[signature] += 1
-
         for name, strategy_result in decision.get("strategy_votes", {}).items():
             direction = str(strategy_result.get("decision") or strategy_result.get("signal") or "HOLD").upper()
             strategy_vote_directions.setdefault(name, Counter())[direction] += 1
@@ -489,6 +515,7 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "selection_policy_counts": dict(selection_policy_counts),
         "h1_atr_input_diagnostic_counts": dict(h1_atr_input_diagnostic_counts),
         "h1_atr_status_counts": dict(h1_atr_status_counts),
+        "h1_atr_invalid_input_signature_counts": dict(h1_atr_invalid_input_signature_counts),
         "h1_atr_diagnostics_complete": sum(h1_atr_status_counts.values()) == total,
         "h1_stale_over_60m": h1_stale_over_60m,
         "h1_staleness_classification_counts": dict(h1_staleness_classification_counts),
