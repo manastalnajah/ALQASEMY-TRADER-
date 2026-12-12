@@ -92,3 +92,16 @@ def test_live_quote_route_persists_timestamped_spread_evidence():
     assert "PRIMARY KEY (account_id, symbol, quote_time)" in migration
     assert "ON CONFLICT (account_id,symbol,quote_time) DO NOTHING" in router
     assert "INTERVAL '5 minutes'" in router
+
+
+
+def test_ea_reports_complete_round_turn_commission_only_with_matching_entry_history():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    ea = (root / "ALQASEMY_TRADER_EA_v15.5.0.mq5").read_text()
+    history = (root / "app" / "services" / "performance_service.py").read_text()
+    assert '"commission_complete":%s' in ea
+    assert "entry_commission * (vol / entry_volume)" in ea
+    assert "entry_type == DEAL_ENTRY_OUT" in ea
+    assert "out_commission_complete = false" in ea
+    assert "ABS(SUM(COALESCE(commission, 0))) AS total_cost" in history
