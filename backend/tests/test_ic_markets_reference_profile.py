@@ -32,6 +32,14 @@ def test_ic_markets_public_contract_and_commission_are_consistent():
         contract["commission_per_lot_round_turn_usd"]
     ) == 7.0
     assert contract["triple_swap_day"] == 3
+    assert contract["margin_initial_rate"] == 0.002
+    assert contract["min_leverage_ratio"] == 1
+    assert contract["max_leverage_ratio"] == 500
+    assert contract["margin_call_level_pct"] == 100
+    assert contract["stop_out_level_pct"] == 50
+    assert contract["hedging_allowed"] is True
+    assert contract["scalping_allowed"] is True
+    assert contract["pending_orders_good_till_cancelled"] is True
 
 
 def test_each_major_pair_has_independent_complete_public_reference_fields():
@@ -48,6 +56,14 @@ def test_each_major_pair_has_independent_complete_public_reference_fields():
         assert spec["volume_max"] == 200.0
         assert spec["commission_per_lot_round_turn_account_currency"] == 7.0
         assert spec["swap_rollover3days"] == 3
+        assert spec["pip_size"] == 0.0001
+        assert spec["pip_value_per_standard_lot_account_currency"] == 10.0
+        assert spec["symbol_alias_verified"] is False
+        assert spec["swap_rate_unit"] is None
+        assert spec["swap_calculation_mode"] is None
+        assert spec["execution_mode"] is None
+        assert spec["filling_modes"] is None
+        assert spec["trade_mode"] is None
         assert spec["published_raw_spread_average_pips"] >= 0
         assert abs(
             spec["published_raw_spread_average_price"]
@@ -67,4 +83,10 @@ def test_reference_profile_cannot_enable_pnl_or_trading_without_account_evidence
     assert readiness["allow_demo_trading"] is False
     assert readiness["allow_live_trading"] is False
     assert len(readiness["blockers"]) >= 4
-    assert len(readiness["unblock_requirements"]) >= 4
+    assert len(readiness["unblock_requirements"]) >= 6
+    assert profile["account_specific_capture_required"]["account_server"] is None
+    assert profile["account_specific_capture_required"]["account_leverage"] is None
+    assert set(profile["mt5_symbol_capture_required"]) == {"EURUSD", "GBPUSD"}
+    for required in profile["mt5_symbol_capture_required"].values():
+        assert any("SYMBOL_SWAP_MODE" in item for item in required)
+        assert any("SYMBOL_TRADE_TICK_VALUE_LOSS" in item for item in required)
