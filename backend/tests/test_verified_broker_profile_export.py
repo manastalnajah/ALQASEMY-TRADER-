@@ -79,3 +79,15 @@ def test_profile_never_turns_unknown_swap_or_margin_into_verified_zero_cost():
     )
     assert profile["status"] == "BLOCKED"
     assert profile["run_policy"]["allow_quantitative_pnl_backtest"] is False
+
+
+
+def test_live_quote_route_persists_timestamped_spread_evidence():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    router = (root / "app" / "api" / "v1" / "mt5_router.py").read_text()
+    migration = (root / "migrations" / "022_broker_spread_evidence.sql").read_text()
+    assert "INSERT INTO broker_spread_samples" in router
+    assert ":spread_price" in router
+    assert "PRIMARY KEY (account_id, symbol, quote_time)" in migration
+    assert "ON CONFLICT (account_id,symbol,quote_time) DO NOTHING" in router
