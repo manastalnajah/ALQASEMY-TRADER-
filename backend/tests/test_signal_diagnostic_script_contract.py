@@ -97,3 +97,32 @@ def test_h1_atr_diagnostic_counters_include_valid_windows_and_separate_invalid_c
         "status=INVALID_OR_INCOMPLETE;invalid_rows=2;"
         "missing_high=1;missing_low=0;missing_close=1;zero_range=0"
     ] == 1
+
+
+def test_transition_candidate_diagnostics_explain_overlapping_gate_blockers():
+    from scripts.diagnose_signal_rejections import _transition_candidate_blockers
+
+    evidence = {
+        "trend_momentum_decay": 1.0,
+        "volatility_ratio": 1.2,
+        "efficiency_h1": 0.20,
+        "efficiency_m15": 0.30,
+        "trend_gap": 0.00010,
+    }
+    assert _transition_candidate_blockers(evidence) == (
+        "trend_momentum_decay",
+        "h1_efficiency_below_0_25",
+        "trend_gap_below_0_00020",
+    )
+
+
+def test_transition_feature_summary_reports_distribution_without_empty_quantiles():
+    from scripts.diagnose_signal_rejections import _summarize_transition_features
+
+    result = _summarize_transition_features({
+        "efficiency_h1": [0.1, 0.2, 0.3, float("nan")],
+        "trend_gap": [],
+    })
+    assert result["efficiency_h1"]["count"] == 3
+    assert result["efficiency_h1"]["median"] == 0.2
+    assert result["trend_gap"] == {"count": 0}

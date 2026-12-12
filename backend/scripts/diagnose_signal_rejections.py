@@ -145,6 +145,52 @@ def _record_h1_atr_diagnostic(status_counts: Counter, input_counts: Counter,
     input_counts[signature] += 1
 
 
+def _transition_candidate_blockers(evidence: dict) -> tuple[str, ...]:
+    """Explain why a TRANSITION snapshot is not admitted as an emerging trend."""
+    def number(key: str, default: float) -> float:
+        try:
+            value = float(evidence.get(key, default))
+            return value if np.isfinite(value) else default
+        except (TypeError, ValueError):
+            return default
+
+    blockers = []
+    if bool(number("trend_momentum_decay", 0.0)):
+        blockers.append("trend_momentum_decay")
+    if number("volatility_ratio", 1.0) >= 2.5:
+        blockers.append("volatility_ratio_at_or_above_2_5")
+    if number("efficiency_h1", 0.0) < 0.25:
+        blockers.append("h1_efficiency_below_0_25")
+    if number("efficiency_m15", 0.0) < 0.22:
+        blockers.append("m15_efficiency_below_0_22")
+    if number("trend_gap", 0.0) < 0.00020:
+        blockers.append("trend_gap_below_0_00020")
+    return tuple(blockers)
+
+
+def _summarize_transition_features(samples: dict[str, list[float]]) -> dict:
+    """Return robust distribution summaries without changing any trading gate."""
+    summary = {}
+    for name, values in samples.items():
+        array = np.asarray(values, dtype=float)
+        array = array[np.isfinite(array)]
+        if not len(array):
+            summary[name] = {"count": 0}
+            continue
+        quantiles = np.percentile(array, [10, 25, 50, 75, 90])
+        summary[name] = {
+            "count": int(len(array)),
+            "min": float(np.min(array)),
+            "p10": float(quantiles[0]),
+            "p25": float(quantiles[1]),
+            "median": float(quantiles[2]),
+            "p75": float(quantiles[3]),
+            "p90": float(quantiles[4]),
+            "max": float(np.max(array)),
+        }
+    return summary
+
+
 def _minutes_between(later, earlier) -> float | None:
     if pd.isna(later) or pd.isna(earlier):
         return None
@@ -304,6 +350,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
     candidate_generation_bars = 0
     regime_counts = Counter()
     regime_reason_counts = Counter()
+    transition_gate_blocker_counts = Counter()
+    transition_gate_eligible_count = 0
+    transition_feature_samples = {
+        "efficiency_h1": [], "efficiency_m15": [],
+        "trend_gap": [], "volatility_ratio": [],
+    }
     h1_atr_input_diagnostic_counts = Counter()
     h1_atr_status_counts = Counter()
     h1_atr_invalid_input_signature_counts = Counter()
@@ -417,6 +469,20 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         regime_counts[regime.get("name", "UNKNOWN")] += 1
         regime_reason = str(regime.get("reason") or "unspecified")
         regime_reason_counts[regime_reason] += 1
+        if regime.get("name") == "TRANSITION":
+            evidence = regime.get("evidence") or {}
+            for feature_name in transition_feature_samples:
+                try:
+                    feature_value = float(evidence.get(feature_name))
+                except (TypeError, ValueError):
+                    feature_value = float("nan")
+                if np.isfinite(feature_value):
+                    transition_feature_samples[feature_name].append(feature_value)
+            blockers = _transition_candidate_blockers(evidence)
+            if blockers:
+                transition_gate_blocker_counts.update(blockers)
+            else:
+                transition_gate_eligible_count += 1
         selection_policy = decision.get("selection_policy") or {}
         candidate_count = int(selection_policy.get("candidate_count", 0) or 0)
         eligible_candidate_count = int(selection_policy.get("eligible_candidate_count", 0) or 0)
@@ -532,6 +598,12 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "strategy_vote_reason_counts": {k: dict(v) for k, v in strategy_vote_reasons.items()},
         "regime_counts": dict(regime_counts),
         "regime_reason_counts": dict(regime_reason_counts),
+        "transition_feature_distributions": _summarize_transition_features(transition_feature_samples),
+        "transition_candidate_gate": {
+            "precondition_eligible_count": transition_gate_eligible_count,
+            "blocker_counts": dict(transition_gate_blocker_counts),
+            "note": "Blocker counts overlap; eligibility is a precondition diagnostic, not a strategy signal or trade.",
+        },
         "decision_stage_counts": dict(decision_stage_counts),
         "decision_rejection_counts": dict(decision_rejection_counts),
         "invalid_atr_after_signal_gate": atr_invalid,
