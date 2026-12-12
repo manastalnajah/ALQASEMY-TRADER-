@@ -49,9 +49,10 @@ def test_each_major_pair_has_independent_complete_public_reference_fields():
         assert spec["commission_per_lot_round_turn_account_currency"] == 7.0
         assert spec["swap_rollover3days"] == 3
         assert spec["published_raw_spread_average_pips"] >= 0
-        assert spec["published_raw_spread_average_price"] == (
-            spec["published_raw_spread_average_pips"] * 0.0001
-        )
+        assert abs(
+            spec["published_raw_spread_average_price"]
+            - spec["published_raw_spread_average_pips"] * 0.0001
+        ) < 1e-12
         # Unknowns must remain unknown, never be silently converted to zero.
         assert spec["slippage_price_per_side"] is None
         assert spec["swap_long"] is None
