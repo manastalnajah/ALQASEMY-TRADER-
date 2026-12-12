@@ -31,15 +31,16 @@ psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
     (table_name='trade_history' AND column_name='commission_complete')
     OR (table_name='candles' AND column_name='source_timezone')\n    OR (table_name='broker_spread_samples' AND column_name='spread_price')
   )
-" | grep -qx 2
+" | grep -qx 3
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
   SELECT COUNT(*) FROM pg_indexes
   WHERE schemaname='public' AND indexname IN (
     'ix_account_symbol_valuation_cost_readiness',
     'ix_trade_history_complete_commission',
-    'ix_candles_source_timezone'
+    'ix_candles_source_timezone',
+    'ix_broker_spread_samples_window'
   )
-" | grep -qx 3
+" | grep -qx 4
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
   SELECT COUNT(*) FROM pg_constraint
   WHERE conname IN (
