@@ -19,7 +19,9 @@ normalized, account-scoped snapshot and returns a sanitized read model.
 4. Each symbol snapshot is stored under broker + server + exact symbol;
    account-currency tick valuations and cost evidence are stored under
    account UUID + exact symbol. Timestamped BID/ASK observations are also
-   stored in broker_spread_samples for account-specific spread statistics.
+   stored in broker_spread_samples for account-specific spread statistics. The
+   backend stores at most one sample per symbol/account every five minutes to
+   bound database growth while preserving a multi-day sample window.
 5. Completed trade history calibrates round-turn commission; it is marked
    known only after at least three complete position histories.
 6. Flutter reads `GET /api/v1/mt5/connection/profile?broker=...&server=...&account_number=...`
