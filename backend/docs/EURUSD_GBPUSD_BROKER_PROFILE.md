@@ -99,3 +99,48 @@ must not be loaded into `symbol_specs` or `account_symbol_valuations`, and
 must never be used for historical PnL, broker readiness, Demo, or live trading.
 The EURUSD/GBPUSD `.pending.json` profiles remain blocked until exact-account
 MT5 evidence is supplied.
+
+
+## Selected real-broker reference: IC Markets Global Raw Spread (MT5, USD)
+
+A public broker reference profile has now been added:
+
+`backend/config/historical_broker_profile_icmarkets_global_raw_usd.reference.json`
+
+This is a real-broker public-reference configuration, not the synthetic test fixture
+and not a claim that a customer account has been connected. It records the published
+general FX contract size (100,000), volume bounds (0.01 to 200 lots, 0.01 step),
+zero published stops/freeze levels, the Raw Spread USD MetaTrader commission
+($3.50 per lot per side / $7 round turn), and the published indicative average
+Raw spreads for EURUSD and GBPUSD. The two symbols have separate entries.
+
+The profile deliberately distinguishes:
+- published broker facts (commission, general contract limits, indicative spreads);
+- mathematically derived reference values (5-digit FX point/tick and USD 1 tick
+  value per standard lot for USD-quoted EURUSD/GBPUSD, which still require MT5 confirmation);
+- unknown account-specific values (exact server, live tick valuation, current long/short
+  swaps, swap mode and execution slippage).
+
+IC Markets states that spreads are variable and that the most accurate specifications
+are those shown in the customer's trading platform. Current swap rates are likewise
+shown in MT4/MT5 Symbol Specification; Wednesday is the triple rollover for FX.
+Therefore unknown values remain null rather than being invented or treated as zero.
+
+The profile is intentionally **not enabled for quantitative PnL backtests, Demo
+orders or live orders**. This is not a refusal to use a real broker: it is the
+account-onboarding boundary. The next integration step is to capture the exact
+IC Markets Global MT5 demo account's company/server/currency and per-symbol
+`SymbolInfo*` values, then synchronize them through
+`POST /api/v1/mt5/specs/sync` into account-scoped `symbol_specs` and
+`account_symbol_valuations`. A disclosed spread/slippage model must also be
+derived from observations or explicit stress assumptions before PnL reporting.
+
+The profile is guarded by
+`backend/tests/test_ic_markets_reference_profile.py`, which verifies the
+published contract/commission arithmetic, per-symbol values, unknown-field
+handling and the disabled readiness flags. These tests validate the configuration
+contract; they do not prove broker account connectivity or strategy profitability.
+
+The existing `MetaQuotes-Demo` pending files remain separate and are not silently
+relabelled as IC Markets. Do not mix MetaQuotes-Demo and IC Markets market or
+execution assumptions in one report.
