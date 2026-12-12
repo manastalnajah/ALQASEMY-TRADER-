@@ -91,3 +91,4 @@ def test_live_quote_route_persists_timestamped_spread_evidence():
     assert ":spread_price" in router
     assert "PRIMARY KEY (account_id, symbol, quote_time)" in migration
     assert "ON CONFLICT (account_id,symbol,quote_time) DO NOTHING" in router
+    assert "INTERVAL '5 minutes'" in router
