@@ -85,3 +85,17 @@ contract/cost fields are deliberately blocked and are not zero-cost assumptions.
 Populate them only from the exact target MT5 account/server Symbol Specification,
 EA `SymbolInfo*` output, and verified commission/slippage/swap evidence.
 Dukascopy candle prices do not establish MetaQuotes-Demo execution costs.
+
+## Synthetic defaults for automated tests only
+
+A deterministic, explicitly synthetic fixture is maintained at
+`backend/tests/fixtures/synthetic_broker_profile.test-only.json`. It contains
+illustrative EURUSD and GBPUSD contract/cost values so unit tests can exercise
+contract validation and risk sizing without requiring a live MT5 terminal.
+Its metadata sets `test_only=true`, `quantitative_pnl_backtest_enabled=false`,
+and `live_trading_enabled=false`. The fixture is consumed only by
+`backend/tests/test_synthetic_broker_profile.py`; it is not a runtime default,
+must not be loaded into `symbol_specs` or `account_symbol_valuations`, and
+must never be used for historical PnL, broker readiness, Demo, or live trading.
+The EURUSD/GBPUSD `.pending.json` profiles remain blocked until exact-account
+MT5 evidence is supplied.
