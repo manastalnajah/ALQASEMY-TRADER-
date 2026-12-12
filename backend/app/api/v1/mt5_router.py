@@ -979,6 +979,20 @@ async def sync_market_quotes(
             """),{"bk":bk,"sk":sk,"n":quote.account_number,"ea":quote.ea_id})).mappings().first()
             if not account: raise HTTPException(409,"Quote account identity is unknown")
             feed_key=build_feed_key("mt5",bk,sk)
+            # Keep an account-scoped, timestamped spread sample for broker-cost
+            # evidence. The latest-quote cache below remains the live decision source.
+            await db.execute(text("""
+                INSERT INTO broker_spread_samples (
+                    account_id,symbol,bid,ask,spread_price,quote_time,received_at
+                ) VALUES (
+                    :account_id,:symbol,:bid,:ask,:spread_price,:quote_time,NOW()
+                )
+                ON CONFLICT (account_id,symbol,quote_time) DO NOTHING
+            """), {
+                "account_id":account["id"],"symbol":quote.symbol,
+                "bid":quote.bid,"ask":quote.ask,
+                "spread_price":quote.ask-quote.bid,"quote_time":quote.quote_time,
+            })
             await db.execute(text("""
                 INSERT INTO market_quotes (
                     account_id,account_number,ea_id,broker_key,server_key,feed_key,
