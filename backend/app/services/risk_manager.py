@@ -153,7 +153,13 @@ def calculate_position_size(equity: float, risk_pct: float, entry: float, stop: 
             or equity <= 0 or risk_pct <= 0 or entry <= 0 or stop <= 0 or not spec):
         return 0.0
     if isinstance(spec, ContractSpec):
+        # This helper is also called outside validate_and_size by tests and
+        # research paths. Never calculate a supposedly strict live lot from an
+        # unverified/unknown commission profile.
+        if not spec.commission_known:
+            return 0.0
         try:
+            spec.validate()
             return spec.size_for_risk(equity, risk_pct, abs(entry-stop))
         except (TypeError, ValueError, OverflowError):
             return 0.0
