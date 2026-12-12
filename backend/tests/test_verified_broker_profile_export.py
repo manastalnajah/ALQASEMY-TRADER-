@@ -20,7 +20,7 @@ def _contract():
         "profit_currency": "USD", "margin_currency": "USD",
         "calculation_mode": "FOREX", "commission_per_lot": 7.0,
         "commission_known": True, "commission_source": "MT5_DEAL_HISTORY_ROUND_TURN",
-        "commission_sample_positions": 12, "swap_long": -3.0, "swap_short": 1.0,
+        "commission_basis": "ROUND_TURN_PER_LOT", "commission_sample_positions": 12, "swap_long": -3.0, "swap_short": 1.0,
         "swap_mode": 0, "swap_rollover3days": 3, "server_timezone": "Etc/UTC",
         "margin_per_lot": 1200.0, "margin_known": True,
     }
@@ -105,3 +105,16 @@ def test_ea_reports_complete_round_turn_commission_only_with_matching_entry_hist
     assert "entry_type == DEAL_ENTRY_OUT" in ea
     assert "out_commission_complete = false" in ea
     assert "ABS(SUM(COALESCE(commission, 0))) AS total_cost" in history
+
+
+
+def test_profile_rejects_commission_marked_known_without_deal_history_provenance():
+    contract = _contract()
+    contract["commission_source"] = "MANUAL_OR_UNVERIFIED"
+    profile = build_profile(
+        _account(), "EURUSD", contract, _spread(), _slippage(),
+        min_spread_samples=1000, min_slippage_samples=10,
+        min_commission_positions=3,
+    )
+    assert profile["status"] == "BLOCKED"
+    assert profile["run_policy"]["allow_quantitative_pnl_backtest"] is False
