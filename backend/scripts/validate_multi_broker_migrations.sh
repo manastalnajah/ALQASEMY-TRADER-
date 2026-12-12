@@ -29,7 +29,8 @@ psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
   SELECT COUNT(*) FROM information_schema.columns
   WHERE table_schema='public' AND (
     (table_name='trade_history' AND column_name='commission_complete')
-    OR (table_name='candles' AND column_name='source_timezone')\n    OR (table_name='broker_spread_samples' AND column_name='spread_price')
+    OR (table_name='candles' AND column_name='source_timezone')
+    OR (table_name='broker_spread_samples' AND column_name='spread_price')
   )
 " | grep -qx 3
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
