@@ -235,7 +235,7 @@ async def export(args) -> int:
                 }
         if not failures and len(backtest_costs) == len(args.symbols):
             cost_file = output / f"historical_backtest_costs_{broker_key}_{server_key}_{args.account_number}.json"
-            cost_file.write_text(json.dumps(backtest_costs,ensure_ascii=False,indent=2)+"\\n",encoding="utf-8")
+            cost_file.write_text(json.dumps(backtest_costs,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
             print(f"Backtest costs: {cost_file}")
         else:
             print("No backtest cost file emitted: at least one requested symbol is still BLOCKED.")
