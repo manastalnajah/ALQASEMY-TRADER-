@@ -12,7 +12,7 @@ done
 # Validate the latest broker-financing, commission-evidence and candle-timezone
 # migrations as well; these must run against the real pre-existing trade_history
 # and candles shapes, not merely pass Python-level tests.
-for migration in 019_broker_financing_margin_contract.sql 020_mt5_round_turn_commission_evidence.sql 021_candle_source_timezone.sql; do
+for migration in 019_broker_financing_margin_contract.sql 020_mt5_round_turn_commission_evidence.sql 021_candle_source_timezone.sql 022_broker_spread_evidence.sql; do
   psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -f "$ROOT/migrations/$migration"
 done
 
@@ -29,7 +29,7 @@ psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
   SELECT COUNT(*) FROM information_schema.columns
   WHERE table_schema='public' AND (
     (table_name='trade_history' AND column_name='commission_complete')
-    OR (table_name='candles' AND column_name='source_timezone')
+    OR (table_name='candles' AND column_name='source_timezone')\n    OR (table_name='broker_spread_samples' AND column_name='spread_price')
   )
 " | grep -qx 2
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
@@ -49,7 +49,7 @@ psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "
 " | grep -qx 4
 
 # Re-apply only the additive migrations to prove safe idempotent reruns.
-for migration in 019_broker_financing_margin_contract.sql 020_mt5_round_turn_commission_evidence.sql 021_candle_source_timezone.sql; do
+for migration in 019_broker_financing_margin_contract.sql 020_mt5_round_turn_commission_evidence.sql 021_candle_source_timezone.sql 022_broker_spread_evidence.sql; do
   psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -f "$ROOT/migrations/$migration"
 done
 psql -v ON_ERROR_STOP=1 -d alqasemy_migration_contract -Atc "SELECT COUNT(DISTINCT account_id) FROM market_quotes" | grep -qx 2
