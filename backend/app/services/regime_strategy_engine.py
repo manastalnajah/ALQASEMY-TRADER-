@@ -532,20 +532,257 @@ class TrendFollowingStrategy:
         )
 
 
-# Mean-reversion, opening-range, previous-session-fade and liquidity-sweep
-# implementations were removed from this production engine. Phase 2 may add
-# one new strategy as a separately reviewed implementation.
+
+
+class BreakoutStrategy:
+    """Volatility-compression breakout with closed-bar acceptance and retest protection."""
+    spec = StrategySpec(
+        "breakout", "1.0.0", "breakout",
+        frozenset({Regime.TRENDING, Regime.TRANSITION}),
+        ("H1", "M15", "M5"),
+        frozenset({"long", "short", "compression", "range_break", "atr_protection"}),
+    )
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime not in self.spec.supported_regimes or regime.confidence < 0.45:
+            return None
+        closes, highs, lows = (_series(m5, k) for k in ("close", "high", "low"))
+        atr = _atr(m5)
+        if len(closes) < 35 or None in (atr,) or atr <= 0 or not _spread_is_acceptable(market):
+            return None
+        # The breakout threshold is built only from bars preceding the trigger.
+        window = m5[-22:-2]
+        wh = [_finite(c.get("high")) for c in window]
+        wl = [_finite(c.get("low")) for c in window]
+        if not window or any(v is None for v in wh + wl):
+            return None
+        ceiling, floor = max(wh), min(wl)
+        width = ceiling - floor
+        if not (1.4 * atr <= width <= 6.0 * atr):
+            return None
+        last = m5[-1]
+        o, h, l, c = (_finite(last.get(k)) for k in ("open", "high", "low", "close"))
+        if None in (o, h, l, c) or h <= l:
+            return None
+        body = abs(c-o)/(h-l)
+        close_pos = (c-l)/(h-l)
+        pad = max(0.04*atr, 2*(_finite(market.get("point")) or 0.0))
+        side = None
+        if c > ceiling + pad and c > o and body >= 0.48 and close_pos >= 0.68:
+            side = Direction.BUY
+            entry = _finite(market.get("ask")) or c
+            stop = min(ceiling - 0.18*atr, l - 0.08*atr)
+            risk = entry-stop
+            target = entry + 2.0*risk
+        elif c < floor-pad and c < o and body >= 0.48 and close_pos <= 0.32:
+            side = Direction.SELL
+            entry = _finite(market.get("bid")) or c
+            stop = max(floor + 0.18*atr, h + 0.08*atr)
+            risk = stop-entry
+            target = entry - 2.0*risk
+        else:
+            return None
+        if risk <= 0 or risk > 2.5*atr:
+            return None
+        return StrategySignal(
+            self.spec.strategy_id, self.spec.version, identity, side,
+            min(0.84, 0.66 + 0.08*body + 0.04*regime.confidence),
+            "M5 volatility compression followed by a closed-candle range acceptance breakout",
+            regime.regime, entry, stop, target, side.value,
+            {"atr_m5": atr, "range_high": ceiling, "range_low": floor,
+             "range_width_atr": width/atr, "trigger_body_ratio": body,
+             "close_location": close_pos, "planned_reward_risk": 2.0,
+             "entry_trigger": "closed_bar_range_break"},
+        )
+
+
+class PullbackContinuationStrategy:
+    """Trend continuation after a measured retracement and renewed impulse."""
+    spec = StrategySpec(
+        "pullback_continuation", "1.0.0", "pullback_continuation",
+        frozenset({Regime.TRENDING}), ("H1", "M15", "M5"),
+        frozenset({"long", "short", "trend_alignment", "pullback_reclaim", "atr_protection"}),
+    )
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime is not Regime.TRENDING or regime.confidence < 0.52:
+            return None
+        hc, mc, c5 = (_series(x, "close") for x in (h1, m15, m5))
+        atr = _atr(m5)
+        hfast, hslow = _ema(hc, 20), _ema(hc, 50)
+        mfast, mslow = _ema(mc, 20), _ema(mc, 50)
+        fast5 = _ema(c5, 20)
+        if min(len(hc),len(mc),len(c5)) < 55 or None in (atr,hfast,hslow,mfast,mslow,fast5) or atr <= 0:
+            return None
+        if not _spread_is_acceptable(market):
+            return None
+        recent=m5[-9:-2]
+        if len(recent)<5:
+            return None
+        last,prev=m5[-1],m5[-2]
+        o,h,l,c=(_finite(last.get(k)) for k in ("open","high","low","close"))
+        ph,pl=(_finite(prev.get(k)) for k in ("high","low"))
+        if None in (o,h,l,c,ph,pl) or h<=l:
+            return None
+        long_bias=hfast>hslow and mfast>mslow
+        short_bias=hfast<hslow and mfast<mslow
+        lows_r=[_finite(x.get("low")) for x in recent]
+        highs_r=[_finite(x.get("high")) for x in recent]
+        if any(x is None for x in lows_r+highs_r):
+            return None
+        touch_long=min(lows_r)<=fast5+0.18*atr and min(lows_r)>=fast5-1.15*atr
+        touch_short=max(highs_r)>=fast5-0.18*atr and max(highs_r)<=fast5+1.15*atr
+        body=abs(c-o)/(h-l)
+        if long_bias and touch_long and c>o and c>ph+0.02*atr and c>fast5 and body>=0.34:
+            side=Direction.BUY; entry=_finite(market.get("ask")) or c
+            stop=min(min(lows_r)-0.10*atr,entry-0.85*atr); risk=entry-stop
+            target=entry+2.0*risk
+        elif short_bias and touch_short and c<o and c<pl-0.02*atr and c<fast5 and body>=0.34:
+            side=Direction.SELL; entry=_finite(market.get("bid")) or c
+            stop=max(max(highs_r)+0.10*atr,entry+0.85*atr); risk=stop-entry
+            target=entry-2.0*risk
+        else:
+            return None
+        if risk<=0 or risk>2.4*atr:
+            return None
+        return StrategySignal(
+            self.spec.strategy_id,self.spec.version,identity,side,
+            min(0.85,0.67+0.08*regime.confidence+0.05*body),
+            "H1/M15 directional alignment with M5 retracement and renewed impulse",
+            regime.regime,entry,stop,target,side.value,
+            {"atr_m5":atr,"h1_ema20":hfast,"h1_ema50":hslow,
+             "m15_ema20":mfast,"m15_ema50":mslow,"m5_ema20":fast5,
+             "pullback_low":min(lows_r),"pullback_high":max(highs_r),
+             "trigger_body_ratio":body,"planned_reward_risk":2.0,
+             "entry_trigger":"pullback_reclaim_and_prior_bar_break"},
+        )
+
+
+class RangeTradingStrategy:
+    """Mean-reversion only at statistically quiet, well-defined range boundaries."""
+    spec = StrategySpec(
+        "range_trading", "1.0.0", "range",
+        frozenset({Regime.RANGING}), ("H1", "M15", "M5"),
+        frozenset({"long", "short", "range_boundary", "rejection_candle", "mean_reversion"}),
+    )
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime is not Regime.RANGING or regime.confidence < 0.55:
+            return None
+        closes, highs, lows=(_series(m5,k) for k in ("close","high","low"))
+        atr=_atr(m5)
+        if len(closes)<35 or atr is None or atr<=0 or not _spread_is_acceptable(market):
+            return None
+        prior=m5[-25:-1]
+        ph=[_finite(x.get("high")) for x in prior]
+        pl=[_finite(x.get("low")) for x in prior]
+        if any(x is None for x in ph+pl):
+            return None
+        ceiling,floor=max(ph),min(pl)
+        width=ceiling-floor
+        if not 2.0*atr<=width<=7.0*atr:
+            return None
+        last=m5[-1]
+        o,h,l,c=(_finite(last.get(k)) for k in ("open","high","low","close"))
+        if None in (o,h,l,c) or h<=l:
+            return None
+        body=abs(c-o)/(h-l)
+        close_pos=(c-l)/(h-l)
+        # Require a sweep/rejection and a close back inside the range.
+        if l<floor+0.12*width and c>floor+0.12*width and c>o and close_pos>=0.58:
+            side=Direction.BUY; entry=_finite(market.get("ask")) or c
+            stop=min(l-0.12*atr,floor-0.08*atr)
+            target=floor+0.52*width
+            risk=entry-stop; reward=target-entry
+        elif h>ceiling-0.12*width and c<ceiling-0.12*width and c<o and close_pos<=0.42:
+            side=Direction.SELL; entry=_finite(market.get("bid")) or c
+            stop=max(h+0.12*atr,ceiling+0.08*atr)
+            target=ceiling-0.52*width
+            risk=stop-entry; reward=entry-target
+        else:
+            return None
+        if risk<=0 or reward/risk<1.5 or risk>1.8*atr:
+            return None
+        return StrategySignal(
+            self.spec.strategy_id,self.spec.version,identity,side,
+            min(0.82,0.65+0.10*regime.confidence+0.05*(1-body)),
+            "Quiet range boundary sweep rejected back inside; target is range interior",
+            regime.regime,entry,stop,target,side.value,
+            {"atr_m5":atr,"range_high":ceiling,"range_low":floor,
+             "range_width_atr":width/atr,"trigger_body_ratio":body,
+             "planned_reward_risk":reward/risk,"entry_trigger":"boundary_sweep_rejection"},
+        )
+
+
+class ReversalStrategy:
+    """Confirmed failed-auction reversal; never trades an unconfirmed extreme."""
+    spec = StrategySpec(
+        "reversal", "1.0.0", "reversal",
+        frozenset({Regime.TRANSITION}), ("H1", "M15", "M5"),
+        frozenset({"long", "short", "liquidity_sweep", "failed_breakout", "reversal_confirmation"}),
+    )
+
+    def evaluate(self, identity, regime, market, h1, m15, m5):
+        if regime.regime is not Regime.TRANSITION or regime.confidence < 0.38:
+            return None
+        closes,highs,lows=(_series(m5,k) for k in ("close","high","low"))
+        atr=_atr(m5)
+        if len(closes)<35 or atr is None or atr<=0 or not _spread_is_acceptable(market):
+            return None
+        prior=m5[-22:-2]
+        ph=[_finite(x.get("high")) for x in prior]
+        pl=[_finite(x.get("low")) for x in prior]
+        if any(x is None for x in ph+pl):
+            return None
+        swing_high,swing_low=max(ph),min(pl)
+        last=m5[-1]
+        o,h,l,c=(_finite(last.get(k)) for k in ("open","high","low","close"))
+        if None in (o,h,l,c) or h<=l:
+            return None
+        candle_range=h-l
+        lower_wick=min(o,c)-l
+        upper_wick=h-max(o,c)
+        body=abs(c-o)/candle_range
+        close_pos=(c-l)/candle_range
+        # Price must pierce the prior extreme by a meaningful amount, then close
+        # back through it with directional candle confirmation.
+        if l<swing_low-0.08*atr and c>swing_low and c>o and lower_wick/candle_range>=0.30 and close_pos>=0.62:
+            side=Direction.BUY; entry=_finite(market.get("ask")) or c
+            stop=l-0.12*atr; risk=entry-stop; target=entry+1.8*risk
+        elif h>swing_high+0.08*atr and c<swing_high and c<o and upper_wick/candle_range>=0.30 and close_pos<=0.38:
+            side=Direction.SELL; entry=_finite(market.get("bid")) or c
+            stop=h+0.12*atr; risk=stop-entry; target=entry-1.8*risk
+        else:
+            return None
+        if risk<=0 or risk>2.0*atr:
+            return None
+        return StrategySignal(
+            self.spec.strategy_id,self.spec.version,identity,side,
+            min(0.80,0.62+0.12*regime.confidence+0.08*max(0.0,0.5-body)),
+            "Failed auction beyond a recent swing followed by a confirmed close back through the level",
+            regime.regime,entry,stop,target,side.value,
+            {"atr_m5":atr,"swept_level":swing_low if side is Direction.BUY else swing_high,
+             "sweep_depth_atr":((swing_low-l)/atr if side is Direction.BUY else (h-swing_high)/atr),
+             "lower_wick_ratio":lower_wick/candle_range,
+             "upper_wick_ratio":upper_wick/candle_range,
+             "trigger_body_ratio":body,"planned_reward_risk":1.8,
+             "entry_trigger":"sweep_and_close_back_inside"},
+        )
+
 
 class StrategyRegistry:
     """Canonical IDs prevent aliases from duplicating a strategy vote."""
 
     def __init__(self):
-        # Phase 1 intentionally exposes one production alpha only.
-        # Additional playbooks must be reintroduced individually after independent
-        # out-of-sample and portfolio validation.
-        self._strategies = {
-            TrendFollowingStrategy.spec.strategy_id: TrendFollowingStrategy(),
-        }
+        # Each playbook owns one market condition and is independently evaluated.
+        strategies = (
+            TrendFollowingStrategy(),
+            BreakoutStrategy(),
+            PullbackContinuationStrategy(),
+            RangeTradingStrategy(),
+            ReversalStrategy(),
+        )
+        self._strategies = {strategy.spec.strategy_id: strategy for strategy in strategies}
 
     def specs(self) -> tuple[StrategySpec, ...]:
         return tuple(strategy.spec for strategy in self._strategies.values())
@@ -564,7 +801,7 @@ class StrategySelector:
     """Selects a family from one feed-specific regime; never mixes families."""
 
     def select(self, assessment: RegimeAssessment, registry: StrategyRegistry) -> tuple[Any, ...]:
-        if assessment.regime in {Regime.HIGH_VOLATILITY, Regime.TRANSITION, Regime.UNKNOWN}:
+        if assessment.regime in {Regime.HIGH_VOLATILITY, Regime.UNKNOWN}:
             return ()
         return registry.for_regime(assessment.regime)
 
