@@ -165,6 +165,7 @@ async def export(args) -> int:
             raise SystemExit("Exact broker/server/account not found; synchronize the MT5 account first.")
 
         failures = 0
+        backtest_costs = {}
         since = datetime.now(timezone.utc) - timedelta(days=args.lookback_days)
         for symbol in args.symbols:
             contract = (await db.execute(text("""
@@ -225,6 +226,19 @@ async def export(args) -> int:
             if profile["status"] != "VERIFIED":
                 failures += 1
                 print("  missing: " + ", ".join(profile["run_policy"]["missing_or_unverified_fields"]))
+            else:
+                costs = profile["execution_costs"]
+                backtest_costs[symbol] = {
+                    "spread_price": costs["spread_price"],
+                    "slippage_price": costs["slippage_price_per_side"],
+                    "commission_per_lot_round_turn": costs["commission_per_lot_round_turn_account_currency"],
+                }
+        if not failures and len(backtest_costs) == len(args.symbols):
+            cost_file = output / f"historical_backtest_costs_{broker_key}_{server_key}_{args.account_number}.json"
+            cost_file.write_text(json.dumps(backtest_costs,ensure_ascii=False,indent=2)+"\\n",encoding="utf-8")
+            print(f"Backtest costs: {cost_file}")
+        else:
+            print("No backtest cost file emitted: at least one requested symbol is still BLOCKED.")
         return 1 if failures else 0
 
 
