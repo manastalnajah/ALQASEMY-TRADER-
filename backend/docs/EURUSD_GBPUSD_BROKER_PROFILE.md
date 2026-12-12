@@ -144,3 +144,46 @@ contract; they do not prove broker account connectivity or strategy profitabilit
 The existing `MetaQuotes-Demo` pending files remain separate and are not silently
 relabelled as IC Markets. Do not mix MetaQuotes-Demo and IC Markets market or
 execution assumptions in one report.
+
+
+## IC Markets Global profile v2 — public contract expansion (2026-12-13)
+
+The public reference file has been expanded to include the general FX terms published
+in the IC Markets Global product specification sheet, while preserving the
+account-onboarding gate:
+
+- Initial margin reference: 0.2%; published general leverage range 1:1–1:500.
+- Published margin-call / stop-out levels: 100% / 50%.
+- Hedging and scalping are stated as allowed; pending orders are GTC.
+- Published FX hours: Monday 00:01 to Friday 23:57 server time, with a
+  23:59–00:01 daily break; chart/server time is GMT+2 or GMT+3 during DST.
+- EURUSD and GBPUSD published Raw Spread typical averages: 0.01 and 0.04 pips.
+  These convert to 0.000001 and 0.000004 price units respectively for 5-digit
+  pricing. They remain indicative averages, not a historical spread series.
+- Pip size (0.0001) and USD pip value ($10 per standard lot) are mathematical
+  derivations for USD-quoted 100,000-unit contracts, not terminal-verified facts.
+
+The following are still intentionally null because they are dynamic, account-specific,
+symbol-specific or not guaranteed by the broker: exact MT5 server, account leverage
+and margin mode, symbol aliases, tick-value fields, volume limit, trade/execution/
+filling/order modes, current long/short swaps and swap mode, margin per symbol,
+and slippage. Wednesday is the published triple-rollover convention for FX, but
+it does not supply the current swap rates.
+
+The profile now carries a per-account capture checklist for both symbols, including
+tick value for profit/loss, contract and volume constraints, stops/freeze levels,
+trade/execution/filling/order modes, calculation/margin properties, swap fields,
+sessions and live BID/ASK. These must be captured from the exact IC Markets Global
+MT5 demo terminal and synchronized through `POST /api/v1/mt5/specs/sync`.
+
+**Readiness remains closed:** public reference values do not authorize quantitative
+PnL backtests, Demo orders or live orders. The simulator's financing limitation
+must also be resolved or the report scope must explicitly exclude overnight
+positions and financing. Never copy this public reference file directly into
+production account tables.
+
+Primary official evidence:
+- IC Markets Global [Forex Product Specification Sheet](https://cdn.icmarkets.com/uploads/FSA/Forex-Product-Specificiation-Sheet.pdf)
+- [Raw Spread typical spreads and MetaTrader commission](https://www.icmarkets-global.com/en/trading-pricing/spreads)
+- [Forex swap policy and MT5 specification instructions](https://www.icmarkets-global.com/en/trading-pricing/swap-rates)
+- [Raw Trading Ltd legal entity and regulation](https://www.icmarkets-global.com/en/company/legal-documents)
