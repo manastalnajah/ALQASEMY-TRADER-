@@ -18,10 +18,20 @@ normalized, account-scoped snapshot and returns a sanitized read model.
    the same per-symbol specification objects.
 4. Each symbol snapshot is stored under broker + server + exact symbol;
    account-currency tick valuations and cost evidence are stored under
-   account UUID + exact symbol.
-5. Flutter reads `GET /api/v1/mt5/connection/profile?broker=...&server=...&account_number=...`
+   account UUID + exact symbol. Timestamped BID/ASK observations are also
+   stored in broker_spread_samples for account-specific spread statistics.
+5. Completed trade history calibrates round-turn commission; it is marked
+   known only after at least three complete position histories.
+6. Flutter reads `GET /api/v1/mt5/connection/profile?broker=...&server=...&account_number=...`
    to display account details, discovered symbols, specification timestamps,
    cost evidence, readiness and explicit blockers.
+7. After sufficient live observations and executed fills exist, run from backend:
+   `python scripts/export_verified_broker_profiles.py --broker <broker_key>
+   --server <server_key> --account-number <login> --symbols EURUSD,GBPUSD`.
+   The exporter requires at least 1,000 spread samples, 10 matched BUY/SELL
+   fills for adverse-slippage p95, and 3 complete commission position histories.
+   It writes the exact profile files consumed by the unified audit. Missing
+   evidence leaves each symbol BLOCKED; it never inserts generic or zero costs.
 
 ## Readiness semantics
 
@@ -46,4 +56,10 @@ adapter can expose the same read model without changing the broker contract.
 - A successful synchronization is not proof of profitability or MT5 execution.
 - Server timezone, swap mode and rollover weekday remain explicit metadata for
   historical cost modeling; unknown values remain unknown.
+- Spread samples are live quote observations, not a historical spread series.
+- Slippage is an observed adverse deviation between the backend command entry
+  and EA-reported fill; manual/unmatched trades are excluded and this proxy must
+  be reviewed against MT5 deal execution data before research use.
+- The exporter does not connect to MT5; it can only use evidence already synced
+  by the EA into the exact broker/server/account scope.
 - The profile endpoint is a status/read model, not a command to enable trading.
