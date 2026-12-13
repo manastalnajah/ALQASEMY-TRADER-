@@ -36,7 +36,7 @@ def test_signal_replay_csv_schema_matches_decision_audit_event():
     writer = csv.DictWriter(buffer, fieldnames=sorted(event_fields))
     writer.writeheader()
     writer.writerow({key: "" for key in event_fields})
-    assert buffer.getvalue().count("\\n") == 2
+    assert buffer.getvalue().count("\n") == 2
 
 
 def test_signal_replay_no_longer_uses_stale_csv_columns():
