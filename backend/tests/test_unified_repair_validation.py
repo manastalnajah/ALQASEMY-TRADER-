@@ -331,6 +331,79 @@ def test_unified_audit_rejects_verified_profile_from_different_mt5_account(tmp_p
     assert "ACCOUNT_IDENTITY_MISMATCH" in gate["detail"]
 
 
+
+def test_broker_readiness_uses_ic_markets_reference_only_as_context(tmp_path, monkeypatch):
+    import json
+    from scripts import run_unified_repair_validation as validation
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    monkeypatch.setattr(validation, "BACKEND_ROOT", tmp_path)
+    reference = {
+        "_meta": {
+            "profile_kind": "real_broker_public_reference",
+            "not_a_verified_customer_account": True,
+        },
+        "broker": {"broker_key": "ic-markets-global"},
+        "readiness": {"allow_quantitative_pnl_backtest": False},
+    }
+    reference_path = config_dir / "historical_broker_profile_icmarkets_global_raw_usd.reference.json"
+    reference_path.write_text(json.dumps(reference), encoding="utf-8")
+    pending = {
+        "status": "BLOCKED_PENDING_MT5_SYMBOL_SPECIFICATION",
+        "broker": "ic-markets-global",
+        "server": "ICMarketsSC-Demo",
+        "account_number": 12345678,
+        "contract": {},
+        "execution_costs": {},
+        "run_policy": {"allow_quantitative_pnl_backtest": False},
+    }
+    for symbol in ("eurusd", "gbpusd"):
+        (config_dir / f"historical_broker_profile_{symbol}.pending.json").write_text(
+            json.dumps(pending), encoding="utf-8"
+        )
+
+    result = validation._broker_profile_readiness(
+        profile_dir=config_dir, broker="ic-markets-global",
+        server="ICMarketsSC-Demo", account_number="12345678",
+        reference_profile=reference_path,
+    )
+    assert result["public_reference"]["status"] == "PASS"
+    assert result["public_reference"]["account_evidence"] is False
+    assert result["status"] == "BLOCKED"
+    assert result["symbols"]["EURUSD"]["status"] == "BLOCKED"
+
+
+def test_broker_readiness_blocks_missing_exact_account_selection(tmp_path):
+    import json
+    from scripts.run_unified_repair_validation import _broker_profile_readiness
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    reference = {
+        "_meta": {
+            "profile_kind": "real_broker_public_reference",
+            "not_a_verified_customer_account": True,
+        },
+        "broker": {"broker_key": "ic-markets-global"},
+        "readiness": {"allow_quantitative_pnl_backtest": False},
+    }
+    reference_path = config_dir / "reference.json"
+    reference_path.write_text(json.dumps(reference), encoding="utf-8")
+    for symbol in ("eurusd", "gbpusd"):
+        (config_dir / f"historical_broker_profile_{symbol}.pending.json").write_text(
+            json.dumps({"status": "VERIFIED", "contract": {}, "execution_costs": {},
+                        "run_policy": {"allow_quantitative_pnl_backtest": True}}),
+            encoding="utf-8",
+        )
+
+    result = _broker_profile_readiness(
+        profile_dir=config_dir, reference_profile=reference_path,
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["symbols"]["EURUSD"]["reason"] == "EXPLICIT_BROKER_SERVER_ACCOUNT_SELECTION_REQUIRED"
+
+
 def test_h1_reopening_context_takes_precedence_over_closed_market_bucket_gap():
     # During a weekend reopening, the next hour may contain no M1 bars because
     # the market was closed. That is not evidence of a missing feed bucket.
