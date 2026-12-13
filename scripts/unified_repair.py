@@ -248,6 +248,7 @@ def audit(root: Path, apply: bool = False, *, broker: str | None = None,
             reference_meta.get("profile_kind") == "real_broker_public_reference"
             and reference_meta.get("not_a_verified_customer_account") is True
             and reference.get("broker", {}).get("broker_key") == "ic-markets-global"
+            and (broker is None or broker == reference.get("broker", {}).get("broker_key"))
             and reference.get("readiness", {}).get("allow_quantitative_pnl_backtest") is False
         )
         reference_status = "PASS" if reference_valid else "INVALID"
