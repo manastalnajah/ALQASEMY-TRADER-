@@ -249,7 +249,9 @@ def main() -> int:
             # Keep the CSV schema aligned with the decision-audit event contract.
             # Derive it from the emitted records so newly added event fields cannot
             # silently break DictWriter with extrasaction="raise".
-            audit_fields = list(events[0]) if events else [
+            audit_fields = list(dict.fromkeys(
+                key for event in events for key in event
+            )) if events else [
                 "decision_time", "direction", "approved", "decision_reason",
                 "selected_strategy", "selected_strategy_reason", "selected_candidate_score",
                 "selected_confidence", "regime", "regime_confidence", "regime_reason",
