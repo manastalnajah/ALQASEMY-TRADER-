@@ -252,9 +252,23 @@ def test_unified_audit_accepts_only_complete_explicitly_verified_broker_profiles
         "commission_per_lot_round_turn_account_currency",
         "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
     )
+    reference = {
+        "_meta": {
+            "profile_kind": "real_broker_public_reference",
+            "not_a_verified_customer_account": True,
+        },
+        "broker": {"broker_key": "ic-markets-global"},
+        "readiness": {"allow_quantitative_pnl_backtest": False},
+    }
+    (config_dir / "historical_broker_profile_icmarkets_global_raw_usd.reference.json").write_text(
+        json.dumps(reference), encoding="utf-8"
+    )
     for symbol in ("eurusd", "gbpusd"):
         profile = {
             "status": "VERIFIED",
+            "broker": "ic-markets-global",
+            "server": "ICMarketsSC-Demo",
+            "account_number": 12345678,
             "contract": {key: "verified-value" for key in contract_fields},
             "execution_costs": {key: "verified-value" for key in cost_fields},
             "run_policy": {"allow_quantitative_pnl_backtest": True},
@@ -263,9 +277,58 @@ def test_unified_audit_accepts_only_complete_explicitly_verified_broker_profiles
             json.dumps(profile), encoding="utf-8"
         )
 
-    report = module.audit(tmp_path)
+    report = module.audit(
+        tmp_path, broker="ic-markets-global", server="ICMarketsSC-Demo",
+        account_number="12345678",
+    )
     gate = next(x for x in report["results"] if x["id"] == "verified_target_broker_profiles")
     assert gate["status"] == "PASS"
+
+
+
+def test_unified_audit_rejects_verified_profile_from_different_mt5_account(tmp_path):
+    import json
+
+    module = _load_unified_repair_module()
+    config_dir = tmp_path / "backend" / "config"
+    config_dir.mkdir(parents=True)
+    reference = {
+        "_meta": {"profile_kind": "real_broker_public_reference", "not_a_verified_customer_account": True},
+        "broker": {"broker_key": "ic-markets-global"},
+        "readiness": {"allow_quantitative_pnl_backtest": False},
+    }
+    (config_dir / "historical_broker_profile_icmarkets_global_raw_usd.reference.json").write_text(
+        json.dumps(reference), encoding="utf-8"
+    )
+    required_contract = (
+        "broker_symbol", "digits", "point", "tick_size", "tick_value_per_lot_account_currency",
+        "contract_size", "volume_min", "volume_max", "volume_step", "stops_level_points",
+        "freeze_level_points",
+    )
+    required_costs = (
+        "spread_price", "spread_source", "slippage_price_per_side",
+        "commission_per_lot_round_turn_account_currency", "swap_long_per_lot",
+        "swap_short_per_lot", "triple_swap_day",
+    )
+    for symbol in ("eurusd", "gbpusd"):
+        profile = {
+            "status": "VERIFIED", "broker": "ic-markets-global",
+            "server": "ICMarketsSC-Demo", "account_number": 99999999,
+            "contract": {key: "verified-value" for key in required_contract},
+            "execution_costs": {key: "verified-value" for key in required_costs},
+            "run_policy": {"allow_quantitative_pnl_backtest": True},
+        }
+        (config_dir / f"historical_broker_profile_{symbol}.pending.json").write_text(
+            json.dumps(profile), encoding="utf-8"
+        )
+
+    report = module.audit(
+        tmp_path, broker="ic-markets-global", server="ICMarketsSC-Demo",
+        account_number="12345678",
+    )
+    gate = next(x for x in report["results"] if x["id"] == "verified_target_broker_profiles")
+    assert gate["status"] == "BLOCKED"
+    assert "ACCOUNT_IDENTITY_MISMATCH" in gate["detail"]
 
 
 def test_h1_reopening_context_takes_precedence_over_closed_market_bucket_gap():
