@@ -234,50 +234,6 @@ def _broker_profile_readiness(*, profile_dir: Path | None = None,
         "reason": "Public reference is never account evidence; both exact-account symbol profiles must be independently verified.",
     }
 
-    required_contract = (
-        "broker_symbol", "digits", "point", "tick_size",
-        "tick_value_per_lot_account_currency", "contract_size",
-        "volume_min", "volume_max", "volume_step",
-        "stops_level_points", "freeze_level_points",
-    )
-    required_costs = (
-        "spread_price", "spread_source", "slippage_price_per_side",
-        "commission_per_lot_round_turn_account_currency",
-        "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
-    )
-
-    def inspect(symbol: str, filename: str) -> dict[str, Any]:
-        path = BACKEND_ROOT / "config" / filename
-        if not path.is_file():
-            return {"status": "BLOCKED", "reason": f"{symbol}_PENDING_BROKER_PROFILE_MISSING"}
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        contract = payload.get("contract") or {}
-        costs = payload.get("execution_costs") or {}
-        missing = (
-            [f"contract.{key}" for key in required_contract if contract.get(key) in (None, "")]
-            + [f"execution_costs.{key}" for key in required_costs if costs.get(key) in (None, "")]
-        )
-        declared_blocked = str(payload.get("status", "")).upper().startswith("BLOCKED")
-        status = "PASS" if not missing and not declared_blocked else "BLOCKED"
-        return {
-            "status": status,
-            "profile_name": payload.get("profile_name"),
-            "missing_or_unverified_fields": missing,
-            "declared_status": payload.get("status"),
-            "reason": payload.get("run_policy", {}).get("reason")
-            or ("Verified account-specific evidence is required." if missing else None),
-        }
-
-    symbols = {
-        "EURUSD": inspect("EURUSD", "historical_broker_profile_eurusd.pending.json"),
-        "GBPUSD": inspect("GBPUSD", "historical_broker_profile_gbpusd.pending.json"),
-    }
-    return {
-        "status": "PASS" if all(item["status"] == "PASS" for item in symbols.values()) else "BLOCKED",
-        "symbols": symbols,
-        "reason": "Each symbol requires independently verified account-specific contract and execution-cost evidence.",
-    }
-
 def _run(command: list[str], *, cwd: Path, env: dict[str, str]) -> dict[str, Any]:
     completed = subprocess.run(
         command, cwd=cwd, env=env, text=True, capture_output=True, check=False,
