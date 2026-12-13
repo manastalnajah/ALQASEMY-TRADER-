@@ -246,12 +246,14 @@ def main() -> int:
             events = report.pop("decision_audit_events", [])
             destination.write_text(json.dumps(report, indent=2), encoding="utf-8")
             audit_path = args.output_dir / f"{symbol}_DECISION_AUDIT_{args.start:%Y%m%d}_{args.end:%Y%m%d}.csv.gz"
-            audit_fields = [
+            # Keep the CSV schema aligned with the decision-audit event contract.
+            # Derive it from the emitted records so newly added event fields cannot
+            # silently break DictWriter with extrasaction="raise".
+            audit_fields = list(events[0]) if events else [
                 "decision_time", "direction", "approved", "decision_reason",
                 "selected_strategy", "selected_strategy_reason", "selected_candidate_score",
                 "selected_confidence", "regime", "regime_confidence", "regime_reason",
-                "arbitration", "candidate_scores_json", "strategy_candidates_json",
-                "regime_evidence_json",
+                "selection_mode", "strategy_candidates_json", "regime_evidence_json",
             ]
             with gzip.open(audit_path, "wt", encoding="utf-8", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=audit_fields)
