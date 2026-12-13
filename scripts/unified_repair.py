@@ -287,6 +287,7 @@ def audit(root: Path, apply: bool = False, *, broker: str | None = None,
     profiles_pass = all(x["status"] == "PASS" for x in profile_evidence.values())
     item(results, "verified_target_broker_profiles", "PASS" if profiles_pass else "BLOCKED",
          f"per_symbol={profile_evidence}; verified account-specific contract/cost evidence is required; "
+         "BROKER_PROFILE_REQUIRES_VERIFIED_ACCOUNT_EVIDENCE; "
          "pending profiles and generic zero-cost assumptions cannot qualify PnL")
 
     risk = read(root, TARGETS["risk"])
