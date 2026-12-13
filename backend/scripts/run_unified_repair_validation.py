@@ -301,7 +301,10 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         report["checks"]["source_safety_gates"] = {"status": "FAILED", "error": str(exc)}
         report["acceptance"]["reasons"].append("SOURCE_SAFETY_GATE_FAILED")
 
-    report["checks"]["broker_profile"] = _broker_profile_readiness(\n        profile_dir=args.broker_profile_dir, broker=args.broker, server=args.server,\n        account_number=args.account_number, reference_profile=args.reference_profile,\n    )
+    report["checks"]["broker_profile"] = _broker_profile_readiness(
+        profile_dir=args.broker_profile_dir, broker=args.broker, server=args.server,
+        account_number=args.account_number, reference_profile=args.reference_profile,
+    )
     if report["checks"]["broker_profile"]["status"] != "PASS":
         report["acceptance"]["reasons"].append("BROKER_COST_PROFILE_NOT_VERIFIED")
 
