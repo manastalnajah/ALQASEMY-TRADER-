@@ -123,7 +123,9 @@ def safe_repairs(root: Path, apply: bool, items: list[dict[str, Any]]) -> None:
         item(items, "position_symbol_scope", "REVIEW", "symbol restriction differs from known safe patch; no automatic edit made")
 
 
-def audit(root: Path, apply: bool = False) -> dict[str, Any]:
+def audit(root: Path, apply: bool = False, *, broker: str | None = None,
+          server: str | None = None, account_number: str | None = None,
+          profile_dir: Path | None = None, reference_profile: Path | None = None) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     branch = current_branch(root)
     branch_ok = branch == BRANCH
@@ -235,39 +237,52 @@ def audit(root: Path, apply: bool = False) -> dict[str, Any]:
         "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
     )
     profile_evidence: dict[str, Any] = {}
+    profile_dir = profile_dir or (root / "backend" / "config")
+    reference_profile = reference_profile or (
+        root / "backend" / "config" / "historical_broker_profile_icmarkets_global_raw_usd.reference.json"
+    )
+    try:
+        reference = json.loads(reference_profile.read_text(encoding="utf-8"))
+        reference_meta = reference.get("_meta") or {}
+        reference_valid = (
+            reference_meta.get("profile_kind") == "real_broker_public_reference"
+            and reference_meta.get("not_a_verified_customer_account") is True
+            and reference.get("broker", {}).get("broker_key") == "ic-markets-global"
+            and reference.get("readiness", {}).get("allow_quantitative_pnl_backtest") is False
+        )
+        reference_status = "PASS" if reference_valid else "INVALID"
+    except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+        reference_status = "MISSING"
+    identity_selected = all((broker, server, account_number))
     for symbol in ("EURUSD", "GBPUSD"):
-        profile_path = root / f"backend/config/historical_broker_profile_{symbol.lower()}.pending.json"
+        profile_path = profile_dir / f"historical_broker_profile_{symbol.lower()}.pending.json"
         if not profile_path.is_file():
-            profile_evidence[symbol] = {
-                "status": "BLOCKED", "reason": "BROKER_PROFILE_FILE_MISSING",
-                "missing_or_unverified_fields": ["profile_file"],
-            }
+            profile_evidence[symbol] = {"status": "BLOCKED", "reason": "BROKER_PROFILE_FILE_MISSING", "missing_or_unverified_fields": ["profile_file"]}
             continue
         try:
             payload = json.loads(profile_path.read_text(encoding="utf-8"))
             contract = payload.get("contract") or {}
             costs = payload.get("execution_costs") or {}
             missing_fields = (
-                [f"contract.{key}" for key in required_profile_contract
-                 if contract.get(key) in (None, "")]
-                + [f"execution_costs.{key}" for key in required_profile_costs
-                   if costs.get(key) in (None, "")]
+                [f"contract.{key}" for key in required_profile_contract if contract.get(key) in (None, "")]
+                + [f"execution_costs.{key}" for key in required_profile_costs if costs.get(key) in (None, "")]
             )
             declared_status = str(payload.get("status", "")).upper()
             pnl_allowed = (payload.get("run_policy") or {}).get("allow_quantitative_pnl_backtest") is True
-            verified = declared_status == "VERIFIED" and pnl_allowed and not missing_fields
+            identity = {"broker": payload.get("broker"), "server": payload.get("server"), "account_number": str(payload.get("account_number") or "")}
+            expected_identity = {"broker": broker, "server": server, "account_number": str(account_number or "")}
+            identity_matches = identity_selected and identity == expected_identity
+            verified = declared_status == "VERIFIED" and pnl_allowed and not missing_fields and identity_matches and reference_status == "PASS"
             profile_evidence[symbol] = {
                 "status": "PASS" if verified else "BLOCKED",
                 "declared_status": declared_status or "MISSING",
                 "allow_quantitative_pnl_backtest": pnl_allowed,
+                "identity": identity, "identity_matches": identity_matches,
                 "missing_or_unverified_fields": missing_fields,
-                "reason": None if verified else "BROKER_PROFILE_REQUIRES_VERIFIED_ACCOUNT_EVIDENCE",
+                "reason": None if verified else ("EXPLICIT_BROKER_SERVER_ACCOUNT_SELECTION_REQUIRED" if not identity_selected else "ACCOUNT_IDENTITY_MISMATCH" if not identity_matches else "PUBLIC_REFERENCE_PROFILE_INVALID" if reference_status != "PASS" else "BROKER_PROFILE_REQUIRES_VERIFIED_ACCOUNT_EVIDENCE"),
             }
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
-            profile_evidence[symbol] = {
-                "status": "BLOCKED", "reason": f"BROKER_PROFILE_INVALID:{exc}",
-                "missing_or_unverified_fields": ["valid_json_profile"],
-            }
+            profile_evidence[symbol] = {"status": "BLOCKED", "reason": f"BROKER_PROFILE_INVALID:{exc}", "missing_or_unverified_fields": ["valid_json_profile"]}
     profiles_pass = all(x["status"] == "PASS" for x in profile_evidence.values())
     item(results, "verified_target_broker_profiles", "PASS" if profiles_pass else "BLOCKED",
          f"per_symbol={profile_evidence}; verified account-specific contract/cost evidence is required; "
@@ -314,11 +329,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--report", type=Path, default=Path("reports/unified-repair-report.json"))
+    parser.add_argument("--broker", default=None, help="exact normalized broker_key from trading_accounts")
+    parser.add_argument("--server", default=None, help="exact MT5 server_key from trading_accounts")
+    parser.add_argument("--account-number", default=None, help="exact MT5 account number")
+    parser.add_argument("--broker-profile-dir", type=Path, default=None, help="directory containing account-scoped profile exports")
+    parser.add_argument("--reference-profile", type=Path, default=None, help="public broker reference; never treated as account evidence")
     parser.add_argument("--apply-safe", action="store_true", help="apply only deterministic, backed-up SQL symbol-filter removal")
     parser.add_argument("--strict", action="store_true", help="return non-zero while any gate remains open")
     args = parser.parse_args()
     root = args.repo_root.resolve()
-    report = audit(root, args.apply_safe)
+    report = audit(root, args.apply_safe, broker=args.broker, server=args.server,
+                   account_number=args.account_number, profile_dir=args.broker_profile_dir,
+                   reference_profile=args.reference_profile)
     target = args.report if args.report.is_absolute() else root / args.report
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
