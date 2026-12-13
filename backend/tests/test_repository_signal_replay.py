@@ -42,5 +42,5 @@ def test_signal_replay_csv_schema_matches_decision_audit_event():
 def test_signal_replay_no_longer_uses_stale_csv_columns():
     script = Path(__file__).parents[1] / "scripts" / "run_repository_signal_replay.py"
     source = script.read_text(encoding="utf-8")
-    assert 'audit_fields = list(events[0]) if events else [' in source
+    assert 'audit_fields = list(dict.fromkeys(' in source
     assert '"arbitration", "candidate_scores_json"' not in source
