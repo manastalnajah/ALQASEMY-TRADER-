@@ -135,6 +135,72 @@ def _spread_statistics(frame: pd.DataFrame, point: float) -> dict:
     }
 
 
+
+def _signal_eligibility_counts(signals: list) -> dict:
+    emitted = [signal for signal in signals if signal is not None]
+    eligible = sum(signal.get("selection_eligible") is True for signal in emitted)
+    ineligible = sum(signal.get("selection_eligible") is False for signal in emitted)
+    missing = len(emitted) - eligible - ineligible
+    return {
+        "emitted_candidate_signals": len(emitted),
+        "selection_eligible_true": eligible,
+        "selection_eligible_false": ineligible,
+        "selection_eligibility_missing": missing,
+        "selection_eligible_false_pct": (ineligible / len(emitted) * 100.0) if emitted else 0.0,
+        "selected_for_portfolio_true": sum(signal.get("selected_for_portfolio") is True for signal in emitted),
+        "selected_for_portfolio_false": sum(signal.get("selected_for_portfolio") is False for signal in emitted),
+    }
+
+
+def _trade_eligibility_counts(trades: list, source_signals: list) -> dict:
+    # Backtest trade serialization omits selection flags. Reconcile completed
+    # trades to their source signal by signal_time to count actual training inputs.
+    source_by_time = {
+        str(signal.get("signal_time")): signal
+        for signal in source_signals if signal is not None and signal.get("signal_time")
+    }
+    eligible = ineligible = unmatched = 0
+    for trade in trades:
+        source = source_by_time.get(str(trade.get("signal_time")))
+        if source is None or source.get("selection_eligible") not in (True, False):
+            unmatched += 1
+        elif source.get("selection_eligible") is True:
+            eligible += 1
+        else:
+            ineligible += 1
+    total = len(trades)
+    return {
+        "completed_training_trades": total,
+        "selection_eligible_true": eligible,
+        "selection_eligible_false": ineligible,
+        "selection_eligibility_unmatched": unmatched,
+        "selection_eligible_false_pct": (ineligible / total * 100.0) if total else 0.0,
+    }
+
+
+def _calibration_fold_summary(folds: list, *, eligible_only: bool = False) -> dict:
+    rows = [
+        fold["eligible_only_training_calibration"] if eligible_only else fold
+        for fold in folds
+    ]
+    gross_profit = sum(float(row.get("metrics", {}).get("gross_profit", 0.0) or 0.0) for row in rows)
+    gross_loss = sum(float(row.get("metrics", {}).get("gross_loss", 0.0) or 0.0) for row in rows)
+    return {
+        "fold_count": len(rows),
+        "accepted_signals": sum(int(row.get("accepted_signals", 0) or 0) for row in rows),
+        "rejected_signals": sum(int(row.get("rejected_signals", 0) or 0) for row in rows),
+        "oos_trade_count": sum(int(row.get("trade_count", 0) or 0) for row in rows),
+        "oos_net_profit_sum": sum(float(row.get("net_profit", 0.0) or 0.0) for row in rows),
+        "oos_gross_profit_sum": gross_profit,
+        "oos_gross_loss_sum": gross_loss,
+        "oos_profit_factor": (gross_profit / gross_loss) if gross_loss > 0 else (None if gross_profit == 0 else "inf"),
+        "oos_universe": "same portfolio-selected test signals for both calibration models",
+        "training_scope": (
+            "selection_eligible_true_completed_trades_only" if eligible_only
+            else "all_completed_candidate_trades_including_selection_eligible_false"
+        ),
+    }
+
 def run_local_symbol_report(
     *, data_dir: Path, symbol: str, start: datetime, end: datetime,
     profile: dict, initial_balance: float = 10000.0, risk_pct: float = 0.5,
@@ -231,22 +297,46 @@ def run_local_symbol_report(
     registry = StrategyRegistry()
     fold_plan = walk_forward_splits(len(bars), train_size, test_size)
     calibrations_by_fold = [{} for _ in fold_plan]
+    eligible_calibrations_by_fold = [{} for _ in fold_plan]
     for strategy_id, all_strategy_signals in strategy_signals_all.items():
         strategy_signals = [all_strategy_signals[index] for index in selected_indices]
         strategy_full = run_backtest(bars, strategy_signals, cfg)
         strategy_folds = []
         calibrated_strategy_folds = []
+        eligibility_diagnostic_folds = []
+        strategy_candidate_eligibility = _signal_eligibility_counts(strategy_signals)
         for fold_index, fold in enumerate(fold_plan):
             train_lo, train_hi = fold["train_start"], fold["train_end"]
             lo, hi = fold["test_start"], fold["test_end"]
             fold_cfg = BacktestConfig(**{**asdict(cfg), "initial_balance": initial_balance})
             # Only trades completed inside the expanding training prefix may fit
             # empirical direction/session/score cohorts for the later test fold.
-            train_result = run_backtest(
-                bars[train_lo:train_hi], strategy_signals[train_lo:train_hi], fold_cfg
-            )
+            training_signals = strategy_signals[train_lo:train_hi]
+            train_result = run_backtest(bars[train_lo:train_hi], training_signals, fold_cfg)
+            training_trade_eligibility = _trade_eligibility_counts(train_result.trades, training_signals)
             calibration = fit_candidate_calibration(train_result.trades, min_samples=8)
             calibrations_by_fold[fold_index][strategy_id] = calibration
+
+            # Diagnostic counterfactual: same training bars/costs, eligible candidates only.
+            eligible_training_signals = [
+                signal if signal is not None and signal.get("selection_eligible") is True else None
+                for signal in training_signals
+            ]
+            eligible_train_result = run_backtest(
+                bars[train_lo:train_hi], eligible_training_signals, fold_cfg
+            )
+            eligible_calibration = fit_candidate_calibration(eligible_train_result.trades, min_samples=8)
+            eligible_calibrations_by_fold[fold_index][strategy_id] = eligible_calibration
+            eligibility_diagnostic_folds.append({
+                "fold_index": fold_index,
+                "train_start": train_lo,
+                "train_end": train_hi,
+                "training_candidate_signals": _signal_eligibility_counts(training_signals),
+                "training_completed_trades_from_all_candidates": training_trade_eligibility,
+                "eligible_only_training_completed_trade_count": len(eligible_train_result.trades),
+                "all_candidate_calibration_training_trade_count": calibration["training_trade_count"],
+                "eligible_only_calibration_training_trade_count": eligible_calibration["training_trade_count"],
+            })
             test_signals = strategy_signals[lo:hi]
             baseline_result = run_backtest(bars[lo:hi], test_signals, fold_cfg)
             calibrated_signals, calibration_stats = apply_candidate_calibration(
@@ -287,6 +377,22 @@ def run_local_symbol_report(
                     "unknown_or_sparse_cohorts": "rejected",
                 },
             },
+            "selection_eligibility_diagnostic": {
+                "candidate_signals_full_period": strategy_candidate_eligibility,
+                "training_fold_trade_observations": {
+                    "fold_count": len(eligibility_diagnostic_folds),
+                    "completed_training_trades": sum(x["training_completed_trades_from_all_candidates"]["completed_training_trades"] for x in eligibility_diagnostic_folds),
+                    "selection_eligible_true": sum(x["training_completed_trades_from_all_candidates"]["selection_eligible_true"] for x in eligibility_diagnostic_folds),
+                    "selection_eligible_false": sum(x["training_completed_trades_from_all_candidates"]["selection_eligible_false"] for x in eligibility_diagnostic_folds),
+                    "selection_eligibility_unmatched": sum(x["training_completed_trades_from_all_candidates"]["selection_eligibility_unmatched"] for x in eligibility_diagnostic_folds),
+                    "selection_eligible_false_pct": (
+                        sum(x["training_completed_trades_from_all_candidates"]["selection_eligible_false"] for x in eligibility_diagnostic_folds)
+                        / max(1, sum(x["training_completed_trades_from_all_candidates"]["completed_training_trades"] for x in eligibility_diagnostic_folds)) * 100.0
+                    ),
+                    "note": "Expanding training folds overlap by design; these are fold-training observations, not unique trades.",
+                },
+                "folds": eligibility_diagnostic_folds,
+            },
         }
     folds = []
     calibrated_portfolio_folds = []
@@ -314,6 +420,30 @@ def run_local_symbol_report(
             calibration_acceptances += stats["accepted_signals"]
             calibration_rejections += stats["rejected_signals"]
         calibrated_result = run_backtest(test_bars, calibrated_signals, fold_cfg)
+
+        # Same portfolio-selected OOS test stream; compare only the training scope.
+        eligible_only_calibrated_signals = []
+        eligible_only_acceptances = 0
+        eligible_only_rejections = 0
+        for signal in test_signals:
+            if signal is None:
+                eligible_only_calibrated_signals.append(None)
+                continue
+            if signal.get("selection_eligible") is not True:
+                eligible_only_calibrated_signals.append(None)
+                eligible_only_rejections += 1
+                continue
+            strategy_id = str(signal.get("strategy_id") or "")
+            eligible_calibration = eligible_calibrations_by_fold[fold_index].get(strategy_id)
+            if eligible_calibration is None:
+                eligible_only_calibrated_signals.append(None)
+                eligible_only_rejections += 1
+                continue
+            filtered, stats = apply_candidate_calibration([signal], eligible_calibration)
+            eligible_only_calibrated_signals.append(filtered[0])
+            eligible_only_acceptances += stats["accepted_signals"]
+            eligible_only_rejections += stats["rejected_signals"]
+        eligible_only_calibrated_result = run_backtest(test_bars, eligible_only_calibrated_signals, fold_cfg)
         fold_times = {
             **fold,
             "test_start_time": test_bars[0]["time"],
@@ -327,9 +457,18 @@ def run_local_symbol_report(
             **fold_times,
             "metrics": calibrated_result.metrics,
             "trade_count": len(calibrated_result.trades),
+            "net_profit": calibrated_result.net_profit,
             "accepted_signals": calibration_acceptances,
             "rejected_signals": calibration_rejections,
             "training_scope": "expanding_past_only_completed_trades",
+            "eligible_only_training_calibration": {
+                "metrics": eligible_only_calibrated_result.metrics,
+                "trade_count": len(eligible_only_calibrated_result.trades),
+                "net_profit": eligible_only_calibrated_result.net_profit,
+                "accepted_signals": eligible_only_acceptances,
+                "rejected_signals": eligible_only_rejections,
+                "training_scope": "selection_eligible_true_completed_trades_only",
+            },
             "cohort_dimensions": ["strategy", "direction", "utc_session", "heuristic_score_bucket"],
         })
 
@@ -388,6 +527,27 @@ def run_local_symbol_report(
             "max_drawdown_pct": max_drawdown_pct,
         },
         "strategy_reports": strategy_reports,
+        "selection_eligibility_diagnostic": {
+            "symbol": symbol,
+            "cost_scenario": profile.get("scenario_name", "unspecified"),
+            "candidate_universe": "all non-null per-strategy candidate signals before portfolio arbitration",
+            "candidate_signals": {
+                "emitted_candidate_signals": sum(x["selection_eligibility_diagnostic"]["candidate_signals_full_period"]["emitted_candidate_signals"] for x in strategy_reports.values()),
+                "selection_eligible_true": sum(x["selection_eligibility_diagnostic"]["candidate_signals_full_period"]["selection_eligible_true"] for x in strategy_reports.values()),
+                "selection_eligible_false": sum(x["selection_eligibility_diagnostic"]["candidate_signals_full_period"]["selection_eligible_false"] for x in strategy_reports.values()),
+                "selection_eligibility_missing": sum(x["selection_eligibility_diagnostic"]["candidate_signals_full_period"]["selection_eligibility_missing"] for x in strategy_reports.values()),
+                "selection_eligible_false_pct": (
+                    sum(x["selection_eligibility_diagnostic"]["candidate_signals_full_period"]["selection_eligible_false"] for x in strategy_reports.values())
+                    / max(1, sum(x["selection_eligibility_diagnostic"]["candidate_signals_full_period"]["emitted_candidate_signals"] for x in strategy_reports.values())) * 100.0
+                ),
+            },
+            "calibration_comparison": {
+                "oos_universe": "portfolio-selected signals; identical test universe for both models",
+                "all_candidate_training": _calibration_fold_summary(calibrated_portfolio_folds),
+                "selection_eligible_only_training": _calibration_fold_summary(calibrated_portfolio_folds, eligible_only=True),
+                "training_fold_counts_are_overlapping_expanding_prefix_observations": True,
+            },
+        },
         "full_period": {
             "metrics": full.metrics,
             "trades": list(full.trades),
