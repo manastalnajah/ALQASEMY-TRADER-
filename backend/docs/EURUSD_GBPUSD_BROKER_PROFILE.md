@@ -187,3 +187,66 @@ Primary official evidence:
 - [Raw Spread typical spreads and MetaTrader commission](https://www.icmarkets-global.com/en/trading-pricing/spreads)
 - [Forex swap policy and MT5 specification instructions](https://www.icmarkets-global.com/en/trading-pricing/swap-rates)
 - [Raw Trading Ltd legal entity and regulation](https://www.icmarkets-global.com/en/company/legal-documents)
+
+
+## Unified audit binding: IC Markets reference vs exact MT5 account
+
+The unified broker gates now load the public IC Markets profile explicitly as
+reference context and independently require both account-scoped exporter files.
+The public reference must identify itself as
+`real_broker_public_reference`, declare that it is not a verified customer
+account, and keep quantitative PnL disabled. Passing this reference check never
+marks EURUSD or GBPUSD as verified.
+
+The account profiles must come from
+`backend/scripts/export_verified_broker_profiles.py` after the exact account
+has synchronized MT5 data and sufficient quote/fill/commission observations.
+Keep the two symbol outputs together in a dedicated directory, for example:
+
+```bash
+cd backend
+python scripts/export_verified_broker_profiles.py \
+  --broker ic-markets-global \
+  --server '<exact ACCOUNT_SERVER value>' \
+  --account-number '<exact MT5 account number>' \
+  --symbols EURUSD,GBPUSD \
+  --output-dir 'config/ic-markets-global/<exact-server>/<account-number>'
+```
+
+The command is expected to exit non-zero and write BLOCKED profiles until every
+required field and evidence threshold is satisfied. Do not edit the exported
+status or replace null values manually.
+
+Pass the same exact identity and directory to both audit layers:
+
+```bash
+python scripts/run_unified_repair_validation.py \
+  --broker ic-markets-global \
+  --server '<exact ACCOUNT_SERVER value>' \
+  --account-number '<exact MT5 account number>' \
+  --broker-profile-dir 'config/ic-markets-global/<exact-server>/<account-number>' \
+  --reference-profile config/historical_broker_profile_icmarkets_global_raw_usd.reference.json \
+  --symbols EURUSD,GBPUSD --start 2025-01-01T00:00:00Z \
+  --end 2026-01-01T00:00:00Z
+
+cd ..
+python scripts/unified_repair.py --repo-root . --strict \
+  --broker ic-markets-global \
+  --server '<exact ACCOUNT_SERVER value>' \
+  --account-number '<exact MT5 account number>' \
+  --broker-profile-dir 'backend/config/ic-markets-global/<exact-server>/<account-number>' \
+  --reference-profile backend/config/historical_broker_profile_icmarkets_global_raw_usd.reference.json
+```
+
+Both audit layers compare the broker key, exact server key and account number
+against each exported EURUSD/GBPUSD profile. Missing identity arguments,
+mismatched accounts, missing reference metadata, pending profiles, or disabled
+PnL policy remain BLOCKED. A verified profile from another broker or another
+MT5 account cannot satisfy this gate.
+
+The current GitHub Actions workflow intentionally has no target account identity
+or account-scoped evidence configured. Its CI result therefore remains BLOCKED
+at the broker gate until the exact IC Markets demo account is onboarded and the
+matching account profiles are supplied. This is deliberate fail-closed behavior,
+not a code-test failure. Never put MT5 passwords, investor passwords, API keys,
+or trading tokens in these profile files.
