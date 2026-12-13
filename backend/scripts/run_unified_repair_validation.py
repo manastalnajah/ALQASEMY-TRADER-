@@ -130,7 +130,109 @@ def _source_gates() -> dict[str, Any]:
     return {"status": "PASS", "checks": checks}
 
 
-def _broker_profile_readiness() -> dict[str, Any]:
+def _broker_profile_readiness(*, profile_dir: Path | None = None,
+                             broker: str | None = None,
+                             server: str | None = None,
+                             account_number: str | None = None,
+                             reference_profile: Path | None = None) -> dict[str, Any]:
+    """Check account-scoped profiles; public broker references are context only."""
+    profile_dir = profile_dir or (BACKEND_ROOT / "config")
+    reference_profile = reference_profile or (
+        BACKEND_ROOT / "config" / "historical_broker_profile_icmarkets_global_raw_usd.reference.json"
+    )
+    reference: dict[str, Any] = {"status": "MISSING"}
+    try:
+        ref = json.loads(reference_profile.read_text(encoding="utf-8"))
+        meta = ref.get("_meta") or {}
+        valid_reference = (
+            meta.get("profile_kind") == "real_broker_public_reference"
+            and meta.get("not_a_verified_customer_account") is True
+            and ref.get("broker", {}).get("broker_key") == "ic-markets-global"
+            and ref.get("readiness", {}).get("allow_quantitative_pnl_backtest") is False
+        )
+        reference = {
+            "status": "PASS" if valid_reference else "INVALID",
+            "profile_name": ref.get("profile_name"),
+            "profile_version": ref.get("profile_version"),
+            "kind": meta.get("profile_kind"),
+            "account_evidence": False,
+            "note": "Public IC Markets terms are context only; they never satisfy account-scoped evidence gates.",
+        }
+    except (OSError, json.JSONDecodeError, TypeError, AttributeError) as exc:
+        reference = {"status": "MISSING", "error": str(exc)}
+
+    identity_selected = all((broker, server, account_number))
+    required_contract = (
+        "broker_symbol", "digits", "point", "tick_size",
+        "tick_value_per_lot_account_currency", "contract_size",
+        "volume_min", "volume_max", "volume_step",
+        "stops_level_points", "freeze_level_points",
+    )
+    required_costs = (
+        "spread_price", "spread_source", "slippage_price_per_side",
+        "commission_per_lot_round_turn_account_currency",
+        "swap_long_per_lot", "swap_short_per_lot", "triple_swap_day",
+    )
+
+    def inspect(symbol: str) -> dict[str, Any]:
+        path = profile_dir / f"historical_broker_profile_{symbol.lower()}.pending.json"
+        if not path.is_file():
+            return {"status": "BLOCKED", "reason": f"{symbol}_ACCOUNT_PROFILE_MISSING"}
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return {"status": "BLOCKED", "reason": f"INVALID_PROFILE:{exc}"}
+        contract = payload.get("contract") or {}
+        costs = payload.get("execution_costs") or {}
+        missing = (
+            [f"contract.{key}" for key in required_contract if contract.get(key) in (None, "")]
+            + [f"execution_costs.{key}" for key in required_costs if costs.get(key) in (None, "")]
+        )
+        identity = {
+            "broker": payload.get("broker"),
+            "server": payload.get("server"),
+            "account_number": str(payload.get("account_number") or ""),
+        }
+        expected = {
+            "broker": broker,
+            "server": server,
+            "account_number": str(account_number or ""),
+        }
+        identity_matches = identity_selected and identity == expected
+        declared_status = str(payload.get("status", "")).upper()
+        pnl_allowed = (payload.get("run_policy") or {}).get("allow_quantitative_pnl_backtest") is True
+        status = "PASS" if (
+            not missing and declared_status == "VERIFIED" and pnl_allowed
+            and identity_matches and reference.get("status") == "PASS"
+        ) else "BLOCKED"
+        return {
+            "status": status,
+            "profile_name": payload.get("profile_name"),
+            "declared_status": declared_status,
+            "identity": identity,
+            "expected_identity": expected if identity_selected else None,
+            "identity_matches": identity_matches,
+            "missing_or_unverified_fields": missing,
+            "reason": None if status == "PASS" else (
+                "EXPLICIT_BROKER_SERVER_ACCOUNT_SELECTION_REQUIRED" if not identity_selected
+                else "ACCOUNT_IDENTITY_MISMATCH" if not identity_matches
+                else "PROFILE_NOT_VERIFIED_OR_PNL_DISABLED" if declared_status != "VERIFIED" or not pnl_allowed
+                else "PUBLIC_REFERENCE_PROFILE_INVALID"
+            ),
+        }
+
+    symbols = {symbol: inspect(symbol) for symbol in ("EURUSD", "GBPUSD")}
+    return {
+        "status": "PASS" if all(item["status"] == "PASS" for item in symbols.values()) else "BLOCKED",
+        "selected_account": {
+            "broker": broker, "server": server, "account_number": str(account_number) if account_number else None,
+        },
+        "public_reference": reference,
+        "profile_directory": str(profile_dir),
+        "symbols": symbols,
+        "reason": "Public reference is never account evidence; both exact-account symbol profiles must be independently verified.",
+    }
+
     required_contract = (
         "broker_symbol", "digits", "point", "tick_size",
         "tick_value_per_lot_account_currency", "contract_size",
@@ -242,7 +344,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         report["checks"]["source_safety_gates"] = {"status": "FAILED", "error": str(exc)}
         report["acceptance"]["reasons"].append("SOURCE_SAFETY_GATE_FAILED")
 
-    report["checks"]["broker_profile"] = _broker_profile_readiness()
+    report["checks"]["broker_profile"] = _broker_profile_readiness(\n        profile_dir=args.broker_profile_dir, broker=args.broker, server=args.server,\n        account_number=args.account_number, reference_profile=args.reference_profile,\n    )
     if report["checks"]["broker_profile"]["status"] != "PASS":
         report["acceptance"]["reasons"].append("BROKER_COST_PROFILE_NOT_VERIFIED")
 
@@ -299,6 +401,13 @@ def main() -> int:
     parser.add_argument("--end", default="2026-01-01T00:00:00Z")
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data/dukascopy")
     parser.add_argument("--output-dir", type=Path, default=BACKEND_ROOT / "reports/local_historical_backtests")
+    parser.add_argument("--broker", default=None, help="exact normalized broker_key, e.g. ic-markets-global")
+    parser.add_argument("--server", default=None, help="exact MT5 server_key from the synchronized account")
+    parser.add_argument("--account-number", default=None, help="exact MT5 account number; never infer from public reference")
+    parser.add_argument("--broker-profile-dir", type=Path, default=BACKEND_ROOT / "config",
+                        help="directory containing account-scoped EURUSD/GBPUSD exporter outputs")
+    parser.add_argument("--reference-profile", type=Path,
+                        default=BACKEND_ROOT / "config" / "historical_broker_profile_icmarkets_global_raw_usd.reference.json")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--skip-diagnostics", action="store_true")
     parser.add_argument(
