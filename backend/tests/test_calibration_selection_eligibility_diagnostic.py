@@ -46,6 +46,7 @@ def _config():
 def test_calibration_training_includes_completed_trade_from_ineligible_signal():
     bars = _bars()
     ineligible_signal = {
+        "signal_time": bars[0]["time"],
         "direction": "BUY",
         "stop_distance": 0.001,
         "target_distance": 0.002,
