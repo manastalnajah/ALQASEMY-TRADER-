@@ -148,6 +148,7 @@ def _broker_profile_readiness(*, profile_dir: Path | None = None,
             meta.get("profile_kind") == "real_broker_public_reference"
             and meta.get("not_a_verified_customer_account") is True
             and ref.get("broker", {}).get("broker_key") == "ic-markets-global"
+            and (broker is None or broker == ref.get("broker", {}).get("broker_key"))
             and ref.get("readiness", {}).get("allow_quantitative_pnl_backtest") is False
         )
         reference = {
