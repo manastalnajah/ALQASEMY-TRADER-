@@ -9,12 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: market-closure-diagnostic-\${{ github.ref }}
+  group: market-closure-diagnostic-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   preflight:
-    if: \${{ contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
+    if: ${{ contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
     name: Preflight / references / candle counts / WF windows
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -22,7 +22,7 @@ jobs:
       - name: Checkout exact triggering commit
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Restore diagnostic source from compressed repository file
         run: gzip -dc backend/scripts/run_market_closure_diagnostic.py.gz > backend/scripts/run_market_closure_diagnostic.py
@@ -51,8 +51,8 @@ jobs:
 
   counterfactual:
     needs: preflight
-    if: \${{ contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
-    name: \${{ matrix.symbol }} / \${{ matrix.cost }} / \${{ matrix.mode }}
+    if: ${{ contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
+    name: ${{ matrix.symbol }} / ${{ matrix.cost }} / ${{ matrix.mode }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -65,7 +65,7 @@ jobs:
       - name: Checkout exact triggering commit
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Restore diagnostic source from compressed repository file
         run: gzip -dc backend/scripts/run_market_closure_diagnostic.py.gz > backend/scripts/run_market_closure_diagnostic.py
@@ -91,18 +91,18 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/run_market_closure_diagnostic.py \
-            --symbol "\${{ matrix.symbol }}" \
-            --cost "\${{ matrix.cost }}" \
-            --mode "\${{ matrix.mode }}" \
-            --output "closure-artifacts/\${{ matrix.symbol }}-\${{ matrix.cost }}-\${{ matrix.mode }}"
+            --symbol "${{ matrix.symbol }}" \
+            --cost "${{ matrix.cost }}" \
+            --mode "${{ matrix.mode }}" \
+            --output "closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}"
 
       - name: Upload result and exact package freeze
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: market-closure-\${{ matrix.symbol }}-\${{ matrix.cost }}-\${{ matrix.mode }}
+          name: market-closure-${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}
           path: |
-            backend/closure-artifacts/\${{ matrix.symbol }}-\${{ matrix.cost }}-\${{ matrix.mode }}/result.json
-            backend/closure-artifacts/\${{ matrix.symbol }}-\${{ matrix.cost }}-\${{ matrix.mode }}/pip-freeze.txt
+            backend/closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}/result.json
+            backend/closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}/pip-freeze.txt
           if-no-files-found: warn
           retention-days: 90
