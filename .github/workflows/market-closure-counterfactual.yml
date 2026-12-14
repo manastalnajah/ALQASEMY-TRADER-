@@ -1,0 +1,68 @@
+name: Market Closure Counterfactual Diagnostic
+
+on:
+  push:
+    branches:
+      - fix/integration-contracts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-closure-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  counterfactual:
+    if: ${{ contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
+    name: ${{ matrix.symbol }} / ${{ matrix.cost }} / ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        symbol: [EURUSD, GBPUSD]
+        cost: [low, base, high]
+        mode: [baseline, filtered]
+    steps:
+      - name: Checkout exact triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install local-only diagnostic dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+
+      - name: Record environment and run isolated counterfactual
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+          ENABLED_STRATEGIES: trend_following
+          PYTHONWARNINGS: ignore
+        run: |
+          set -euo pipefail
+          python scripts/run_market_closure_diagnostic.py \
+            --symbol "${{ matrix.symbol }}" \
+            --cost "${{ matrix.cost }}" \
+            --mode "${{ matrix.mode }}" \
+            --output "closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}"
+
+      - name: Upload result and exact package freeze
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-closure-${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}
+          path: |
+            backend/closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}/result.json
+            backend/closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}/pip-freeze.txt
+          if-no-files-found: warn
+          retention-days: 90
