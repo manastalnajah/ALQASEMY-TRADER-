@@ -24,9 +24,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Restore diagnostic source from compressed repository file
-        run: gzip -dc backend/scripts/run_market_closure_diagnostic.py.gz > backend/scripts/run_market_closure_diagnostic.py
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -67,9 +64,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Restore diagnostic source from compressed repository file
-        run: gzip -dc backend/scripts/run_market_closure_diagnostic.py.gz > backend/scripts/run_market_closure_diagnostic.py
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -105,4 +99,55 @@ jobs:
             backend/closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}/result.json
             backend/closure-artifacts/${{ matrix.symbol }}-${{ matrix.cost }}-${{ matrix.mode }}/pip-freeze.txt
           if-no-files-found: warn
+          retention-days: 90
+
+  compare-signals:
+    needs: counterfactual
+    if: ${{ always() && contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
+    name: Compare baseline and filtered signals
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install diagnostic dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+
+      - name: Download all counterfactual artifacts from this workflow run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: market-closure-*
+          path: closure-results
+          merge-multiple: false
+
+      - name: Compare each symbol and cost pair and write consolidated summary
+        env:
+          PYTHONPATH: backend
+          PYTHONWARNINGS: ignore
+        run: |
+          set -euo pipefail
+          python backend/scripts/run_market_closure_diagnostic.py \
+            --compare-artifacts-dir closure-results \
+            --output closure-summary
+
+      - name: Upload consolidated signal and metric comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-closure-signal-comparison
+          path: |
+            closure-summary/signal-comparison-summary.json
+            closure-summary/signal-comparison-summary.md
+          if-no-files-found: error
           retention-days: 90
