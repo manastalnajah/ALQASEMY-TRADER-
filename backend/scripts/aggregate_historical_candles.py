@@ -48,6 +48,17 @@ WITH grouped AS (
     WHERE symbol_name = $2
       AND timeframe = 'M1'
       AND is_closed = TRUE
+      -- Filter source M1 rows before grouping; PostgreSQL resolves EST/EDT
+      -- from the IANA zone rather than a fixed UTC offset.
+      AND NOT (
+          (EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 5
+           AND (EXTRACT(HOUR FROM open_time AT TIME ZONE 'America/New_York') * 60
+                + EXTRACT(MINUTE FROM open_time AT TIME ZONE 'America/New_York')) >= 1020)
+          OR EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 6
+          OR (EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 0
+              AND (EXTRACT(HOUR FROM open_time AT TIME ZONE 'America/New_York') * 60
+                   + EXTRACT(MINUTE FROM open_time AT TIME ZONE 'America/New_York')) < 1020)
+      )
       AND ($3::timestamptz IS NULL OR open_time >= $3)
       AND ($4::timestamptz IS NULL OR open_time < $4)
     GROUP BY symbol_name,

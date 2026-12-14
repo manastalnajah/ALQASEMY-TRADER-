@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
+from app.services.market_sessions import market_closed_mask
 
 
 def _write_side(path: Path, rows):
@@ -88,3 +89,54 @@ def test_local_loader_applies_timezone_aware_window(tmp_path):
 def test_local_aggregator_rejects_unknown_timeframe():
     with pytest.raises(ValueError, match="unsupported timeframe"):
         aggregate_m1(pd.DataFrame(), "M1")
+
+
+
+def test_market_closure_includes_friday_1700_and_excludes_sunday_1700():
+    stamps = pd.Series(pd.to_datetime([
+        "2025-01-03T21:59:00Z",  # Friday 16:59 EST: open
+        "2025-01-03T22:00:00Z",  # Friday 17:00 EST: closed
+        "2025-01-05T21:59:00Z",  # Sunday 16:59 EST: closed
+        "2025-01-05T22:00:00Z",  # Sunday 17:00 EST: open
+    ], utc=True))
+    assert market_closed_mask(stamps).tolist() == [False, True, True, False]
+
+
+def test_market_closure_uses_dst_aware_new_york_boundaries():
+    # After the 2025 spring-forward transition, 17:00 New York is 21:00 UTC.
+    stamps = pd.Series(pd.to_datetime([
+        "2025-03-07T21:59:00Z",  # Friday 16:59 EST
+        "2025-03-07T22:00:00Z",  # Friday 17:00 EST
+        "2025-03-09T20:59:00Z",  # Sunday 16:59 EDT
+        "2025-03-09T21:00:00Z",  # Sunday 17:00 EDT
+    ], utc=True))
+    assert market_closed_mask(stamps).tolist() == [False, True, True, False]
+
+    # After the 2025 fall-back transition, 17:00 New York returns to 22:00 UTC.
+    fall_stamps = pd.Series(pd.to_datetime([
+        "2025-11-07T21:59:00Z",  # Friday 16:59 EST
+        "2025-11-07T22:00:00Z",  # Friday 17:00 EST
+        "2025-11-09T21:59:00Z",  # Sunday 16:59 EST
+        "2025-11-09T22:00:00Z",  # Sunday 17:00 EST
+    ], utc=True))
+    assert market_closed_mask(fall_stamps).tolist() == [False, True, True, False]
+
+
+def test_local_aggregation_filters_m1_before_forming_buckets():
+    start = pd.Timestamp("2025-01-03T21:58:00Z")  # Friday 16:58 EST
+    rows = []
+    for index in range(10):
+        stamp = start + pd.Timedelta(minutes=index)
+        price = 1.1 + index * 0.00001
+        rows.append({
+            "open_time": stamp, "open": price, "high": price + 0.0002,
+            "low": price - 0.0002, "close": price + 0.00005,
+            **{f"{side}_{field}": price + (0.0001 if side == "ask" else 0)
+               + (0.0002 if field == "high" else -0.0002 if field == "low"
+                  else 0.00005 if field == "close" else 0)
+               for side in ("bid", "ask") for field in ("open", "high", "low", "close")},
+        })
+    frame = pd.DataFrame(rows)
+    # Only 16:58..16:59 local remain before closure; the M5 bucket is incomplete.
+    with pytest.raises(ValueError, match="no complete M5"):
+        aggregate_m1(frame, "M5")

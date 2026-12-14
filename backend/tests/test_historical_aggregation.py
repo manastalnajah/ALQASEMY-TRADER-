@@ -40,3 +40,12 @@ def test_aggregation_date_filters_are_utc_and_end_exclusive():
     end = parse_optional_datetime("2025-01-02T00:00:00Z")
     assert start == datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc)
     assert end == datetime(2025, 1, 2, 0, 0, tzinfo=timezone.utc)
+
+
+
+def test_database_aggregation_filters_friday_weekend_closure_before_grouping():
+    assert "open_time AT TIME ZONE 'America/New_York'" in UPSERT_SQL
+    assert "EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 5" in UPSERT_SQL
+    assert "EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 6" in UPSERT_SQL
+    assert "EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 0" in UPSERT_SQL
+    assert "GROUP BY symbol_name" in UPSERT_SQL

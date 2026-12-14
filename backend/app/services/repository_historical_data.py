@@ -10,6 +10,8 @@ import re
 
 import pandas as pd
 
+from app.services.market_sessions import filter_open_m1
+
 _TIMEFRAMES = {"M5": 5, "M15": 15, "H1": 60}
 _PRICE_FIELDS = ("open", "high", "low", "close")
 
@@ -131,6 +133,10 @@ def aggregate_m1(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         raise ValueError("M1 timestamps must be valid and unique")
     if not (source["open_time"] == source["open_time"].dt.floor("min")).all():
         raise ValueError("M1 timestamps must be minute-aligned")
+    # Apply the weekly closure to source M1 rows before constructing any HTF bars.
+    source = filter_open_m1(source.reset_index(drop=True))
+    if source.empty:
+        raise ValueError("no market-open M1 candles remain after weekly closure filtering")
     source = source.sort_values("open_time").set_index("open_time")
     aggregations = {}
     for side in ("bid", "ask"):
