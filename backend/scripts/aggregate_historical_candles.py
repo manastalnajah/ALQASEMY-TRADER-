@@ -10,13 +10,15 @@ import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 
+from app.services.market_sessions import MARKET_OPEN_SQL
+
 TIMEFRAMES = {
     "M5": 5,
     "M15": 15,
     "H1": 60,
 }
 
-UPSERT_SQL = """
+UPSERT_SQL = f"""
 WITH grouped AS (
     SELECT
         symbol_name,
@@ -48,17 +50,8 @@ WITH grouped AS (
     WHERE symbol_name = $2
       AND timeframe = 'M1'
       AND is_closed = TRUE
-      -- Filter source M1 rows before grouping; PostgreSQL resolves EST/EDT
-      -- from the IANA zone rather than a fixed UTC offset.
-      AND NOT (
-          (EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 5
-           AND (EXTRACT(HOUR FROM open_time AT TIME ZONE 'America/New_York') * 60
-                + EXTRACT(MINUTE FROM open_time AT TIME ZONE 'America/New_York')) >= 1020)
-          OR EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 6
-          OR (EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 0
-              AND (EXTRACT(HOUR FROM open_time AT TIME ZONE 'America/New_York') * 60
-                   + EXTRACT(MINUTE FROM open_time AT TIME ZONE 'America/New_York')) < 1020)
-      )
+      -- Shared DST-aware New York weekly market-open predicate.
+      AND {MARKET_OPEN_SQL}
       AND ($3::timestamptz IS NULL OR open_time >= $3)
       AND ($4::timestamptz IS NULL OR open_time < $4)
     GROUP BY symbol_name,

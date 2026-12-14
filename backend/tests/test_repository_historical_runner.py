@@ -71,3 +71,29 @@ def test_local_runner_has_no_database_network_or_live_execution_imports():
             imported.add(node.module.split(".")[0])
     forbidden = {"database", "supabase", "httpx", "requests", "MetaTrader5", "trade_service"}
     assert imported.isdisjoint(forbidden)
+
+
+
+def test_spread_statistics_ignore_weekly_market_closure_rows():
+    import pandas as pd
+    from scripts.run_repository_historical_backtest import _spread_window_comparison
+
+    frame = pd.DataFrame({
+        "open_time": pd.to_datetime([
+            "2025-01-03T21:58:00Z",  # Friday before closure
+            "2025-01-03T22:00:00Z",  # Friday 17:00 EST, closed
+            "2025-01-04T12:00:00Z",  # Saturday, closed
+            "2025-01-05T22:00:00Z",  # Sunday 17:00 EST, open
+        ], utc=True),
+        "bid_open": [1.0, 1.0, 1.0, 1.0],
+        "ask_open": [1.0001, 1.0100, 1.0200, 1.0003],
+    })
+    before, after = _spread_window_comparison(
+        frame, pd.Timestamp("2025-01-03T00:00:00Z"),
+        pd.Timestamp("2025-01-06T00:00:00Z"), 0.00001,
+    )
+    assert before["observations"] == 4
+    assert after["observations"] == 2
+    assert after["median_price"] == pytest.approx(0.0002)
+    assert after["p95_price"] == pytest.approx(0.00029)
+    assert after["median_price"] != before["median_price"]

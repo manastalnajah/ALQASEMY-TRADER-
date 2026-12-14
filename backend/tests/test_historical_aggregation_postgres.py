@@ -94,3 +94,105 @@ async def _exercise_aggregation():
         assert h1["open_time"] == start + timedelta(hours=1)
     finally:
         await connection.close()
+
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="HISTORICAL_TEST_DATABASE_URL is not configured")
+def test_postgres_weekly_closure_aggregation_and_stored_row_read_filter():
+    asyncio.run(_exercise_weekly_closure())
+
+
+async def _exercise_weekly_closure():
+    import asyncpg
+    from app.services.market_sessions import MARKET_OPEN_SQL
+
+    connection = await asyncpg.connect(DATABASE_URL)
+    try:
+        await connection.execute("""
+            CREATE TEMP TABLE candles (
+                id uuid PRIMARY KEY, symbol_name text NOT NULL, timeframe text NOT NULL,
+                open_time timestamptz NOT NULL, open double precision NOT NULL,
+                high double precision NOT NULL, low double precision NOT NULL,
+                close double precision NOT NULL, volume bigint NOT NULL,
+                bid_open double precision, bid_high double precision,
+                bid_low double precision, bid_close double precision,
+                ask_open double precision, ask_high double precision,
+                ask_low double precision, ask_close double precision,
+                data_source text, is_closed boolean NOT NULL,
+                UNIQUE (symbol_name, timeframe, open_time)
+            )
+        """)
+        # Two complete M5 buckets around each side of the closure, in EST and EDT.
+        cases = [
+            ("EST", datetime(2025, 1, 3, 21, 55, tzinfo=timezone.utc),
+             datetime(2025, 1, 5, 22, 0, tzinfo=timezone.utc)),
+            ("EDT", datetime(2025, 7, 11, 20, 55, tzinfo=timezone.utc),
+             datetime(2025, 7, 13, 21, 0, tzinfo=timezone.utc)),
+        ]
+        source_rows = []
+        expected = set()
+        for label, friday_start, sunday_start in cases:
+            for stamp in (friday_start, sunday_start):
+                expected.add(stamp)
+                for minute in range(5):
+                    ts = stamp + timedelta(minutes=minute)
+                    price = 1.1 + len(source_rows) * 0.000001
+                    source_rows.append((
+                        uuid4(), label, "M1", ts, price, price + .0002,
+                        price - .0002, price + .00005, 1,
+                        price, price + .0002, price - .0002, price + .00005,
+                        price + .0001, price + .0003, price - .0001,
+                        price + .00015, "DUKASCOPY", True,
+                    ))
+            # Add rows on the closed side: Friday after 17:00 and Sunday before 17:00.
+            for stamp in (friday_start + timedelta(minutes=5),
+                          sunday_start - timedelta(minutes=5)):
+                for minute in range(5):
+                    ts = stamp + timedelta(minutes=minute)
+                    price = 1.2 + len(source_rows) * 0.000001
+                    source_rows.append((
+                        uuid4(), label, "M1", ts, price, price + .0002,
+                        price - .0002, price + .00005, 1,
+                        price, price + .0002, price - .0002, price + .00005,
+                        price + .0001, price + .0003, price - .0001,
+                        price + .00015, "DUKASCOPY", True,
+                    ))
+        await connection.executemany("""
+            INSERT INTO candles VALUES (
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
+            )
+        """, source_rows)
+        await connection.execute(
+            UPSERT_SQL.replace("uuid_generate_v4()", "gen_random_uuid()"),
+            timedelta(minutes=5), "EST", None, None, 5, "M5",
+        )
+        await connection.execute(
+            UPSERT_SQL.replace("uuid_generate_v4()", "gen_random_uuid()"),
+            timedelta(minutes=5), "EDT", None, None, 5, "M5",
+        )
+        produced = await connection.fetch(
+            "SELECT symbol_name, open_time FROM candles WHERE timeframe='M5' ORDER BY symbol_name, open_time"
+        )
+        assert {(row["symbol_name"], row["open_time"]) for row in produced} == {
+            (label, stamp) for label, friday, sunday in cases for stamp in (friday, sunday)
+        }
+
+        # A previously materialized closure-period HTF candle must be excluded at read time.
+        await connection.execute("""
+            INSERT INTO candles VALUES (
+                $1,'READTEST','M5',$2,1.1,1.2,1.0,1.1,1,
+                NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'DUKASCOPY',TRUE
+            ), (
+                $3,'READTEST','M5',$4,1.1,1.2,1.0,1.1,1,
+                NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'DUKASCOPY',TRUE
+            )
+        """, uuid4(), datetime(2025, 1, 4, 12, tzinfo=timezone.utc),
+             uuid4(), datetime(2025, 1, 3, 12, tzinfo=timezone.utc))
+        readable = await connection.fetch(
+            f"SELECT open_time FROM candles WHERE symbol_name='READTEST' AND timeframe='M5' AND {MARKET_OPEN_SQL} ORDER BY open_time"
+        )
+        assert [row["open_time"] for row in readable] == [
+            datetime(2025, 1, 3, 12, tzinfo=timezone.utc)
+        ]
+    finally:
+        await connection.close()

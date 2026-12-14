@@ -240,3 +240,22 @@ def test_historical_m5_query_is_feed_scoped_and_contract_metadata_is_selected():
     assert "tick_value_loss" in source
     assert "load_contract_spec(db, symbol, account_id=account_id)" in source
     assert "broker_key=broker_key, server_key=server_key, feed_key=feed_key" in source
+
+
+
+def test_shared_market_open_sql_is_used_for_all_database_read_windows():
+    import inspect
+    source = inspect.getsource(historical_backtest.run_symbol_historical_report)
+    assert source.count("{MARKET_OPEN_SQL}") == 3
+    assert "ORDER BY open_time DESC LIMIT 300" in source
+
+
+def test_historical_report_query_filters_stored_closure_rows_before_warmup_limit():
+    from app.services.market_sessions import MARKET_OPEN_SQL
+    import inspect
+    source = inspect.getsource(historical_backtest.run_symbol_historical_report)
+    warmup_where = source.index("AND {MARKET_OPEN_SQL}", source.index("WITH warmup"))
+    warmup_limit = source.index("LIMIT 300", source.index("WITH warmup"))
+    assert warmup_where < warmup_limit
+    assert "AND {MARKET_OPEN_SQL}" in source
+    assert "America/New_York" in MARKET_OPEN_SQL

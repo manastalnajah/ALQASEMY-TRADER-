@@ -1,23 +1,28 @@
 # Historical backtest weekly market closure
 
-All higher-timeframe aggregation paths must apply the weekly closure to source
-M1 rows **before** grouping into M5, M15, or H1:
+The weekly closure is Friday 17:00 inclusive through Sunday 17:00 exclusive
+in `America/New_York`. The implementation uses the IANA time zone and is
+therefore DST-aware:
 
-- Time zone: `America/New_York` (IANA zone; DST-aware).
-- Friday 17:00 inclusive: closed.
+- Friday 17:00 and later: closed.
 - Saturday: closed.
 - Sunday before 17:00: closed.
-- Sunday 17:00 inclusive: open again.
+- Sunday 17:00 and later: open.
 
-The local repository replay uses `app.services.market_sessions.filter_open_m1`
-inside `aggregate_m1`. The PostgreSQL aggregation script applies the equivalent
-IANA-zone predicate in its M1 source query before `GROUP BY`.
+The same SQL predicate, `MARKET_OPEN_SQL`, is shared by
+`aggregate_historical_candles.py` and the database-backed historical report
+reads. It is applied in the source M1 aggregation query and to M5/M15/H1 reads,
+including the warm-up query **before** its descending `LIMIT 300`. The local
+repository replay filters M1 through `filter_open_m1` before HTF aggregation
+and applies that same filter to the post-filter spread statistics.
 
-Existing stored higher-timeframe rows are not modified by this code change.
-Before the next database baseline, regenerate the requested HTF aggregates from
-M1 using the updated aggregation script so previously materialized bars are
-not reused. Source data files are not edited.
+**Stored HTF rows are not deleted or rewritten merely because they fall inside
+the closure.** The aggregation UPSERT inserts or updates only buckets formed
+from eligible M1 rows; it does not remove previously stored closure-period
+candles. The historical report therefore excludes such stored rows at read
+time using the shared predicate. No DELETE statement or database data mutation
+is part of this code change.
 
-**Public holidays are not handled yet.** This filter implements only the regular
-weekly closure; no holiday calendar or exceptional market-closure schedule is
-included. No strategy, calibration, or risk behavior is changed by this filter.
+**Public holidays are not handled yet.** Only the regular weekly closure is
+implemented; no holiday calendar or exceptional closure schedule is included.
+No strategy, calibration, or risk behavior is changed.

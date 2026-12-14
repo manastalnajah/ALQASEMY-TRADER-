@@ -25,6 +25,7 @@ from app.services.signal_decision import evaluate_signal_decision, enabled_strat
 from app.services.strategy_context import apply_closed_candle_strategy_context
 from app.services.regime_strategy_engine import StrategyRegistry
 from app.services.market_pricing import spread_points_to_pips
+from app.services.market_sessions import MARKET_OPEN_SQL
 
 
 _TIMEFRAME_MINUTES = {"M5": 5, "M15": 15, "H1": 60}
@@ -390,13 +391,14 @@ async def run_symbol_historical_report(
     rows = {}
     for tf in ("M5", "M15", "H1"):
         if tf == "M5":
-            query = """
+            query = f"""
                 SELECT open_time, open, high, low, close, volume, data_source, source_timezone,
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                 FROM candles
                 WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe
-                  AND is_closed = true AND open_time >= :start AND open_time < :end
+                  AND is_closed = true AND {MARKET_OPEN_SQL}
+                  AND open_time >= :start AND open_time < :end
                 ORDER BY open_time ASC
             """
         else:
@@ -404,14 +406,15 @@ async def run_symbol_historical_report(
             # then include every closed HTF candle INSIDE the requested period.
             # Limiting the whole query to the latest 300 bars before :end silently
             # discarded early-period HTF context on long backtests.
-            query = """
+            query = f"""
                 WITH warmup AS (
                     SELECT open_time, open, high, low, close, volume, data_source, source_timezone,
                            bid_open, bid_high, bid_low, bid_close,
                            ask_open, ask_high, ask_low, ask_close
                     FROM candles
                     WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe
-                      AND is_closed = true AND open_time < :start
+                      AND is_closed = true AND {MARKET_OPEN_SQL}
+                      AND open_time < :start
                     ORDER BY open_time DESC LIMIT 300
                 ), period AS (
                     SELECT open_time, open, high, low, close, volume, data_source, source_timezone,
@@ -419,7 +422,8 @@ async def run_symbol_historical_report(
                            ask_open, ask_high, ask_low, ask_close
                     FROM candles
                     WHERE feed_key=:feed_key AND symbol_name=:symbol AND timeframe=:timeframe
-                      AND is_closed = true AND open_time >= :start AND open_time < :end
+                      AND is_closed = true AND {MARKET_OPEN_SQL}
+                      AND open_time >= :start AND open_time < :end
                 )
                 SELECT * FROM warmup
                 UNION ALL

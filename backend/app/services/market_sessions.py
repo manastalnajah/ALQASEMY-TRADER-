@@ -12,6 +12,17 @@ import pandas as pd
 
 MARKET_TIMEZONE = ZoneInfo("America/New_York")
 
+# SQL predicate shared by historical HTF reads and M1 aggregation.
+MARKET_OPEN_SQL = """NOT (
+    (EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 5
+     AND (EXTRACT(HOUR FROM open_time AT TIME ZONE 'America/New_York') * 60
+          + EXTRACT(MINUTE FROM open_time AT TIME ZONE 'America/New_York')) >= 1020)
+    OR EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 6
+    OR (EXTRACT(DOW FROM open_time AT TIME ZONE 'America/New_York') = 0
+        AND (EXTRACT(HOUR FROM open_time AT TIME ZONE 'America/New_York') * 60
+             + EXTRACT(MINUTE FROM open_time AT TIME ZONE 'America/New_York')) < 1020)
+)"""
+
 
 def market_closed_mask(times) -> pd.Series:
     """Return a boolean mask for M1 open timestamps inside the weekly closure."""

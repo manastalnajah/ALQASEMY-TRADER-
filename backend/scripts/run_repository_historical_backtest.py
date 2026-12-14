@@ -32,6 +32,7 @@ from app.services.historical_backtest import (
 from app.services.portfolio_research import build_portfolio_research_report
 from app.services.regime_strategy_engine import StrategyRegistry
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
+from app.services.market_sessions import filter_open_m1
 
 
 _REQUIRED_PROFILE = (
@@ -136,6 +137,15 @@ def _spread_statistics(frame: pd.DataFrame, point: float) -> dict:
 
 
 
+
+def _spread_window_comparison(m1: pd.DataFrame, start, end, point: float) -> tuple[dict, dict]:
+    """Measure identical-period M1 spread before and after the weekly closure filter."""
+    window = m1[(m1["open_time"] >= pd.Timestamp(start)) & (m1["open_time"] < pd.Timestamp(end))]
+    before = _spread_statistics(window, point)
+    after = _spread_statistics(filter_open_m1(window), point)
+    return before, after
+
+
 def _signal_eligibility_counts(signals: list) -> dict:
     emitted = [signal for signal in signals if signal is not None]
     eligible = sum(signal.get("selection_eligible") is True for signal in emitted)
@@ -219,8 +229,9 @@ def run_local_symbol_report(
     m1 = load_paired_m1(data_dir, symbol, start=warmup_start, end=end_stamp)
     frames = {tf: aggregate_m1(m1, tf) for tf in ("M5", "M15", "H1")}
     profile = dict(profile)
-    spread_window = m1[(m1["open_time"] >= pd.Timestamp(start)) & (m1["open_time"] < pd.Timestamp(end))]
-    spread_stats = _spread_statistics(spread_window, profile["point"])
+    spread_before_stats, spread_stats = _spread_window_comparison(
+        m1, start, end, profile["point"]
+    )
     if profile.get("spread_price") is None:
         profile["spread_price"] = spread_stats["median_price"]
     if profile["spread_price"] < 0:
@@ -499,6 +510,22 @@ def run_local_symbol_report(
         },
         "spread_analysis": {
             **spread_stats,
+            "weekly_market_closure_comparison": {
+                "before_filter": {
+                    "observations": spread_before_stats["observations"],
+                    "median_price": spread_before_stats["median_price"],
+                    "p95_price": spread_before_stats["p95_price"],
+                    "median_points": spread_before_stats["median_points"],
+                    "p95_points": spread_before_stats["p95_points"],
+                },
+                "after_filter": {
+                    "observations": spread_stats["observations"],
+                    "median_price": spread_stats["median_price"],
+                    "p95_price": spread_stats["p95_price"],
+                    "median_points": spread_stats["median_points"],
+                    "p95_points": spread_stats["p95_points"],
+                },
+            },
             "strategy_entry_filter_max_spread_points": max_spread_points,
             "spread_execution_model": "per-bar observed BID/ASK OHLC; no fixed spread charged twice",
             "fallback_spread_price": profile["spread_price"],
