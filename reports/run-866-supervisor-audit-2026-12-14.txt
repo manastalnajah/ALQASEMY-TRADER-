@@ -102,8 +102,43 @@ Calibration comparison results:
 - GBPUSD low_cost: 1 OOS trade, net PnL -50.0980; 3 accepted signals across folds.
 - GBPUSD base_cost: 1 OOS trade, net PnL -49.9446; 3 accepted signals across folds.
 - GBPUSD high_cost: 0 OOS trades.
-The two training scopes (all completed candidate trades vs selection-eligible-only completed trades) report the same acceptance/trade outcome in each scenario. The fold training prefixes are explicitly marked as overlapping expanding-prefix observations.
+The two training scopes (all completed candidate trades vs selection-eligible-only completed trades) report the same acceptance/trade outcome in each scenario. This does NOT establish that eligibility has no effect: the result is INCONCLUSIVE, especially because Max DD truncates the training simulations and the OOS trade sample is zero or one per scenario. The fold training prefixes overlap and their raw trade-observation totals must not be presented as unique trades.
 Zero-trade OOS is not evidence of profitability. The admitted GBPUSD OOS trades lost money.
+
+
+8A) SUPERVISOR CORRECTION — UNIQUE TRAINING TRADES, NOT FOLD-OBSERVATION SUMS
+The previously circulated sum across all 102 expanding training folds was a count of repeated observations of overlapping prefixes. It is withdrawn as a unique-trade count and must not be used as such.
+
+The unique completed training-trade count below is taken from the longest training prefix (train_end index 525000) for each scenario, rather than summing all folds. Its completed-trade count agrees with the nested trend_following full_period trade-list length in the corresponding artifact. The final trade timestamp is the exit_time of the final completed trade in that list. Timestamps are UTC.
+
+Symbol / cost       Unique training trades   Eligible   Ineligible   Unmatched   Last training trade exit (UTC)
+EURUSD low_cost     72                       71         1            0           2020-05-12 15:50
+EURUSD base_cost    50                       49         1            0           2020-04-02 15:55
+EURUSD high_cost    44                       43         1            0           2020-03-19 19:20
+GBPUSD low_cost     126                      120        6            0           2020-08-17 00:15
+GBPUSD base_cost    122                      117        5            0           2020-08-07 17:50
+GBPUSD high_cost    68                       66         2            0           2020-05-15 18:15
+
+Interpretation and limits:
+- These are unique completed trades before the training replay's Max DD halt, not a full-period, non-halted trade universe.
+- Eligible + ineligible + unmatched reconciles to the unique completed training-trade count in every row.
+- Unmatched is zero in all six longest-prefix folds.
+- The last trade date is an observed cutoff caused by the halted simulation, not the last date on which the market or strategy could have generated a signal.
+- Do not compare these counts with sums across all 102 folds; those are repeated prefix observations.
+
+8B) FULL-PERIOD SIGNAL COUNTS FOR MARKET-CLOSURE ANALYSIS
+For market-closure comparison, use the emitted full-period strategy candidate-signal universe, not completed PnL trades or PF. These signal counts cover the full tested historical period (2020-01-01 through 2025-12-31) and are reported identically across the three cost scenarios for each symbol:
+
+Symbol              Full-period emitted candidate signals   Selection eligible   Ineligible   Missing eligibility
+EURUSD              1,554                                  1,534                20           0
+GBPUSD              1,425                                  1,375                50           0
+
+These counts are not truncated by the simulator's Max DD halt because they are produced from the full-period candidate-signal stream. They are the correct denominator for a later diagnostic comparison of candidate signals inside versus outside proposed market-closure windows. They do not mean all candidates became executed trades; the eligibility fields remain diagnostic attributes.
+
+The market-closure comparison must report, at minimum, for each symbol and proposed closure interval: total full-period candidate signals, signals whose timestamps fall inside the interval, signals outside it, and corresponding eligible/ineligible splits. PnL, PF, and completed-trade counts remain Max-DD-truncated and must be labeled as such. No closure rule is applied or approved by this report.
+
+8C) ELIGIBILITY CONCLUSION — NON-DETERMINATIVE
+The observed equality of the all-candidate and eligible-only calibration outcomes in these six reports is insufficient to conclude that eligibility has no effect. The comparison is non-determinative because training samples are Max-DD-truncated, fold prefixes overlap, and OOS outcomes contain zero or one trade per scenario. The proper conclusion is INCONCLUSIVE; no strategy or calibration change is justified by this evidence.
 
 9) DATA / EXECUTION LIMITATIONS
 The artifacts classify themselves as LOCAL_REPOSITORY_HISTORICAL_SIMULATION and illustrative_cost_scenario_not_broker_verified_financial_backtest.
