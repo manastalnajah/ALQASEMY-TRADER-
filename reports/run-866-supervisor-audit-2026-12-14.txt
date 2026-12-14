@@ -1,0 +1,195 @@
+ALQASEMY-TRADER — SUPERVISOR AUDIT REPORT
+Run 866 vs Run 861
+Prepared: 2026-12-14
+Repository: manastalnajah/ALQASEMY-TRADER-
+Branch: fix/integration-contracts
+
+1) SCOPE AND SAFETY
+This is an evidence-only audit of the original GitHub Actions artifacts for:
+- Run 861 / run ID 49087888964 / commit 0e660313a3040721d7060c9a2a0f55754ff1d39b
+- Run 866 / run ID 49111994424 / commit 434b67d6831efcd077238f375c643385c5bc1f68
+
+No strategy logic, calibration, thresholds, or risk settings were changed. This report does not authorize demo or live trading.
+
+2) EXECUTIVE RESULT
+All 12 original PnL ZIP artifacts (six matched pairs) were downloaded again from GitHub and inspected directly.
+- Portfolio-level full_period trade records: 491 in Run 861 and 491 in Run 866.
+- Exact trade-record matches: 491/491 across the six pairs.
+- For every pair, portfolio-level full_period metrics are identical.
+- For every pair, nested trend_following strategy trade records and metrics are also identical.
+- Data metadata, broker profile, and risk settings are identical in all six matched pairs.
+- Run 866 includes selection_eligibility_diagnostic metadata; this is additional diagnostic content, not a change to the historical PnL results.
+
+Conclusion: no evidence of a change in the underlying six PnL simulations between runs 861 and 866.
+
+3) MATCHED ARTIFACT PAIRS
+Symbol / cost       Run 861 artifact    Run 866 artifact    Portfolio trades each
+EURUSD low_cost     16668316752         16680515482         72
+EURUSD base_cost    16671016032         16679198057         69
+EURUSD high_cost    16668554321         16681630394         44
+GBPUSD low_cost     16668438910         16681118800         121
+GBPUSD base_cost    16668984466         16681651367         117
+GBPUSD high_cost    16667942249         16679028957         68
+TOTAL                                                        491
+
+For all six pairs:
+- full_period.trades: exact equality = true
+- full_period.metrics: exact equality = true
+- strategy_reports.trend_following.full_period.trades: exact equality = true
+- strategy_reports.trend_following.full_period.metrics: exact equality = true
+- data: exact equality = true
+- broker_profile: exact equality = true
+- risk: exact equality = true
+
+4) IMPORTANT CLARIFICATION: TWO METRIC SCOPES
+The previous Markdown analysis at reports/run-866-quant-analysis.md used values from:
+strategy_reports.trend_following.full_period.metrics
+The top-level portfolio totals are in:
+full_period.metrics
+
+These are different scopes in the JSON and can legitimately have different trade counts/metrics. The earlier discrepancy is therefore not safely described as a simple typo or changed backtest. It is a report-labeling/scope ambiguity: the previous table presented strategy-specific metrics without clearly labeling them as such, while the 491 trade comparison refers to the top-level portfolio full_period trade lists.
+
+Example: EURUSD base_cost:
+- Portfolio full_period: 69 trades; win rate 27.54%; PF 0.577516; expectancy -14.8067; return -10.2166%; max DD 10.2166%.
+- Nested trend_following strategy report: 50 trades; win rate 24.00%; PF 0.453040; expectancy -20.1044; return -10.0522%; max DD 10.0522%.
+Both metric objects are identical between runs 861 and 866. Do not mix these scopes in a single table.
+
+5) SIX SCENARIO SUMMARIES — PORTFOLIO full_period.metrics
+All values below are from the top-level full_period.metrics object in each Run 866 JSON.
+
+Symbol / cost       Trades   Win rate   PF       Expectancy   Return      Max DD
+EURUSD low_cost     72       26.39%     0.5999   -14.2183     -10.2372%   10.2372%
+EURUSD base_cost    69       27.54%     0.5775   -14.8067     -10.2166%   10.2166%
+EURUSD high_cost    44       25.00%     0.3796   -23.0426     -10.1388%   10.1388%
+GBPUSD low_cost     121      29.75%     0.7553   -8.2036      -9.9264%    10.2360%
+GBPUSD base_cost    117      30.77%     0.7471   -8.3368      -9.7541%    10.0067%
+GBPUSD high_cost    68       27.94%     0.5912   -14.5039     -9.8627%    10.0112%
+
+In all six top-level full_period results:
+- max_drawdown_halted = true
+- max_drawdown_forced_closures = 1
+- configured max_drawdown_limit_pct = 10.0
+All six returns are negative and all PF values are below 1.0.
+
+6) SIX SCENARIO SUMMARIES — NESTED trend_following REPORT
+These values explain the alternate figures shown in the previous Markdown report. They are not the top-level portfolio totals.
+
+Symbol / cost       Trades   Win rate   PF       Expectancy   Return      Max DD
+EURUSD low_cost     72       26.39%     0.5996   -14.1637     -10.1978%   10.1978%
+EURUSD base_cost    50       24.00%     0.4530   -20.1044     -10.0522%   10.0522%
+EURUSD high_cost    44       25.00%     0.3744   -23.4643     -10.3243%   10.3243%
+GBPUSD low_cost     126      30.16%     0.7684   -7.7080      -9.7121%    10.0224%
+GBPUSD base_cost    122      31.15%     0.7560   -7.9953      -9.7542%    10.0069%
+GBPUSD high_cost    68       27.94%     0.5902   -14.5565     -9.8984%    10.0469%
+
+Recommendation: correct the prior Markdown report by labeling this table explicitly as the nested strategy report, and add the portfolio-level table from section 5. Do not call either scope a typo without documenting the JSON path.
+
+7) RUN 866 WORKFLOW STATUS
+GitHub Actions job inspection:
+- backend-tests: success; existing run report records 371 passed, 0 failed, 8 warnings.
+- six synthetic PnL jobs: success.
+- deployed backend database connectivity: skipped.
+- Signal Replay matrix: skipped.
+- Rejection Diagnostics matrix: skipped.
+Skipped jobs are not passes and provide no current evidence for those checks.
+
+8) SELECTION / WALK-FORWARD DIAGNOSTICS IN RUN 866
+Each scenario contains 102 expanding chronological folds. From selection_eligibility_diagnostic:
+- EURUSD: 1,554 emitted candidates; 1,534 selection-eligible; 20 ineligible.
+- GBPUSD: 1,425 emitted candidates; 1,375 selection-eligible; 50 ineligible.
+Calibration comparison results:
+- EURUSD low/base/high: 0 OOS trades in each scenario.
+- GBPUSD low_cost: 1 OOS trade, net PnL -50.0980; 3 accepted signals across folds.
+- GBPUSD base_cost: 1 OOS trade, net PnL -49.9446; 3 accepted signals across folds.
+- GBPUSD high_cost: 0 OOS trades.
+The two training scopes (all completed candidate trades vs selection-eligible-only completed trades) report the same acceptance/trade outcome in each scenario. The fold training prefixes are explicitly marked as overlapping expanding-prefix observations.
+Zero-trade OOS is not evidence of profitability. The admitted GBPUSD OOS trades lost money.
+
+9) DATA / EXECUTION LIMITATIONS
+The artifacts classify themselves as LOCAL_REPOSITORY_HISTORICAL_SIMULATION and illustrative_cost_scenario_not_broker_verified_financial_backtest.
+- Data is local Dukascopy paired BID/ASK OHLC, not the target MT5 broker tick feed.
+- BID/ASK OHLC bars do not establish exact intrabar tick ordering or fills.
+- Commission and slippage are illustrative and not verified with the target broker.
+- Swap/financing and margin are not modeled.
+- Contract/account-currency evidence is incomplete.
+- 2025 was previously used in strategy development and is not an untouched final holdout.
+These reports are research diagnostics, not broker-verified financial backtests.
+
+10) SHA256 — ORIGINAL ZIP FILES
+Hashes below were recalculated from the ZIP files downloaded directly from GitHub during this audit.
+
+16667942249  5766247aa18a2596c388ed597ea7f231b4332790f8eef6f6b77dd3d6865fd7a1
+16668316752  0f65de780ccdd87421013207cdc094b17b2903d21046d81bfea68eb7b7c23d42
+16668438910  215090228844df9ed6460e55ceaafa836399934a230fc52dff446ea810c8be42
+16668554321  1a4aca29ec2ff1e9b342606e6ff5295dd28bf0eb7121dded08bca5efd9e52ff2
+16668984466  27e48df0fc5ef022afbbc37f433382952acdd4514a09567c896c322e3aa7a583
+16671016032  3a38aba44fec661054f030e4ae92fea797795048cf4eee695fb34a07e3c57add
+16679028957  8162395f71ff7d2de3ec40cb40b03718e0a22857f420e28271aa77b398f47336
+16679198057  d99aa8350446fffaaeeb43db69015fd3b695c23909c141106f6c166d23d2df77
+16680515482  d9b47ab8b2ab92ff5e0bc945172b91f5c2cf7bc7dd31b603f1440104b95f58f3
+16681118800  538dbaf0179ab5813e633ded487bbd6898f7aa2f764fa4c522e9537728fca185
+16681630394  d409d2c8a9339c10937c145e4ce3d87803304184b96a90b34872dc143b0ef0ec
+16681651367  0eebd7462008025b9dc065a9c892287bd350a23e89912ab71e8b2c2b4586770f
+
+11) REPRODUCIBLE EXTRACTION / COMPARISON SCRIPT
+Run this script in a directory containing the 12 files named artifact-<ID>.zip.
+It reads each ZIP's single JSON file, compares both metric scopes and metadata, and prints SHA256 hashes.
+
+--- PYTHON ---
+import zipfile, json, hashlib
+from pathlib import Path
+
+ROOT = Path(".")
+PAIRS = [
+    ("EURUSD", "low_cost", "16668316752", "16680515482"),
+    ("EURUSD", "base_cost", "16671016032", "16679198057"),
+    ("EURUSD", "high_cost", "16668554321", "16681630394"),
+    ("GBPUSD", "low_cost", "16668438910", "16681118800"),
+    ("GBPUSD", "base_cost", "16668984466", "16681651367"),
+    ("GBPUSD", "high_cost", "16667942249", "16679028957"),
+]
+
+def load(artifact_id):
+    path = ROOT / f"artifact-{artifact_id}.zip"
+    with zipfile.ZipFile(path) as z:
+        names = [n for n in z.namelist() if n.lower().endswith(".json")]
+        if len(names) != 1:
+            raise ValueError(f"{artifact_id}: expected one JSON, got {len(names)}")
+        return json.loads(z.read(names[0]))
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+for symbol, scenario, old_id, new_id in PAIRS:
+    old, new = load(old_id), load(new_id)
+    old_nested = old["strategy_reports"]["trend_following"]["full_period"]
+    new_nested = new["strategy_reports"]["trend_following"]["full_period"]
+    checks = {
+        "portfolio_trades_equal": old["full_period"]["trades"] == new["full_period"]["trades"],
+        "portfolio_metrics_equal": old["full_period"]["metrics"] == new["full_period"]["metrics"],
+        "strategy_trades_equal": old_nested["trades"] == new_nested["trades"],
+        "strategy_metrics_equal": old_nested["metrics"] == new_nested["metrics"],
+        "data_equal": old["data"] == new["data"],
+        "broker_profile_equal": old["broker_profile"] == new["broker_profile"],
+        "risk_equal": old["risk"] == new["risk"],
+    }
+    print(symbol, scenario, checks)
+    print("portfolio metrics:", new["full_period"]["metrics"])
+    print("strategy metrics:", new_nested["metrics"])
+
+for path in sorted(ROOT.glob("artifact-*.zip")):
+    print(path.name, sha256(path))
+
+12) AUDIT DECISION
+- Technical artifact comparison: PASS (491/491 portfolio trade records identical; both metric scopes also identical per pair).
+- Run 866 CI: successful for the jobs that ran; three classes of checks were skipped as stated above.
+- Financial acceptance: FAIL / NOT APPROVED. All six portfolio scenarios are net negative and hit the configured drawdown halt.
+- Demo/live readiness: NOT APPROVED.
+- Required next step is documentation correction and separately authorized completion of skipped Signal Replay, Rejection Diagnostics, and deployed DB connectivity checks.
+- Do not alter strategy, calibration, or risk settings as part of this audit.
+
+END OF REPORT
