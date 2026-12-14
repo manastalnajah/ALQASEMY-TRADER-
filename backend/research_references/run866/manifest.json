@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "workflow_run_id": 49111994424,
+  "run_commit": "434b67d6831efcd077238f375c643385c5bc1f68",
+  "source": "Run 866 workflow artifacts; portfolio full_period.trades",
+  "trade_fields": [
+    "signal_time",
+    "entry_time",
+    "exit_time",
+    "direction",
+    "volume",
+    "net_profit"
+  ],
+  "references": [
+    {
+      "file": "eurusd_synthetic_low_cost_run866.csv.gz",
+      "artifact_id": 16680515482,
+      "artifact_name": "synthetic-low_cost-cost-stress-EURUSD-pnl-2020-2025",
+      "symbol": "EURUSD",
+      "scenario": "synthetic_low_cost",
+      "trade_count": 72,
+      "archive_sha256": "d9b47ab8b2ab92ff5e0bc945172b91f5c2cf7bc7dd31b603f1440104b95f58f3",
+      "reference_sha256": "f78d1a65e22b631b392b8d1e72758a4bb8bca24256e693b1a92b9a6ac7e8110a"
+    },
+    {
+      "file": "eurusd_synthetic_base_cost_run866.csv.gz",
+      "artifact_id": 16679198057,
+      "artifact_name": "synthetic-base_cost-cost-stress-EURUSD-pnl-2020-2025",
+      "symbol": "EURUSD",
+      "scenario": "synthetic_base_cost",
+      "trade_count": 69,
+      "archive_sha256": "d99aa8350446fffaaeeb43db69015fd3b695c23909c141106f6c166d23d2df77",
+      "reference_sha256": "3a98e09c31553ef42e9eaf3c801fabf0eb7f0c0d1599d5d3b36759f75681110f"
+    },
+    {
+      "file": "eurusd_synthetic_high_cost_run866.csv.gz",
+      "artifact_id": 16681630394,
+      "artifact_name": "synthetic-high_cost-cost-stress-EURUSD-pnl-2020-2025",
+      "symbol": "EURUSD",
+      "scenario": "synthetic_high_cost",
+      "trade_count": 44,
+      "archive_sha256": "d409d2c8a9339c10937c145e4ce3d87803304184b96a90b34872dc143b0ef0ec",
+      "reference_sha256": "a3fb4b3db948581397bdb29089da2f2da6fac793a5d7c83245b4a0b436c90ef2"
+    },
+    {
+      "file": "gbpusd_synthetic_low_cost_run866.csv.gz",
+      "artifact_id": 16681118800,
+      "artifact_name": "synthetic-low_cost-cost-stress-GBPUSD-pnl-2020-2025",
+      "symbol": "GBPUSD",
+      "scenario": "synthetic_low_cost",
+      "trade_count": 121,
+      "archive_sha256": "538dbaf0179ab5813e633ded487bbd6898f7aa2f764fa4c522e9537728fca185",
+      "reference_sha256": "988832142125dcf7a648975bc6f53e0e90cbdb872040642a4e796a729457e1d6"
+    },
+    {
+      "file": "gbpusd_synthetic_base_cost_run866.csv.gz",
+      "artifact_id": 16681651367,
+      "artifact_name": "synthetic-base_cost-cost-stress-GBPUSD-pnl-2020-2025",
+      "symbol": "GBPUSD",
+      "scenario": "synthetic_base_cost",
+      "trade_count": 117,
+      "archive_sha256": "0eebd7462008025b9dc065a9c892287bd350a23e89912ab71e8b2c2b4586770f",
+      "reference_sha256": "c42e3e24a089f9c9c2e63bb42548c65fdbfe30b6adc7ac6a5938415ad61e3242"
+    },
+    {
+      "file": "gbpusd_synthetic_high_cost_run866.csv.gz",
+      "artifact_id": 16679028957,
+      "artifact_name": "synthetic-high_cost-cost-stress-GBPUSD-pnl-2020-2025",
+      "symbol": "GBPUSD",
+      "scenario": "synthetic_high_cost",
+      "trade_count": 68,
+      "archive_sha256": "8162395f71ff7d2de3ec40cb40b03718e0a22857f420e28271aa77b398f47336",
+      "reference_sha256": "0f46f6720cf9438474222bf345a46f63f2111414bb9d324bec4e747b0267377f"
+    }
+  ]
+}
