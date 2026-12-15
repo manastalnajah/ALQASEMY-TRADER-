@@ -83,7 +83,7 @@ def _pnl(direction: str, entry: float, exit_price: float, costs: ShadowCostProfi
     return gross, commission, net
 
 
-def evaluate_shadow_outcome(
+def _evaluate_shadow_outcome(
     candidate: Mapping,
     bars: Sequence[Mapping],
     costs: ShadowCostProfile,
@@ -123,7 +123,7 @@ def evaluate_shadow_outcome(
         "executed_by_portfolio": bool(candidate.get("executed_by_portfolio", False)),
         "portfolio_not_executed_reason": candidate.get("portfolio_not_executed_reason"),
         "cost_profile_id": costs.profile_id, "cost_profile_version": costs.profile_version,
-        "horizon_bars": horizon_bars, "stop_price": stop,
+        "horizon_bars": horizon_bars, "stop_price": stop, "target_price": target,
     }
 
     if len(bars) < 2:
@@ -132,9 +132,13 @@ def evaluate_shadow_outcome(
 
     first = bars[1]
     first_time = _utc(first["time"])
-    # signal_time is the decision/close timestamp; the immediately following
-    # M5 candle opens at that same instant.
-    expected = signal_time
+    # historical_backtest.py supplies signal_time as the signal candle open_time.
+    # Entry is the open of the immediately following M5 candle.
+    signal_bar_time = _utc(bars[0]["time"])
+    if signal_time != signal_bar_time:
+        return {**base, "status": "INVALID", "invalid_reason": "candidate_invalid_signal_time_mismatch",
+                "exit_time": None, "label_available_at": None, "exit_reason": "invalid_signal_time_mismatch"}
+    expected = signal_bar_time + timedelta(minutes=TIMEFRAME_MINUTES)
     if first_time != expected:
         return {**base, "status": "ENTRY_DELAYED_BY_CLOSURE", "exit_time": None,
                 "label_available_at": None, "exit_reason": "entry_not_next_m5_bar",
@@ -215,11 +219,66 @@ def evaluate_shadow_outcome(
 def _completed(base: Mapping, direction: str, entry: float, exit_price: float,
                reason: str, stamp: datetime, costs: ShadowCostProfile, bars_held: int) -> dict:
     gross, commission, net = _pnl(direction, entry, exit_price, costs)
+    risk_currency_per_lot = abs(entry - float(base.get("stop_price", entry))) / costs.tick_size * costs.tick_value_per_lot
     return {**base, "status": reason.upper(), "entry_time": base.get("entry_time"),
             "entry_price": entry, "exit_time": stamp.isoformat(),
             "label_available_at": stamp.isoformat(), "exit_price": exit_price,
             "exit_reason": reason, "bars_held": bars_held,
+            "target_price": base.get("target_price"), "intrabar_ambiguous": False,
             "gross_pnl_per_lot": gross, "commission_per_lot": commission,
             "slippage_price_per_side": costs.slippage_price_per_side,
             "net_pnl_per_lot": net,
-            "net_r": net / (abs(entry - float(base.get("stop_price", entry))) or 1.0)}
+            "risk_currency_per_lot": risk_currency_per_lot,
+            "net_r": net / risk_currency_per_lot if risk_currency_per_lot > 0 else None}
+
+
+
+def _invalid_candidate_id(candidate: Mapping) -> str | None:
+    try:
+        return _candidate_id(candidate)
+    except Exception:
+        available = {key: candidate.get(key) for key in (
+            "feed_key", "symbol", "timeframe", "strategy_id", "strategy_version",
+            "signal_time", "direction", "candidate_payload_version",
+        ) if candidate.get(key) is not None}
+        if not available:
+            return None
+        raw = json.dumps(available, sort_keys=True, separators=(",", ":"), default=str)
+        return sha256(raw.encode("utf-8")).hexdigest()
+
+
+def evaluate_shadow_outcome(
+    candidate: Mapping,
+    bars: Sequence[Mapping],
+    costs: ShadowCostProfile,
+    *,
+    horizon_bars: int = PRIMARY_HORIZON_BARS,
+) -> dict:
+    """Return a deterministic outcome; malformed candidate/data becomes INVALID."""
+    try:
+        return _evaluate_shadow_outcome(candidate, bars, costs, horizon_bars=horizon_bars)
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        reason = str(exc).strip().replace(" ", "_") or "unknown"
+        try:
+            signal_time = _utc(candidate.get("signal_time")).isoformat()
+        except Exception:
+            signal_time = None
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "labeler_version": LABELER_VERSION,
+            "candidate_id": _invalid_candidate_id(candidate),
+            "signal_time": signal_time,
+            "symbol": str(candidate.get("symbol") or "").upper() or None,
+            "direction": str(candidate.get("direction") or "").upper() or None,
+            "status": "INVALID",
+            "invalid_reason": f"candidate_invalid_{reason}",
+            "exit_reason": f"candidate_invalid_{reason}",
+            "exit_time": None,
+            "label_available_at": None,
+            "target_price": candidate.get("target_price"),
+            "intrabar_ambiguous": False,
+            "selection_eligible": bool(candidate.get("selection_eligible", False)),
+            "selected_for_portfolio": bool(candidate.get("selected_for_portfolio", False)),
+            "executed_by_portfolio": bool(candidate.get("executed_by_portfolio", False)),
+            "portfolio_not_executed_reason": candidate.get("portfolio_not_executed_reason"),
+        }
