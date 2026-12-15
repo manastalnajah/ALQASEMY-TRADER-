@@ -197,6 +197,13 @@ def test_sell_same_bar_stop_and_target_is_ambiguous_stop_first():
 def test_invalid_candidate_identity_still_returns_invalid_record():
     result = evaluate_shadow_outcome({"direction": "BUY", "signal_time": "bad"}, [], COSTS)
     assert result["status"] == "INVALID"
+    # Partial identity: an id is derived from the identity fields that are present.
+    assert isinstance(result["candidate_id"], str) and result["candidate_id"]
+
+
+def test_candidate_without_any_identity_fields_has_no_candidate_id():
+    result = evaluate_shadow_outcome({}, [], COSTS)
+    assert result["status"] == "INVALID"
     assert result["candidate_id"] is None
 
 

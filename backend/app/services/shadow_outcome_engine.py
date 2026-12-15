@@ -92,9 +92,10 @@ def _evaluate_shadow_outcome(
 ) -> dict:
     """Evaluate one candidate independently; bars begin with the signal bar.
 
-    signal_time is the signal candle close (the next candle open). A valid entry
-    must be the immediately following M5 candle. A later first
-    candle is classified as ENTRY_DELAYED_BY_CLOSURE and is not simulated.
+    signal_time is the signal candle open_time (as recorded by
+    historical_backtest.py). A valid entry is the open of the immediately
+    following M5 candle. A later first candle is classified as
+    ENTRY_DELAYED_BY_CLOSURE and is not simulated.
     """
     costs.validate()
     if horizon_bars < 1:
