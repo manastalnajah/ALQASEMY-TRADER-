@@ -1,0 +1,2 @@
+Trigger-only marker for the corrected market-closure counterfactual diagnostic.
+No strategy, calibration, risk, or source market data changes.
