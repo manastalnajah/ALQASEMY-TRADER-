@@ -1,0 +1,1 @@
+Historical evidence run request: 2025 EURUSD and GBPUSD signal replay and shared-gate rejection diagnostics only. No strategy, calibration, risk, or market-data changes. Branch: fix/integration-contracts.
