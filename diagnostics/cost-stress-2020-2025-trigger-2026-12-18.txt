@@ -1,0 +1,1 @@
+Historical PnL validation trigger only. Run EURUSD and GBPUSD walk-forward PnL for 2020-2025 under low/base/high synthetic cost assumptions. Research-only; synthetic broker profile, no strategy/risk/calibration/source-data changes. 2025 is not an untouched holdout.
