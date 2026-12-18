@@ -117,8 +117,14 @@ def load_paired_m1(data_dir: str | Path, symbol: str,
     return frame
 
 
-def aggregate_m1(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-    """Aggregate only complete, minute-aligned UTC buckets from paired M1 data."""
+def aggregate_m1(
+    frame: pd.DataFrame, timeframe: str, *, apply_market_filter: bool = True
+) -> pd.DataFrame:
+    """Aggregate complete UTC buckets, optionally applying the weekly FX closure.
+
+    The default preserves production behavior. Counterfactual diagnostics must
+    explicitly disable it for the unfiltered baseline.
+    """
     timeframe = timeframe.upper()
     if timeframe not in _TIMEFRAMES:
         raise ValueError(f"unsupported timeframe: {timeframe}")
@@ -133,10 +139,12 @@ def aggregate_m1(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         raise ValueError("M1 timestamps must be valid and unique")
     if not (source["open_time"] == source["open_time"].dt.floor("min")).all():
         raise ValueError("M1 timestamps must be minute-aligned")
-    # Apply the weekly closure to source M1 rows before constructing any HTF bars.
-    source = filter_open_m1(source.reset_index(drop=True))
-    if source.empty:
-        raise ValueError("no market-open M1 candles remain after weekly closure filtering")
+    # Keep filtering explicit so baseline and filtered counterfactuals differ.
+    source = source.reset_index(drop=True)
+    if apply_market_filter:
+        source = filter_open_m1(source)
+        if source.empty:
+            raise ValueError("no market-open M1 candles remain after weekly closure filtering")
     source = source.sort_values("open_time").set_index("open_time")
     aggregations = {}
     for side in ("bid", "ask"):

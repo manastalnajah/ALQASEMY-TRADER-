@@ -103,7 +103,7 @@ jobs:
 
   compare-signals:
     needs: counterfactual
-    if: ${{ always() && contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
+    if: ${{ needs.counterfactual.result == 'success' && contains(github.event.head_commit.message, '[run-market-closure-diag]') }}
     name: Compare baseline and filtered signals
     runs-on: ubuntu-latest
     timeout-minutes: 30

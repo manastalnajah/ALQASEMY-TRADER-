@@ -88,12 +88,18 @@ def preflight() -> int:
     summary = {"train_size": TRAIN_SIZE, "test_size": TEST_SIZE, "symbols": {}}
     for symbol in ("EURUSD", "GBPUSD"):
         raw = _load_raw(symbol)
-        baseline_frames = {tf: runner.aggregate_m1(raw, tf) for tf in ("M5", "M15", "H1")}
+        baseline_frames = {
+            tf: runner.aggregate_m1(raw, tf, apply_market_filter=False)
+            for tf in ("M5", "M15", "H1")
+        }
         baseline_m5 = runner.validate_closed_bars(baseline_frames["M5"].to_dict("records"), "M5")
         baseline_count = _period_m5_count(baseline_m5)
         keep = ~closure_mask(raw["open_time"])
         filtered_raw = raw.loc[keep].reset_index(drop=True)
-        filtered_frames = {tf: runner.aggregate_m1(filtered_raw, tf) for tf in ("M5", "M15", "H1")}
+        filtered_frames = {
+            tf: runner.aggregate_m1(filtered_raw, tf, apply_market_filter=True)
+            for tf in ("M5", "M15", "H1")
+        }
         filtered_m5 = runner.validate_closed_bars(filtered_frames["M5"].to_dict("records"), "M5")
         filtered_count = _period_m5_count(filtered_m5)
         expected = EXPECTED_BARS[symbol]
@@ -262,7 +268,15 @@ def compare_artifact_directory(directory: Path, output: Path) -> dict:
                 if not result_path.is_file():
                     missing.append(str(result_path))
                     continue
-                pair[mode] = json.loads(result_path.read_text(encoding="utf-8"))
+                result = json.loads(result_path.read_text(encoding="utf-8"))
+                identity = (result.get("symbol"), result.get("cost"), result.get("mode"))
+                expected_identity = (symbol, cost, mode)
+                if identity != expected_identity:
+                    raise SystemExit(
+                        f"artifact identity mismatch at {result_path}: "
+                        f"expected {expected_identity}, got {identity}"
+                    )
+                pair[mode] = result
             if len(pair) != 2:
                 continue
             summaries.append({
@@ -339,15 +353,15 @@ def main() -> int:
         profile_path.write_text(json.dumps(profile), encoding="utf-8")
         loaded_profile = runner._load_profile(profile_path, (symbol,))[symbol]
         original_loader = runner.load_paired_m1
+        original_aggregator = runner.aggregate_m1
         original_builder = runner.build_strategy_signals
         captured: dict[str, list] = {"signals": []}
-        baseline_spread = None
-        if args.mode == "filtered":
-            # Calculate the baseline median from the untouched original M1 stream.
-            original_m1 = _load_raw(symbol)
-            spread_window = original_m1[(original_m1["open_time"] >= pd.Timestamp(START)) & (original_m1["open_time"] < pd.Timestamp(END))]
-            baseline_spread = runner._spread_statistics(spread_window, loaded_profile["point"])["median_price"]
-            loaded_profile["spread_price"] = baseline_spread
+        # Both modes use the same spread fallback from untouched original M1.
+        # This prevents a changed spread assumption from confounding the comparison.
+        original_m1 = _load_raw(symbol)
+        spread_window = original_m1[(original_m1["open_time"] >= pd.Timestamp(START)) & (original_m1["open_time"] < pd.Timestamp(END))]
+        baseline_spread = runner._spread_statistics(spread_window, loaded_profile["point"])["median_price"]
+        loaded_profile["spread_price"] = baseline_spread
 
         def patched_loader(*a, **kw):
             frame = original_loader(*a, **kw)
@@ -355,6 +369,11 @@ def main() -> int:
                 frame = frame.loc[~closure_mask(frame["open_time"])].reset_index(drop=True)
             captured["m1_rows"] = int(len(frame))
             return frame
+
+        def patched_aggregator(frame, timeframe):
+            return original_aggregator(
+                frame, timeframe, apply_market_filter=(args.mode == "filtered")
+            )
 
         def patched_builder(*a, **kw):
             result = original_builder(*a, **kw)
@@ -367,6 +386,7 @@ def main() -> int:
             return result
 
         runner.load_paired_m1 = patched_loader
+        runner.aggregate_m1 = patched_aggregator
         runner.build_strategy_signals = patched_builder
         try:
             report = runner.run_local_symbol_report(
@@ -378,6 +398,7 @@ def main() -> int:
             )
         finally:
             runner.load_paired_m1 = original_loader
+            runner.aggregate_m1 = original_aggregator
             runner.build_strategy_signals = original_builder
 
     data = report["data"]
