@@ -1,0 +1,7 @@
+Market-closure counterfactual diagnostic launch record
+
+Purpose: trigger the existing .github/workflows/market-closure-counterfactual.yml workflow.
+Scope: EURUSD and GBPUSD; low/base/high cost; baseline/filtered; 2020-01-01 through 2025-12-31.
+Controls: diagnostic only; no strategy, calibration, risk, broker, or source market-data changes.
+Closure window: Friday 17:00 inclusive through Sunday 17:00 exclusive, America/New_York.
+Reference: backend/research_references/run866/; checksums and baseline trade parity are enforced by the existing script.
