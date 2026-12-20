@@ -178,11 +178,17 @@ class MarketStructureEngine:
             return {"approved": False, "reason": "h1_primary_direction_not_aligned"}
         if m15_trend != expected:
             return {"approved": False, "reason": "m15_confirmation_missing_or_opposed"}
-        m5_bos = f"{'BULLISH' if side == 'UP' else 'BEARISH'}_BOS"
-        if m5.get("bos") != m5_bos and m5_trend != expected:
-            return {"approved": False, "reason": "m5_entry_structure_not_aligned"}
-        if str(m5.get("choch", "NONE")).endswith("CHOCH"):
+        aligned_prefix = "BULLISH" if side == "UP" else "BEARISH"
+        opposing_prefix = "BEARISH" if side == "UP" else "BULLISH"
+        m5_bos = f"{aligned_prefix}_BOS"
+        m5_choch = str(m5.get("choch", "NONE")).upper()
+        # A CHoCH is a directional event: reject only a change against the
+        # candidate. A same-direction CHoCH may serve as the M5 entry trigger.
+        if m5_choch == f"{opposing_prefix}_CHOCH":
             return {"approved": False, "reason": "m5_countertrend_change_of_character"}
+        if (m5.get("bos") != m5_bos and m5_trend != expected
+                and m5_choch != f"{aligned_prefix}_CHOCH"):
+            return {"approved": False, "reason": "m5_entry_structure_not_aligned"}
         return {
             "approved": True,
             "reason": "confirmed_h1_m15_trend_m5_trigger_and_quant_persistence",
