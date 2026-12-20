@@ -20,7 +20,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_ROOT = REPO_ROOT / "backend"
-EXPECTED_BRANCH = "fix/integration-contracts"
+EXPECTED_BRANCH = os.environ.get("EXPECTED_BRANCH", "fix/integration-contracts")
 
 
 def _current_branch() -> str:
