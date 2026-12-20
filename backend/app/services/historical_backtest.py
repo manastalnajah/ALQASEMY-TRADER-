@@ -275,8 +275,10 @@ def build_strategy_signals(
         candles_m5 = _as_candles(window_m5)
         candles_m15 = _as_candles(closed_m15)
         candles_h1 = _as_candles(closed_h1)
-        closes = [float(x) for x in window_m5["close"]]
-        quant_report = quant.analyze_single_asset(closes)
+        # Match live evaluation: quantitative persistence is measured on
+        # the closed H1 context, not the faster M5 execution series.
+        h1_closes = [float(x) for x in closed_h1["close"]]
+        quant_report = quant.analyze_single_asset(h1_closes)
         structure = structure_engine.analyze_structure(candles_h1, candles_m15, candles_m5)
         market, snapshot, candle_time = build_historical_market_snapshot(
             symbol, current, candles_m5, candles_m15, candles_h1,
