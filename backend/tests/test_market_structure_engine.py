@@ -20,6 +20,26 @@ def _quant(**overrides):
     return report
 
 
+def test_entry_passes_only_when_quant_and_all_three_timeframes_align():
+    engine = MarketStructureEngine()
+    result = engine.evaluate_candidate(
+        {"signal": "BUY"}, _frames(), _quant()
+    )
+    assert result["approved"] is True
+    assert result["reason"] == (
+        "confirmed_h1_m15_trend_m5_trigger_and_quant_persistence"
+    )
+
+
+def test_entry_rejects_quantitative_direction_conflict():
+    engine = MarketStructureEngine()
+    result = engine.evaluate_candidate(
+        {"signal": "BUY"}, _frames(), _quant(suggested_signal="SELL")
+    )
+    assert result["approved"] is False
+    assert result["reason"] == "quant_direction_conflicts_with_candidate"
+
+
 def test_entry_requires_quantitative_trend_confirmation():
     engine = MarketStructureEngine()
     result = engine.evaluate_candidate(
