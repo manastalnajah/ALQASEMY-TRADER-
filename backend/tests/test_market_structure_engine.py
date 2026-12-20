@@ -51,11 +51,17 @@ def test_entry_requires_quantitative_trend_confirmation():
 
 def test_entry_rejects_neutral_or_unknown_m15_instead_of_treating_it_as_consent():
     engine = MarketStructureEngine()
-    for neutral in ("RANGE", "NEUTRAL", "UNKNOWN"):
+    for neutral in ("RANGE", "NEUTRAL"):
         frames = _frames(m15=neutral)
         result = engine.evaluate_candidate({"signal": "BUY"}, frames, _quant())
         assert result["approved"] is False
         assert result["reason"] == "m15_confirmation_missing_or_opposed"
+
+    unknown = engine.evaluate_candidate(
+        {"signal": "BUY"}, _frames(m15="UNKNOWN"), _quant()
+    )
+    assert unknown["approved"] is False
+    assert unknown["reason"] == "m15_structure_unavailable"
 
     result = engine.evaluate_candidate(
         {"signal": "BUY"}, _frames(m15=None), _quant()
