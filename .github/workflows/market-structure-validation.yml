@@ -92,7 +92,7 @@ jobs:
           retention-days: 30
 
   historical-replay:
-    name: Historical EURUSD and GBPUSD validation
+    name: Historical signal diagnostics (not financial PnL)
     needs: backend-validation
     if: ${{ needs.backend-validation.result == 'success' }}
     runs-on: ubuntu-latest
@@ -116,6 +116,7 @@ jobs:
       HISTORICAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alqasemy_test
       PYTHONPATH: backend
       ENABLED_STRATEGIES: trend_following
+      EXPECTED_BRANCH: fix/market-structure-confirmation
     steps:
       - name: Checkout exact repair commit
         uses: actions/checkout@v4
@@ -145,7 +146,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run EURUSD 2025 historical validation
+      - name: Validate EURUSD 2025 data and rejection diagnostics
         run: |
           python backend/scripts/run_unified_repair_validation.py \
             --data-dir data/dukascopy \
@@ -154,7 +155,16 @@ jobs:
             --end "2026-01-01T00:00:00Z" \
             --output-dir reports/market_structure_validation/EURUSD
 
-      - name: Run GBPUSD 2025 historical validation
+      - name: Replay EURUSD 2025 live-equivalent signals (no PnL)
+        run: |
+          python backend/scripts/run_repository_signal_replay.py \
+            --data-dir data/dukascopy \
+            --symbols EURUSD \
+            --start "2025-01-01T00:00:00Z" \
+            --end "2026-01-01T00:00:00Z" \
+            --output-dir reports/market_structure_validation/EURUSD/signal_replay
+
+      - name: Validate GBPUSD 2025 data and rejection diagnostics
         run: |
           python backend/scripts/run_unified_repair_validation.py \
             --data-dir data/dukascopy \
@@ -162,6 +172,15 @@ jobs:
             --start "2025-01-01T00:00:00Z" \
             --end "2026-01-01T00:00:00Z" \
             --output-dir reports/market_structure_validation/GBPUSD
+
+      - name: Replay GBPUSD 2025 live-equivalent signals (no PnL)
+        run: |
+          python backend/scripts/run_repository_signal_replay.py \
+            --data-dir data/dukascopy \
+            --symbols GBPUSD \
+            --start "2025-01-01T00:00:00Z" \
+            --end "2026-01-01T00:00:00Z" \
+            --output-dir reports/market_structure_validation/GBPUSD/signal_replay
 
       - name: Upload historical replay evidence
         if: always()
@@ -171,3 +190,7 @@ jobs:
           path: reports/market_structure_validation
           if-no-files-found: warn
           retention-days: 90
+
+      - name: State financial PnL limitation
+        if: always()
+        run: echo 'Signal replay and rejection diagnostics are not profitability evidence. Financial PnL remains blocked until exact-account contract, commission, slippage, swap and broker-timezone data are verified.' >> "$GITHUB_STEP_SUMMARY"
