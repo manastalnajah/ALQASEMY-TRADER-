@@ -232,9 +232,18 @@ async def evaluate_and_execute_strategy(
         market_data["max_spread_points"] = float(getattr(config, "max_spread_points", 35.0))
         snapshot_id = f"{broker_key}|{server_key}|{feed_key}|{symbol}|{timeframe}|{candle_time}"
 
+        # Quantitative and structural evidence are part of the entry decision,
+        # not merely post-entry monitoring. Use only the same closed H1 snapshot
+        # already loaded for this decision.
+        h1_closes = [_safe_float(c.get("close"), float("nan")) for c in candles_h1]
+        quant_report = quant_analyzer.analyze_single_asset(
+            [value for value in h1_closes if math.isfinite(value)]
+        )
+        structure_report = msce.analyze_structure(candles_h1, candles_m15, candles_list)
+
         # Shared fail-closed gate is also used by historical diagnostic replay.
         decision = evaluate_signal_decision(
-            market_data, {}, {}, snapshot_id, candle_time,
+            market_data, structure_report, quant_report, snapshot_id, candle_time,
             strategy_manager=strategy_manager, settings=config,
         )
         votes = decision["votes"]
