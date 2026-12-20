@@ -1,174 +1,202 @@
-# app/services/market_structure_engine.py
+"""Causal multi-timeframe market-structure analysis.
 
-import logging
-from typing import List, Dict
+Only closed candles are accepted by callers. Swing points are not visible until
+their right-hand confirmation bars have closed. Breaks require a close-through,
+an ATR-normalized buffer, and a fresh structural level.
+"""
+from __future__ import annotations
 
-logger = logging.getLogger("AlqasemyTrader.MSCE")
+import math
+from statistics import mean
+from typing import Any, Mapping, Sequence
+
+
+def _number(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _atr(candles: Sequence[Mapping[str, Any]], period: int = 14) -> float | None:
+    if len(candles) < period + 1:
+        return None
+    previous = _number(candles[0].get("close"))
+    if previous is None:
+        return None
+    ranges = []
+    for candle in candles[1:]:
+        high, low, close = (_number(candle.get(k)) for k in ("high", "low", "close"))
+        if high is None or low is None or close is None or high < low:
+            return None
+        ranges.append(max(high - low, abs(high - previous), abs(low - previous)))
+        previous = close
+    if len(ranges) < period:
+        return None
+    value = mean(ranges[:period])
+    for item in ranges[period:]:
+        value = ((period - 1) * value + item) / period
+    return value if value > 0 and math.isfinite(value) else None
+
 
 class MarketStructureEngine:
+    """Causal swing/BOS/CHoCH engine and fail-closed MTF entry gate."""
+
+    VERSION = "market-structure/2.0.0"
+    MIN_CANDLES = 40
+    SWING_LEFT = 2
+    SWING_RIGHT = 2
+    MAX_LEVEL_AGE = 40
+    BREAK_BUFFER_ATR = 0.05
+
     def __init__(self, quant_analyzer=None):
         self.quant = quant_analyzer
 
-    def _find_swings(self, candles: List[Dict], left: int = 2, right: int = 2) -> Dict:
-        """
-        استخراج القمم والقيعان (Fractals).
-        التقليل إلى 2 يعطي مرونة ممتازة لالتقاط الهيكل الحقيقي للسوق دون تأخير كبير.
-        """
-        swing_highs = []
-        swing_lows = []
-        
+    def _find_swings(self, candles: Sequence[Mapping[str, Any]],
+                     left: int = 2, right: int = 2) -> dict:
+        highs, lows = [], []
+        # A pivot at i is emitted only after all 'right' confirmation candles
+        # are present in this closed-candle snapshot.
         for i in range(left, len(candles) - right):
-            current_high = candles[i]['high']
-            current_low = candles[i]['low']
-            
-            is_sh = True
-            is_sl = True
-            
-            for j in range(i - left, i + right + 1):
-                if i != j:
-                    if candles[j]['high'] > current_high: is_sh = False
-                    if candles[j]['low'] < current_low: is_sl = False
-                    
-            if is_sh: swing_highs.append({"index": i, "price": current_high})
-            if is_sl: swing_lows.append({"index": i, "price": current_low})
-            
-        return {"highs": swing_highs, "lows": swing_lows}
+            high = _number(candles[i].get("high"))
+            low = _number(candles[i].get("low"))
+            if high is None or low is None:
+                continue
+            neighbours = candles[i-left:i] + candles[i+1:i+right+1]
+            nh = [_number(c.get("high")) for c in neighbours]
+            nl = [_number(c.get("low")) for c in neighbours]
+            if any(v is None for v in nh + nl):
+                continue
+            if all(high > v for v in nh):
+                highs.append({"index": i, "price": high})
+            if all(low < v for v in nl):
+                lows.append({"index": i, "price": low})
+        return {"highs": highs, "lows": lows}
 
-    def _analyze_timeframe_structure(self, candles: List[Dict], name: str) -> Dict:
-        """يحلل البنية ويمسح التاريخ لتحديد السياق الحالي."""
-        if len(candles) < 20:
-            return {"trend": "UNKNOWN", "bos": "NONE", "choch": "NONE", "structure": "UNKNOWN"}
+    def _analyze_timeframe_structure(self, candles: Sequence[Mapping[str, Any]],
+                                     name: str) -> dict:
+        if len(candles) < self.MIN_CANDLES:
+            return {"trend": "UNKNOWN", "bos": "NONE", "choch": "NONE",
+                    "structure": "UNKNOWN", "reason": "insufficient_closed_candles"}
+        atr = _atr(candles)
+        closes = [_number(c.get("close")) for c in candles]
+        if atr is None or any(v is None for v in closes):
+            return {"trend": "UNKNOWN", "bos": "NONE", "choch": "NONE",
+                    "structure": "UNKNOWN", "reason": "invalid_ohlc_or_atr"}
 
-        # استخدام مرونة أكبر في إطار M5 السريع
-        l_r = 1 if name == "M5" else 2
-        swings = self._find_swings(candles, left=l_r, right=l_r)
-        
-        highs = swings["highs"]
-        lows = swings["lows"]
-
+        swings = self._find_swings(candles, self.SWING_LEFT, self.SWING_RIGHT)
+        highs, lows = swings["highs"], swings["lows"]
         if len(highs) < 2 or len(lows) < 2:
-            return {"trend": "RANGE", "bos": "NONE", "choch": "NONE", "structure": "CONSOLIDATION"}
+            return {"trend": "UNKNOWN", "bos": "NONE", "choch": "NONE",
+                    "structure": "UNKNOWN", "reason": "insufficient_confirmed_swings"}
 
-        last_high = highs[-1]
-        prev_high = highs[-2]
-        last_low = lows[-1]
-        prev_low = lows[-2]
+        last_high, prev_high = highs[-1], highs[-2]
+        last_low, prev_low = lows[-1], lows[-2]
+        if len(candles) - 1 - last_high["index"] > self.MAX_LEVEL_AGE or len(candles) - 1 - last_low["index"] > self.MAX_LEVEL_AGE:
+            return {"trend": "UNKNOWN", "bos": "NONE", "choch": "NONE",
+                    "structure": "UNKNOWN", "reason": "stale_structural_levels"}
 
-        hh = last_high['price'] > prev_high['price']
-        lh = last_high['price'] < prev_high['price']
-        hl = last_low['price'] > prev_low['price']
-        ll = last_low['price'] < prev_low['price']
+        hh = last_high["price"] > prev_high["price"] + atr * 0.02
+        lh = last_high["price"] < prev_high["price"] - atr * 0.02
+        hl = last_low["price"] > prev_low["price"] + atr * 0.02
+        ll = last_low["price"] < prev_low["price"] - atr * 0.02
 
         structure = "RANGE"
-        if hh and hl: structure = "BULLISH"
-        elif lh and ll: structure = "BEARISH"
-        
-        bos = "NONE"
-        choch = "NONE"
-        trend_status = "NEUTRAL"
-        
-        # الاعتماد على السعر الحالي المباشر (آخر شمعة) لفحص الكسر بدلاً من متوسط الإغلاقات
-        current_price = candles[-1]['close']
+        if hh and hl:
+            structure = "BULLISH"
+        elif lh and ll:
+            structure = "BEARISH"
 
-        if current_price > last_high['price']:
+        previous_close, current_close = closes[-2], closes[-1]
+        buffer = atr * self.BREAK_BUFFER_ATR
+        bullish_break = previous_close <= last_high["price"] and current_close > last_high["price"] + buffer
+        bearish_break = previous_close >= last_low["price"] and current_close < last_low["price"] - buffer
+
+        bos, choch = "NONE", "NONE"
+        trend = {"BULLISH": "TREND_UP", "BEARISH": "TREND_DOWN"}.get(structure, "RANGE")
+        if bullish_break:
             if structure == "BULLISH":
-                bos = "BULLISH_BOS"
-                trend_status = "TREND_UP"
-            elif structure == "BEARISH" or structure == "RANGE":
-                choch = "BULLISH_CHOCH"
-                trend_status = "TRANSITION_UP"
-                
-        elif current_price < last_low['price']:
+                bos, trend = "BULLISH_BOS", "TREND_UP"
+            else:
+                choch, trend = "BULLISH_CHOCH", "TRANSITION_UP"
+        elif bearish_break:
             if structure == "BEARISH":
-                bos = "BEARISH_BOS"
-                trend_status = "TREND_DOWN"
-            elif structure == "BULLISH" or structure == "RANGE":
-                choch = "BEARISH_CHOCH"
-                trend_status = "TRANSITION_DOWN"
-
-        if trend_status == "NEUTRAL":
-            if structure == "BULLISH": trend_status = "TREND_UP"
-            elif structure == "BEARISH": trend_status = "TREND_DOWN"
-            else: trend_status = "RANGE"
+                bos, trend = "BEARISH_BOS", "TREND_DOWN"
+            else:
+                choch, trend = "BEARISH_CHOCH", "TRANSITION_DOWN"
 
         return {
-            "trend": trend_status, 
-            "structure": structure, 
-            "bos": bos, 
-            "choch": choch,
-            "last_high": last_high['price'], 
-            "last_low": last_low['price']
+            "trend": trend, "structure": structure, "bos": bos, "choch": choch,
+            "last_high": last_high["price"], "last_low": last_low["price"],
+            "last_high_index": last_high["index"], "last_low_index": last_low["index"],
+            "atr": atr, "swing_count_high": len(highs), "swing_count_low": len(lows),
+            "version": self.VERSION, "reason": "confirmed_closed_candle_structure",
         }
 
-    def analyze_structure(self, candles_h1: List[Dict], candles_m15: List[Dict], candles_m5: List[Dict]) -> Dict:
+    def analyze_structure(self, candles_h1, candles_m15, candles_m5) -> dict:
         return {
             "H1": self._analyze_timeframe_structure(candles_h1, "H1"),
             "M15": self._analyze_timeframe_structure(candles_m15, "M15"),
-            "M5": self._analyze_timeframe_structure(candles_m5, "M5")
+            "M5": self._analyze_timeframe_structure(candles_m5, "M5"),
+            "version": self.VERSION,
         }
 
-    def evaluate_candidate(self, candidate_signal: Dict, structure: Dict, quant_report: Dict) -> Dict:
-        """
-        بوابة العبور المرنة والمحسنة.
-        تسمح بفرص الانعكاس السريع والتصحيحات إذا كانت مدعومة من M5.
-        """
+    def evaluate_candidate(self, candidate_signal: dict, structure: dict,
+                           quant_report: dict) -> dict:
         signal = str(candidate_signal.get("signal", "")).upper()
-        if signal not in ["BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"]:
-            return {"approved": False, "reason": f"Invalid signal: {signal}"}
+        if not signal.startswith(("BUY", "SELL")):
+            return {"approved": False, "reason": "invalid_or_non_directional_signal"}
+        side = "UP" if signal.startswith("BUY") else "DOWN"
 
-        is_buy = signal.startswith("BUY")
-        is_sell = signal.startswith("SELL")
-        
-        h1 = structure["H1"]
-        m15 = structure["M15"]
-        m5 = structure["M5"]
+        if not isinstance(structure, dict) or not isinstance(quant_report, dict):
+            return {"approved": False, "reason": "missing_structure_or_quant_report"}
+        h1, m15, m5 = (structure.get(k) or {} for k in ("H1", "M15", "M5"))
+        for name, frame in (("H1", h1), ("M15", m15), ("M5", m5)):
+            if frame.get("trend") in (None, "UNKNOWN") or frame.get("reason") in {
+                "insufficient_closed_candles", "invalid_ohlc_or_atr",
+                "insufficient_confirmed_swings", "stale_structural_levels",
+            }:
+                return {"approved": False, "reason": f"{name.lower()}_structure_unavailable"}
 
-        # ========================================================
-        # 1. شروط الموافقة (Approval Criteria)
-        # ========================================================
-        if is_buy:
-            # صيد ارتداد (Reversion) قوي على إطار M5 السريع
-            if m5["bos"] == "BULLISH_BOS" or m5["choch"] == "BULLISH_CHOCH":
-                return {"approved": True, "reason": "BUY approved: Momentum shifting up on M5 (BOS/CHoCH)."}
-            
-            # توافق عام صاعد (H1 صاعد، و M15 لا يعارضه)
-            if h1["trend"] in ["TREND_UP", "TRANSITION_UP"] and m15["trend"] != "TREND_DOWN":
-                return {"approved": True, "reason": "BUY approved: Trend Continuation (H1 Bullish context)."}
+        quant_status = str(quant_report.get("status", "")).lower()
+        if quant_status != "success":
+            return {"approved": False, "reason": "quant_analysis_unavailable"}
+        regime = str(quant_report.get("market_regime", "")).upper()
+        if regime != "TRENDING":
+            return {"approved": False, "reason": f"quant_regime_not_trending:{regime or 'UNKNOWN'}"}
+        hurst = _number(quant_report.get("hurst_exponent"))
+        if hurst is None or hurst <= 0.55:
+            return {"approved": False, "reason": "quant_trend_persistence_not_confirmed"}
+        quant_signal = str(quant_report.get("suggested_signal", "NEUTRAL")).upper()
+        if quant_signal in {"BUY", "SELL"} and quant_signal != signal:
+            return {"approved": False, "reason": "quant_direction_conflicts_with_candidate"}
 
-        if is_sell:
-            # صيد ارتداد (Reversion) قوي على إطار M5 السريع
-            if m5["bos"] == "BEARISH_BOS" or m5["choch"] == "BEARISH_CHOCH":
-                return {"approved": True, "reason": "SELL approved: Momentum shifting down on M5 (BOS/CHoCH)."}
-            
-            # توافق عام هابط (H1 هابط، و M15 لا يعارضه)
-            if h1["trend"] in ["TREND_DOWN", "TRANSITION_DOWN"] and m15["trend"] != "TREND_UP":
-                return {"approved": True, "reason": "SELL approved: Trend Continuation (H1 Bearish context)."}
+        h1_trend, m15_trend, m5_trend = h1.get("trend"), m15.get("trend"), m5.get("trend")
+        expected = f"TREND_{side}"
+        if h1_trend != expected:
+            return {"approved": False, "reason": "h1_primary_direction_not_aligned"}
+        if m15_trend != expected:
+            return {"approved": False, "reason": "m15_confirmation_missing_or_opposed"}
+        m5_bos = f"{'BULLISH' if side == 'UP' else 'BEARISH'}_BOS"
+        if m5.get("bos") != m5_bos and m5_trend != expected:
+            return {"approved": False, "reason": "m5_entry_structure_not_aligned"}
+        if str(m5.get("choch", "NONE")).endswith("CHOCH"):
+            return {"approved": False, "reason": "m5_countertrend_change_of_character"}
+        return {
+            "approved": True,
+            "reason": "confirmed_h1_m15_trend_m5_trigger_and_quant_persistence",
+            "evidence": {"side": side, "hurst": hurst, "quant_regime": regime,
+                         "h1": h1_trend, "m15": m15_trend, "m5": m5_trend},
+        }
 
-        # ========================================================
-        # 2. شروط الرفض (إذا لم تتحقق الموافقة أعلاه)
-        # ========================================================
-        if is_buy and h1["trend"] == "TREND_DOWN" and m15["trend"] == "TREND_DOWN":
-            return {"approved": False, "reason": "BUY rejected: Strong H1/M15 Bearish flow. No Bullish signs on M5."}
-            
-        if is_sell and h1["trend"] == "TREND_UP" and m15["trend"] == "TREND_UP":
-            return {"approved": False, "reason": "SELL rejected: Strong H1/M15 Bullish flow. No Bearish signs on M5."}
-
-        return {"approved": False, "reason": "NO_TRADE: Lack of compelling multi-timeframe structural evidence."}
-
-    def evaluate_open_position(self, position_side: str, structure: Dict, quant_report: Dict) -> Dict:
-        """إدارة الصفقات النشطة (Bailout)."""
-        trend_h1 = structure["H1"]["trend"]
-        struct_m15 = structure["M15"]["trend"]
-        choch_m15 = structure["M15"]["choch"]
-        
-        position_side = str(position_side).upper()
-
-        if position_side == "BUY":
-            if trend_h1 in ["TREND_DOWN", "TRANSITION_DOWN"] and (struct_m15 == "TREND_DOWN" or choch_m15 == "BEARISH_CHOCH"):
-                return {"action": "CLOSE", "reason": "MSCE Bailout: Total Bearish Reversal against BUY."}
-        
-        elif position_side == "SELL":
-            if trend_h1 in ["TREND_UP", "TRANSITION_UP"] and (struct_m15 == "TREND_UP" or choch_m15 == "BULLISH_CHOCH"):
-                return {"action": "CLOSE", "reason": "MSCE Bailout: Total Bullish Reversal against SELL."}
-
-        return {"action": "HOLD", "reason": "Structure supports current position."}
+    def evaluate_open_position(self, position_side: str, structure: dict,
+                               quant_report: dict) -> dict:
+        side = str(position_side).upper()
+        h1 = structure.get("H1", {})
+        m15 = structure.get("M15", {})
+        if side == "BUY" and h1.get("trend") == "TREND_DOWN" and m15.get("trend") == "TREND_DOWN":
+            return {"action": "CLOSE", "reason": "MSCE bailout: confirmed H1/M15 bearish reversal"}
+        if side == "SELL" and h1.get("trend") == "TREND_UP" and m15.get("trend") == "TREND_UP":
+            return {"action": "CLOSE", "reason": "MSCE bailout: confirmed H1/M15 bullish reversal"}
+        return {"action": "HOLD", "reason": "no confirmed opposing H1/M15 structure"}
