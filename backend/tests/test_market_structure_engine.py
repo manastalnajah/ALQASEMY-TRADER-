@@ -68,11 +68,36 @@ def test_entry_rejects_countertrend_m5_change_of_character():
     engine = MarketStructureEngine()
     result = engine.evaluate_candidate(
         {"signal": "BUY"},
-        _frames(m5="TRANSITION_DOWN", m5_choch="BEARISH_CHOCH"),
+        _frames(m5="TREND_UP", m5_choch="BEARISH_CHOCH"),
         _quant(),
     )
     assert result["approved"] is False
-    assert result["reason"] == "m5_entry_structure_not_aligned"
+    assert result["reason"] == "m5_countertrend_change_of_character"
+
+
+def test_entry_accepts_same_direction_m5_change_of_character_as_trigger():
+    engine = MarketStructureEngine()
+    result = engine.evaluate_candidate(
+        {"signal": "BUY"},
+        _frames(m5="TRANSITION_UP", m5_choch="BULLISH_CHOCH"),
+        _quant(),
+    )
+    assert result["approved"] is True
+    assert result["reason"] == (
+        "confirmed_h1_m15_trend_m5_trigger_and_quant_persistence"
+    )
+
+
+def test_sell_entry_rejects_bullish_countertrend_m5_change_of_character():
+    engine = MarketStructureEngine()
+    frames = {
+        "H1": {"trend": "TREND_DOWN", "bos": "BEARISH_BOS", "choch": "NONE"},
+        "M15": {"trend": "TREND_DOWN", "bos": "NONE", "choch": "NONE"},
+        "M5": {"trend": "TREND_DOWN", "bos": "NONE", "choch": "BULLISH_CHOCH"},
+    }
+    result = engine.evaluate_candidate({"signal": "SELL"}, frames, _quant())
+    assert result["approved"] is False
+    assert result["reason"] == "m5_countertrend_change_of_character"
 
 
 def test_entry_requires_h1_and_m15_directional_alignment():
