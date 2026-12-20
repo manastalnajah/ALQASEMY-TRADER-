@@ -12,8 +12,10 @@ from typing import Any
 from app.services.regime_strategy_engine import (
     Regime, StrategyEngine, StrategySignal, RegimeAssessment,
 )
+from app.services.market_structure_engine import MarketStructureEngine
 
 _engine = StrategyEngine()
+_structure_engine = MarketStructureEngine()
 ACTIVE_STRATEGY_ID = "trend_following"
 MIN_CANDIDATE_SCORE = 65.0
 
@@ -103,13 +105,26 @@ def evaluate_signal_decision(
             if emerging is not None:
                 signal, scoring_assessment = emerging
 
+    # A generated alpha is only a candidate. It must also pass causal
+    # H1/M15/M5 structure and independent quantitative persistence checks.
+    structure_gate = (
+        _structure_engine.evaluate_candidate(
+            {"signal": signal.direction.value}, structure_report, quant_report
+        ) if signal is not None else
+        {"approved": False, "reason": "no_strategy_candidate"}
+    )
+    if signal is not None and not structure_gate.get("approved", False):
+        signal = None
+
     score = _candidate_score(signal, scoring_assessment, market_data) if signal else 0.0
     eligible = bool(signal is not None and score >= MIN_CANDIDATE_SCORE)
     selected = signal if eligible else None
     direction = selected.direction.value if selected else "HOLD"
     reason = (
         "single_trend_following_candidate_selected" if selected else
-        ("trend_candidate_below_quality_floor" if signal else decision.reason)
+        ("trend_candidate_below_quality_floor" if signal else
+         (structure_gate.get("reason") if structure_gate.get("reason") != "no_strategy_candidate"
+          else decision.reason))
     )
 
     strategy_votes = {
@@ -176,6 +191,7 @@ def evaluate_signal_decision(
         "approved": selected is not None,
         "direction": direction,
         "reason": reason,
+        "structure_gate": structure_gate,
         "stage": "alpha_candidate" if selected else "regime_or_signal",
         "votes": (),
         "consensus": consensus,
