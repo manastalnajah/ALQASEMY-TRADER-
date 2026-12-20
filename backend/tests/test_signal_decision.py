@@ -124,6 +124,29 @@ def test_shared_gate_emits_only_versioned_trend_candidate_without_live_promotion
     )
 
 
+def test_shared_decision_vetoes_generated_alpha_when_structure_gate_rejects(monkeypatch):
+    expected = _decision(candidate=True)
+    monkeypatch.setattr(
+        signal_decision._engine, "evaluate",
+        lambda market, snapshot_id, candle_time: expected,
+    )
+    monkeypatch.setattr(
+        signal_decision._structure_engine, "evaluate_candidate",
+        lambda candidate, structure, quant: {
+            "approved": False, "reason": "m15_confirmation_missing_or_opposed"
+        },
+    )
+    result = signal_decision.evaluate_signal_decision(
+        {"symbol": "EURUSD"}, _structure_report(), _quant_report(),
+        "snapshot-1", "2025-12-01T10:00:00+00:00",
+    )
+    assert result["approved"] is False
+    assert result["direction"] == "HOLD"
+    assert result["reason"] == "m15_confirmation_missing_or_opposed"
+    assert result["strategy_candidates"] == {}
+    assert result["structure_gate"]["approved"] is False
+
+
 def test_shared_gate_fails_closed_when_trend_strategy_has_no_signal(monkeypatch):
     result = _evaluate(monkeypatch, candidate=False)
 
