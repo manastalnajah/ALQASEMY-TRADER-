@@ -173,9 +173,9 @@ async def evaluate_and_execute_strategy(
             pos_type = str(open_position["position_type"]).upper()
             pos_side = "BUY" if pos_type in ["0", "BUY"] else "SELL"
 
-            # Legacy structural analytics remain available for managing an
-            # existing position, but are not computed for a new trend signal.
-            close_prices = [float(c["close"]) for c in candles_list]
+            # Existing-position bailout uses the same closed H1 quantitative
+            # context as the new-entry gate; M5 remains the execution timeframe.
+            close_prices = [float(c["close"]) for c in candles_h1]
             quant_report = quant_analyzer.analyze_single_asset(close_prices)
             structure_report = msce.analyze_structure(candles_h1, candles_m15, candles_list)
             eval_pos = msce.evaluate_open_position(pos_side, structure_report, quant_report)
