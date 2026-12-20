@@ -64,6 +64,21 @@ def _decision(*, candidate=True, regime=Regime.TRENDING):
     )
 
 
+def _structure_report():
+    return {
+        "H1": {"trend": "TREND_UP", "bos": "BULLISH_BOS", "choch": "NONE"},
+        "M15": {"trend": "TREND_UP", "bos": "NONE", "choch": "NONE"},
+        "M5": {"trend": "TREND_UP", "bos": "NONE", "choch": "NONE"},
+    }
+
+
+def _quant_report():
+    return {
+        "status": "success", "market_regime": "TRENDING",
+        "hurst_exponent": 0.63, "suggested_signal": "NEUTRAL",
+    }
+
+
 def _evaluate(monkeypatch, *, candidate=True, settings=None):
     expected = _decision(candidate=candidate)
     monkeypatch.setattr(
@@ -77,8 +92,8 @@ def _evaluate(monkeypatch, *, candidate=True, settings=None):
             "spread_points": 10.0,
             "max_spread_points": 350.0,
         },
-        {},
-        {"status": "success"},
+        _structure_report(),
+        _quant_report(),
         "snapshot-1",
         "2025-12-01T10:00:00+00:00",
         settings=settings,
@@ -163,7 +178,7 @@ def test_transition_fallback_can_only_emit_trend_following(monkeypatch):
 
     result = signal_decision.evaluate_signal_decision(
         {"symbol": "EURUSD", "max_spread_points": 350.0},
-        {}, {}, "snapshot-1", "2025-12-01T10:00:00+00:00",
+        _structure_report(), _quant_report(), "snapshot-1", "2025-12-01T10:00:00+00:00",
     )
 
     assert result["approved"] is True
@@ -195,7 +210,7 @@ def test_below_floor_trend_candidate_is_retained_for_diagnostics_but_not_selecte
     monkeypatch.setattr(signal_decision, "_candidate_score", lambda *args: 64.0)
 
     result = signal_decision.evaluate_signal_decision(
-        {"symbol": "EURUSD"}, {}, {}, "snapshot-1",
+        {"symbol": "EURUSD"}, _structure_report(), _quant_report(), "snapshot-1",
         "2025-12-01T10:00:00+00:00",
     )
 
