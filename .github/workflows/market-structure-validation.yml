@@ -116,6 +116,10 @@ jobs:
       HISTORICAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/alqasemy_test
       PYTHONPATH: backend
       ENABLED_STRATEGIES: trend_following
+      MT5_API_KEY: ci-test-key
+      REQUIRE_MT5_API_KEY: "true"
+      CONTROL_API_KEY: ci-control-key
+      REQUIRE_CONTROL_API_KEY: "true"
       EXPECTED_BRANCH: fix/market-structure-confirmation
     steps:
       - name: Checkout exact repair commit
