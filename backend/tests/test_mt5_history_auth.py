@@ -2,6 +2,9 @@ import asyncio
 
 import pytest
 from fastapi import HTTPException
+from types import SimpleNamespace
+
+from app.api.v1 import mt5_router
 from starlette.requests import Request
 
 from app.api.v1 import history_router
@@ -45,6 +48,11 @@ def _payload():
 
 
 def test_history_sync_rejects_missing_mt5_key(monkeypatch):
+    # Keep the production fail-closed policy, but provide a configured test key.
+    monkeypatch.setattr(
+        mt5_router, "config",
+        SimpleNamespace(require_mt5_api_key=True, mt5_api_key="ci-test-key"),
+    )
     async def should_not_run(_):
         raise AssertionError("history persistence must not run without auth")
 
@@ -59,6 +67,10 @@ def test_history_sync_rejects_missing_mt5_key(monkeypatch):
 
 
 def test_history_sync_accepts_configured_mt5_key(monkeypatch):
+    monkeypatch.setattr(
+        mt5_router, "config",
+        SimpleNamespace(require_mt5_api_key=True, mt5_api_key="ci-test-key"),
+    )
     async def accepted(_):
         return True
 
