@@ -18,6 +18,31 @@ disabled profile/engine resolves to no engine. Duplicate registrations are
 rejected. This foundation is not wired into live execution yet, so it cannot
 change current trading behaviour or silently suppress/alter existing signals.
 
+## Directional extraction status
+
+The current trend-following evaluator now accepts an explicit direction constraint,
+and exposes `BuyTrendFollowingEngine` and `SellTrendFollowingEngine`. Each engine
+can only request its own direction; the legacy `TrendFollowingStrategy` remains
+available as the parity-compatible adapter. This is an extraction seam, not yet
+four independent production engines: the directional classes still share the
+existing feature calculations and the legacy live/historical paths have not
+been switched to the new classes. No signal routing or trading behaviour changed.
+
+The call-site review found:
+- live entry evaluation loads closed M5/M15/H1 candles in
+  `strategy_evaluator.py` and delegates the shared decision to `signal_decision.py`;
+- `signal_decision.py` calls `StrategyEngine` and has a separate transition-regime
+  fallback that also invokes the canonical trend strategy;
+- historical replay in `historical_backtest.py` calls the same
+  `evaluate_signal_decision` function for each closed M5 decision;
+- `market_structure_engine.py` is a downstream directional confirmation/veto,
+  not the alpha generator.
+
+Consequently, the next integration must update both the normal and transition
+candidate paths together, and preserve a single shared decision contract for
+live and historical replay. Market-specific bindings must not be activated until
+the symbol inventory and explicit profiles are complete.
+
 ## Required migration sequence
 
 1. Inventory every signal-generation, regime, structure, and historical-replay call site.
