@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/market-structure-confirmation
+      - feat/independent-market-direction-engines
     paths:
       - "backend/**"
       - "scripts/**"
@@ -120,7 +121,7 @@ jobs:
       REQUIRE_MT5_API_KEY: "true"
       CONTROL_API_KEY: ci-control-key
       REQUIRE_CONTROL_API_KEY: "true"
-      EXPECTED_BRANCH: fix/market-structure-confirmation
+      EXPECTED_BRANCH: ${{ github.ref_name }}
     steps:
       - name: Checkout exact repair commit
         uses: actions/checkout@v4
