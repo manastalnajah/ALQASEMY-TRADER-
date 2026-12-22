@@ -394,3 +394,33 @@ def test_regime_classifier_marks_directional_efficiency_collapse_as_transition()
     assert result.regime is Regime.TRANSITION
     assert result.reason == "trend_momentum_decay_after_prior_directional_efficiency"
     assert result.evidence["trend_momentum_decay"] == 1.0
+
+
+def test_buy_and_sell_trend_engines_pass_disjoint_direction_constraints(monkeypatch):
+    from app.services.regime_strategy_engine import (
+        BuyTrendFollowingEngine, SellTrendFollowingEngine, Direction,
+        TrendFollowingStrategy,
+    )
+
+    observed = []
+
+    def capture(self, identity, regime, market, h1, m15, m5, *, allowed_direction=None):
+        observed.append(allowed_direction)
+        return None
+
+    monkeypatch.setattr(TrendFollowingStrategy, "evaluate", capture)
+    args = (None, None, {}, [], [], [])
+    assert BuyTrendFollowingEngine().evaluate(*args) is None
+    assert SellTrendFollowingEngine().evaluate(*args) is None
+    assert observed == [Direction.BUY, Direction.SELL]
+
+
+def test_directional_trend_engine_rejects_hold_or_ambiguous_filter():
+    from app.services.regime_strategy_engine import (
+        Direction, TrendFollowingStrategy,
+    )
+
+    with pytest.raises(ValueError, match="allowed_direction"):
+        TrendFollowingStrategy().evaluate(
+            None, None, {}, [], [], [], allowed_direction=Direction.HOLD
+        )
