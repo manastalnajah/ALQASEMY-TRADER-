@@ -628,8 +628,8 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
         "max_spread_points_legacy_fallback": float(config.max_spread_points),
         "warmup_skips": dict(skip_counts),
         "spread_filter_note": f"Entry layer gates normalized ASK-BID spread in pips; configured MAX_SPREAD_PIPS={config.max_spread_pips}. Dukascopy quote_point={quote_point}; this is normalized independently of broker MT5 SYMBOL_POINT.",
-        "scope_note": "Uses the same single trend-following decision gate as production. Execution, broker sizing, fills and PnL are not simulated.",
-        "policy": "Only trend_following@3.1.0 is evaluated. One strategy candidate is scored; no cross-strategy voting or arbitration occurs. Closed-candle synchronization, regime, spread, entry geometry and account-risk gates remain independent.",
+        "scope_note": "Uses the same open-intraday candidate path as production. Execution, broker sizing, fills and PnL are not simulated.",
+        "policy": "Only open_intraday@1.0.0 is evaluated. Latest closed M5 candle direction generates candidates without alpha filters. Closed-candle synchronization, spread-cost, ATR protection and account-risk gates remain independent.",
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{symbol}_REJECTION_DIAGNOSTICS_{start:%Y%m%d}_{end:%Y%m%d}"
