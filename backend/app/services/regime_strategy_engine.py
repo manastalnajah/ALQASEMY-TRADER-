@@ -400,7 +400,10 @@ class TrendFollowingStrategy:
 
     def evaluate(self, identity: MarketIdentity, regime: RegimeAssessment, market: Mapping[str, Any],
                  h1: Sequence[Mapping[str, Any]], m15: Sequence[Mapping[str, Any]],
-                 m5: Sequence[Mapping[str, Any]]) -> StrategySignal | None:
+                 m5: Sequence[Mapping[str, Any]], *,
+                 allowed_direction: Direction | None = None) -> StrategySignal | None:
+        if allowed_direction not in (None, Direction.BUY, Direction.SELL):
+            raise ValueError("allowed_direction must be BUY, SELL, or None")
         # Regime is a context filter, not a substitute for the strategy's own
         # directional and entry evidence.
         if regime.regime is not Regime.TRENDING or regime.confidence < 0.58:
@@ -483,13 +486,15 @@ class TrendFollowingStrategy:
             and body_ratio >= 0.40 and close_location <= 0.30
         )
 
-        if long_bias and touched_long and bullish_trigger:
+        if (allowed_direction in (None, Direction.BUY)
+                and long_bias and touched_long and bullish_trigger):
             entry = _finite(market.get("ask")) or close
             stop = min(pullback_low - 0.10 * atr, entry - 1.0 * atr)
             direction = Direction.BUY
             risk = entry - stop
             target = entry + 2.0 * risk
-        elif short_bias and touched_short and bearish_trigger:
+        elif (allowed_direction in (None, Direction.SELL)
+                and short_bias and touched_short and bearish_trigger):
             entry = _finite(market.get("bid")) or close
             stop = max(pullback_high + 0.10 * atr, entry + 1.0 * atr)
             direction = Direction.SELL
@@ -532,6 +537,34 @@ class TrendFollowingStrategy:
         )
 
 
+class BuyTrendFollowingEngine(TrendFollowingStrategy):
+    """BUY-only directional engine; SELL conditions cannot emit from this instance."""
+
+    direction = Direction.BUY
+
+    def evaluate(self, identity: MarketIdentity, regime: RegimeAssessment,
+                 market: Mapping[str, Any], h1: Sequence[Mapping[str, Any]],
+                 m15: Sequence[Mapping[str, Any]],
+                 m5: Sequence[Mapping[str, Any]]) -> StrategySignal | None:
+        return super().evaluate(
+            identity, regime, market, h1, m15, m5,
+            allowed_direction=self.direction,
+        )
+
+
+class SellTrendFollowingEngine(TrendFollowingStrategy):
+    """SELL-only directional engine; BUY conditions cannot emit from this instance."""
+
+    direction = Direction.SELL
+
+    def evaluate(self, identity: MarketIdentity, regime: RegimeAssessment,
+                 market: Mapping[str, Any], h1: Sequence[Mapping[str, Any]],
+                 m15: Sequence[Mapping[str, Any]],
+                 m5: Sequence[Mapping[str, Any]]) -> StrategySignal | None:
+        return super().evaluate(
+            identity, regime, market, h1, m15, m5,
+            allowed_direction=self.direction,
+        )
 
 
 class StrategyRegistry:
