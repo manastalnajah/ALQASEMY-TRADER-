@@ -40,4 +40,4 @@ def test_stale_environment_cannot_reactivate_retired_strategies():
             "golden", "mean_reversion", "orb_breakout", "smart_limits"
         )
 
-    assert enabled_strategy_names(OldDeploymentConfig()) == ("trend_following",)
+    assert enabled_strategy_names(OldDeploymentConfig()) == ("open_intraday",)
