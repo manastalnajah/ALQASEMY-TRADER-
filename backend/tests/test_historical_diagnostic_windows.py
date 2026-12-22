@@ -21,10 +21,10 @@ def test_diagnostic_windows_match_live_closed_candle_limits():
         m5, m15, h1, len(m5) - 1, decision_time
     )
 
-    assert len(window_m5) == 250
+    assert len(window_m5) == 300
     assert len(closed_m15) == 100
     assert len(closed_h1) == 100
-    assert window_m5.iloc[0]["open_time"] == m5.iloc[50]["open_time"]
+    assert window_m5.iloc[0]["open_time"] == m5.iloc[0]["open_time"]
     assert (closed_m15["close_time"] <= decision_time).all()
     assert (closed_h1["close_time"] <= decision_time).all()
 
