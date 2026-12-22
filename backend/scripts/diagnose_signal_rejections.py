@@ -21,6 +21,8 @@ from app.services.historical_backtest import (
 from app.services.repository_historical_data import aggregate_m1, load_paired_m1
 from app.services.signal_decision import evaluate_signal_decision
 from app.services.regime_strategy_engine import _atr as _calculate_h1_wilder_atr
+from app.services.quant_analyzer import QuantAnalyzer
+from app.services.market_structure_engine import MarketStructureEngine
 from app.strategies.strategy_manager import manager as strategy_manager
 from app.config import config
 
@@ -37,7 +39,7 @@ def _production_closed_windows(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataF
                               m15_close_times=None, h1_close_times=None):
     """Return the same closed-candle windows and limits used by live evaluation.
 
-    Production loads 250 M5 candles and 100 candles for each higher timeframe.
+    Production loads 500 M5 candles and 100 candles for each higher timeframe.
     The decision-time filter prevents an unfinished/future higher-timeframe bar
     from entering the historical snapshot.
     """
@@ -48,7 +50,7 @@ def _production_closed_windows(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataF
     h1_end = int(np.searchsorted(h1_times, decision_ns, side="right"))
     closed_m15 = m15.iloc[max(0, m15_end - 100):m15_end]
     closed_h1 = h1.iloc[max(0, h1_end - 100):h1_end]
-    window_m5 = m5.iloc[max(0, index - 249):index + 1]
+    window_m5 = m5.iloc[max(0, index - 499):index + 1]
     return window_m5, closed_m15, closed_h1
 
 
@@ -460,8 +462,18 @@ def run_symbol(data_dir: Path, symbol: str, start: datetime, end: datetime,
             feed_key=f"dukascopy:repository:{symbol.lower()}",
             spread_fallback_price=fallback_spread_price,
         )
+        # Match the live and signal-replay contract: the shared decision gate
+        # requires real quantitative and structural evidence. Passing empty
+        # dictionaries here silently vetoed every generated alpha candidate and
+        # made the rejection report claim zero candidates for the whole year.
+        quant_report = QuantAnalyzer().analyze_single_asset(
+            [float(value) for value in closed_h1["close"]]
+        )
+        structure_report = MarketStructureEngine().analyze_structure(
+            candles_h1, candles_m15, candles_m5
+        )
         decision = evaluate_signal_decision(
-            market, {}, {}, snapshot, candle_time,
+            market, structure_report, quant_report, snapshot, candle_time,
             strategy_manager=strategy_manager, settings=config,
         )
         decision_stage_counts[decision["stage"]] += 1
