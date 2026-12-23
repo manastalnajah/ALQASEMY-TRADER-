@@ -105,12 +105,15 @@ def test_new_risk_is_blocked_when_commission_profile_is_unknown():
 
 
 
-def test_candle_trigger_requires_fresh_account_scoped_bid_ask():
-    source=inspect.getsource(mt5_router.run_strategy_in_background)
-    assert "FROM market_quotes" in source
-    assert "account_id=CAST(:aid AS UUID)" in source
-    assert "quote_time >= NOW() - INTERVAL '15 seconds'" in source
-    assert '"bid":bid,"ask":ask' in source
+def test_candle_ingestion_is_data_only_and_strategy_has_one_orchestrator():
+    # Candle ingestion must not launch a second per-candle strategy path.
+    # The central trading worker owns strategy evaluation.
+    source=inspect.getsource(mt5_router.sync_candles)
+    assert "run_strategy_in_background" not in source
+    assert "evaluate_and_execute_strategy" not in source
+    worker=(__import__("pathlib").Path(__file__).resolve().parents[1]
+            / "app/workers/trading_worker.py").read_text()
+    assert "evaluate_and_execute_strategy" in worker
 
 
 def test_live_feed_namespace_is_independent_from_broker_contract_identity():
