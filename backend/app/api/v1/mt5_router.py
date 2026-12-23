@@ -15,7 +15,7 @@ from typing import List, Optional
 from datetime import datetime, timezone
 
 from fastapi import (
-    APIRouter, Header, HTTPException, BackgroundTasks,
+    APIRouter, Header, HTTPException,
     Request, Depends, Query,
 )
 from sqlalchemy import text
@@ -25,7 +25,6 @@ from pydantic import BaseModel, Field
 from database import AsyncSessionLocal, get_db
 from app.config import config
 from app.domain import schemas
-from app.services.strategy_evaluator import evaluate_and_execute_strategy
 from app.services.broker_contracts import load_contract_spec, build_feed_key
 from app.repositories.trade_repo import TradeRepository
 from app.repositories.position_command_repo import PositionCommandRepository
@@ -131,71 +130,6 @@ class TPExtensionReport(BaseModel):
 # =====================================================================
 # Background strategy runner
 # =====================================================================
-
-async def run_strategy_in_background(
-    symbol: str, timeframe: str, latest_candle: schemas.CandleItem,
-    account_id: str, broker_key: str, server_key: str, feed_key: str, ea_id: str,
-):
-    """Evaluate only against the exact account, market feed and broker contract."""
-    async with AsyncSessionLocal() as db:
-        try:
-            state=(await db.execute(text("SELECT is_running FROM bot_state WHERE id=1 LIMIT 1"))).mappings().first()
-            if state and not state["is_running"]: return
-            account=(await db.execute(text("""
-                SELECT id,account_number,balance,equity,currency FROM trading_accounts
-                WHERE id=CAST(:aid AS UUID) AND broker_key=:bk AND server_key=:sk
-                  AND is_active=true AND is_trade_allowed=true
-            """),{"aid":account_id,"bk":broker_key,"sk":server_key})).mappings().first()
-            if not account or float(account["balance"] or 0)<=0:
-                logger.warning("Strategy blocked: inactive account_id=%s",account_id); return
-            try:
-                spec=await load_contract_spec(db,symbol,account_id=account_id)
-            except ValueError as exc:
-                logger.error("Strategy blocked: broker contract unavailable %s %s/%s: %s",symbol,broker_key,server_key,exc)
-                return
-            quote=(await db.execute(text("""
-                SELECT bid,ask,quote_time FROM market_quotes
-                WHERE account_id=CAST(:aid AS UUID) AND symbol=:symbol
-                  AND quote_time >= NOW() - INTERVAL '15 seconds'
-                ORDER BY quote_time DESC LIMIT 1
-            """),{"aid":account_id,"symbol":symbol})).mappings().first()
-            if not quote:
-                logger.warning("Strategy blocked: no fresh account-scoped quote account_id=%s symbol=%s",account_id,symbol)
-                return
-            bid,ask=float(quote["bid"]),float(quote["ask"])
-            if bid<=0 or ask<bid or float(spec.point)<=0:
-                logger.warning("Strategy blocked: invalid live quote account_id=%s symbol=%s",account_id,symbol)
-                return
-            market_data={
-                "symbol":symbol,"timeframe":timeframe,"open_time":str(latest_candle.open_time),
-                "open":float(latest_candle.open),"high":float(latest_candle.high),
-                "low":float(latest_candle.low),"close":float(latest_candle.close),
-                "volume":float(latest_candle.volume),"balance":float(account["balance"] or 0),
-                "equity":float(account["equity"] or 0),"bid":bid,"ask":ask,
-                "spread_points":(ask-bid)/float(spec.point),"tick_size":float(spec.tick_size),
-                "tick_value":float(spec.tick_value_loss or spec.tick_value),"point":float(spec.point),
-                "digits":int(spec.digits),"volume_min":float(spec.volume_min),
-                "volume_max":float(spec.volume_max),"volume_step":float(spec.volume_step),
-                "contract_size":float(spec.contract_size),
-                "profit_currency":spec.profit_currency,"margin_currency":spec.margin_currency,
-                "commission_per_lot":float(spec.commission_per_lot or 0),
-                "commission_known":bool(spec.commission_known),
-                "tick_value_loss":spec.tick_value_loss,"tick_value_profit":spec.tick_value_profit,
-                "account_currency":spec.account_currency,"spread_points":spec.spread_points,
-                "swap_long":float(spec.swap_long or 0),"swap_short":float(spec.swap_short or 0),
-                "broker_key":broker_key,"server_key":server_key,"feed_key":feed_key,
-                "account_id":account_id,"ea_id":ea_id,"account_number":int(account["account_number"]),
-                "candle_key":str(latest_candle.open_time),
-            }
-            result=await evaluate_and_execute_strategy(
-                db=db,account_id=account_id,
-                strategy_name=getattr(config,"default_strategy","trend_following"),
-                market_data=market_data)
-            if result.get("decision","HOLD")!="HOLD":
-                logger.info("Signal %s %s account_id=%s",result.get("decision"),symbol,account_id)
-        except Exception as exc:
-            logger.exception("Strategy execution error: %s",exc)
-
 
 # =====================================================================
 # 1. Account Sync
@@ -504,7 +438,6 @@ async def process_candles_background_task(
 @router.post("/candles/sync")
 async def sync_candles(
     req: schemas.CandlesSyncRequest,
-    background_tasks: BackgroundTasks,
     x_mt5_key: Optional[str] = Header(default=None),
 ):
     _authorize(x_mt5_key)
@@ -566,12 +499,9 @@ async def sync_candles(
     latest = await process_candles_background_task(
         req, str(account["id"]), bk, sk, feed_key, req.ea_id
     )
-    if latest is not None:
-        background_tasks.add_task(
-            run_strategy_in_background,
-            req.symbol, req.timeframe, latest, str(account["id"]),
-            bk, sk, feed_key, req.ea_id,
-        )
+    # Candle ingestion is data-only. The account-wide trading_worker is the
+    # single signal/portfolio execution orchestrator; do not launch a second
+    # per-candle strategy path from this HTTP endpoint.
     return {
         "status": "success",
         "count": len(req.candles),

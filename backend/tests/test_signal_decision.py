@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
 from app.services.market_strategy_profiles import build_default_market_strategy_registry
 
