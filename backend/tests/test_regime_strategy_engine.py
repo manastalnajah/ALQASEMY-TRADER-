@@ -148,13 +148,16 @@ def test_timeframe_snapshot_mismatch_fails_closed():
     assert result.reason.startswith("timeframe_snapshot_mismatch_or_stale:")
 
 
-def test_registry_exposes_only_trend_following_and_retires_all_other_playbooks():
+def test_registry_exposes_active_trend_and_open_intraday_signal_contracts():
     registry = StrategyRegistry()
     specs = {spec.strategy_id: spec for spec in registry.specs()}
 
-    assert set(specs) == {"trend_following"}
+    assert set(specs) == {"trend_following", "open_intraday"}
     assert specs["trend_following"].version == "3.1.0"
     assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
+    assert specs["open_intraday"].version == "1.0.0"
+    # StrategyRegistry.all() remains the executable legacy engine collection;
+    # open_intraday is registered as the shared signal-matrix contract.
     assert tuple(s.spec.strategy_id for s in registry.all()) == ("trend_following",)
     for retired_id in (
         "breakout", "pullback_continuation", "range_trading", "reversal",
@@ -286,8 +289,9 @@ def test_account_portfolio_admits_single_candidate_within_risk_limits():
 
 def test_each_strategy_has_an_explicit_version_and_unique_identity():
     specs = {spec.strategy_id: spec for spec in StrategyRegistry().specs()}
-    assert len(specs) == 1
+    assert len(specs) == 2
     assert len({spec.strategy_id for spec in specs.values()}) == len(specs)
+    assert "open_intraday" in specs
     assert specs["trend_following"].version == "3.1.0"
     assert all(spec.version for spec in specs.values())
 
