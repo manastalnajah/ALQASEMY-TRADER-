@@ -108,12 +108,12 @@ def _open_candle_signal(
         return None, None, "protective_price_geometry_invalid"
 
     assessment = RegimeAssessment(
-        identity, Regime.UNKNOWN, 1.0, {},
+        identity, Regime.UNKNOWN, 0.0, {},
         "regime_filter_disabled_for_open_intraday_alpha",
         classifier_version="open-intraday/1.0.0",
     )
     signal = StrategySignal(
-        binding.strategy_id, binding.strategy_version, identity, direction, 1.0,
+        binding.strategy_id, binding.strategy_version, identity, direction, 0.0,
         "latest_closed_m5_candle_direction_only",
         Regime.UNKNOWN, entry, stop, target, direction.value,
         {
@@ -210,7 +210,7 @@ def evaluate_signal_decision(
             "reason": selected.reason,
             "strategy_id": ACTIVE_STRATEGY_ID,
             "strategy_version": selected.strategy_version,
-            "confidence": selected.confidence,
+            "confidence": 0.0,
             "candidate_only": True,
             "alpha_target_reference": selected.target_reference,
         }
