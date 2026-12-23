@@ -4,12 +4,12 @@
 # تدعم Smart Position Management + إصلاحات المزامنة
 # ============================================================
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 
 # ============================================================
@@ -522,21 +522,10 @@ class CandleItem(BaseModel):
 
     open_time: datetime
 
-    open: float = Field(
-        gt=0,
-    )
-
-    high: float = Field(
-        gt=0,
-    )
-
-    low: float = Field(
-        gt=0,
-    )
-
-    close: float = Field(
-        gt=0,
-    )
+    open: float = Field(gt=0, allow_inf_nan=False)
+    high: float = Field(gt=0, allow_inf_nan=False)
+    low: float = Field(gt=0, allow_inf_nan=False)
+    close: float = Field(gt=0, allow_inf_nan=False)
 
     volume: int = Field(
         ge=0,
@@ -544,6 +533,16 @@ class CandleItem(BaseModel):
 
     # ✅ تمييز الشمعة المغلقة
     is_closed: bool = Field(default=True)
+
+    @model_validator(mode="after")
+    def validate_ohlc_geometry(self):
+        if self.high < max(self.open, self.close, self.low):
+            raise ValueError("candle high must be >= open, close and low")
+        if self.low > min(self.open, self.close, self.high):
+            raise ValueError("candle low must be <= open, close and high")
+        if self.open_time.tzinfo is None or self.open_time.utcoffset() is None:
+            raise ValueError("candle open_time must be timezone-aware")
+        return self
 
 
 class CandlesSyncRequest(BaseModel):
@@ -556,6 +555,20 @@ class CandlesSyncRequest(BaseModel):
     candles: list[CandleItem] = Field(default_factory=list)
     ea_id: str = Field(min_length=1, max_length=128)
     server_timezone: Optional[str] = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_candle_batch_identity(self):
+        seen = set()
+        for candle in self.candles:
+            if candle.symbol.upper() != self.symbol.upper():
+                raise ValueError("candle symbol does not match sync request")
+            if candle.timeframe.upper() != self.timeframe.upper():
+                raise ValueError("candle timeframe does not match sync request")
+            stamp = candle.open_time.astimezone(timezone.utc)
+            if stamp in seen:
+                raise ValueError("duplicate candle timestamp in sync batch")
+            seen.add(stamp)
+        return self
 
 
 # ============================================================

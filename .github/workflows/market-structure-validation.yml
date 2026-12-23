@@ -11,6 +11,12 @@ on:
       - "data/dukascopy/**"
       - ".github/workflows/market-structure-validation.yml"
   workflow_dispatch:
+    inputs:
+      run_historical:
+        description: Explicitly opt in to historical signal replay
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,7 +101,7 @@ jobs:
   historical-replay:
     name: Historical signal diagnostics (not financial PnL)
     needs: backend-validation
-    if: ${{ needs.backend-validation.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_historical && needs.backend-validation.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     services:

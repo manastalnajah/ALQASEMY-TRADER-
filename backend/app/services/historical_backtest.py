@@ -170,14 +170,19 @@ def build_historical_market_snapshot(
         raise ValueError("invalid historical quote point or fallback spread")
     candle_time = current["open_time"].isoformat()
     snapshot_id = f"{broker_key}|{server_key}|{feed_key}|{symbol}|M5|{candle_time}"
-    bid_open, ask_open = current.get("bid_open"), current.get("ask_open")
-    has_observed_spread = pd.notna(bid_open) and pd.notna(ask_open)
-    observed_spread = float(ask_open) - float(bid_open) if has_observed_spread else spread_fallback_price
-    if observed_spread < 0:
-        raise ValueError("historical ASK quote below BID quote")
+    # The decision is made after the M5 bar closes. Use the close-side BID/ASK
+    # spread for the decision snapshot; opening spread belongs to a different
+    # instant and must never be mixed with closing quote prices.
     close = float(current["close"])
     bid_close = current.get("bid_close")
     ask_close = current.get("ask_close")
+    has_close_quote = pd.notna(bid_close) and pd.notna(ask_close)
+    observed_spread = (
+        float(ask_close) - float(bid_close)
+        if has_close_quote else float(spread_fallback_price)
+    )
+    if observed_spread < 0:
+        raise ValueError("historical ASK close below BID close")
     half_spread = observed_spread / 2.0
     market = {
         "symbol": symbol, "broker_key": broker_key, "server_key": server_key,

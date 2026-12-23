@@ -577,7 +577,21 @@ class StrategyRegistry:
         self._strategies = {self.ACTIVE_STRATEGY_ID: strategy}
 
     def specs(self) -> tuple[StrategySpec, ...]:
-        return tuple(strategy.spec for strategy in self._strategies.values())
+        # The open_intraday alpha is implemented by signal_decision.py and is
+        # consumed by both live evaluation and the historical signal-matrix
+        # builder. Register its contract here so downstream consumers cannot
+        # silently drop otherwise valid candidates.
+        registered = [strategy.spec for strategy in self._strategies.values()]
+        registered.append(StrategySpec(
+            strategy_id="open_intraday",
+            version="1.0.0",
+            family="open_intraday",
+            supported_regimes=frozenset({Regime.UNKNOWN}),
+            required_timeframes=("M5",),
+            capabilities=frozenset({"closed_candle_direction", "atr_protection", "candidate_only"}),
+            enabled=True,
+        ))
+        return tuple(registered)
 
     def all(self) -> tuple[Any, ...]:
         return tuple(self._strategies.values())

@@ -6,9 +6,12 @@ from app.services.signal_decision import enabled_strategy_names
 def test_registry_exposes_only_the_phase_one_intraday_strategy():
     registry = StrategyRegistry()
     specs = {item.strategy_id: item for item in registry.specs()}
-    assert set(specs) == {"trend_following"}
+    assert set(specs) == {"trend_following", "open_intraday"}
     assert specs["trend_following"].version == "3.1.0"
     assert specs["trend_following"].supported_regimes == frozenset({Regime.TRENDING})
+    assert specs["open_intraday"].version == "1.0.0"
+    assert specs["open_intraday"].required_timeframes == ("M5",)
+    assert "candidate_only" in specs["open_intraday"].capabilities
 
 
 def test_all_previous_strategy_ids_are_retired_and_cannot_create_alpha_votes():

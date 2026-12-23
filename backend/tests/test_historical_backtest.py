@@ -259,3 +259,23 @@ def test_historical_report_query_filters_stored_closure_rows_before_warmup_limit
     assert warmup_where < warmup_limit
     assert "AND {MARKET_OPEN_SQL}" in source
     assert "America/New_York" in MARKET_OPEN_SQL
+
+
+def test_historical_snapshot_uses_close_spread_not_open_spread():
+    import pandas as pd
+    from app.services.historical_backtest import build_historical_market_snapshot
+
+    current = pd.Series({
+        "open_time": pd.Timestamp("2025-01-02T10:00:00Z"),
+        "close": 1.1000,
+        "bid_open": 1.0990, "ask_open": 1.1010,
+        "bid_close": 1.0999, "ask_close": 1.1001,
+    })
+    market, _, _ = build_historical_market_snapshot(
+        "EURUSD", current, [], [], [], point=0.00001,
+        max_spread_points=35, broker_key="broker", server_key="server",
+        feed_key="feed", spread_fallback_price=0.0003,
+        digits=5, max_spread_pips=3.5,
+    )
+    assert market["spread_points"] == pytest.approx(20.0)
+    assert market["spread_pips"] == pytest.approx(2.0)
