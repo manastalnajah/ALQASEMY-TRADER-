@@ -87,23 +87,35 @@ def _open_candle_signal(
     if point is None or point <= 0 or not _spread_is_acceptable(market_data):
         return None, None, "spread_or_price_contract_unavailable_or_exceeded"
 
-    atr = _atr(candles)
-    if atr is None:
-        return None, None, "m5_atr_unavailable_for_protection"
-
     direction = Direction.BUY if close_price > open_price else Direction.SELL
     registry = market_strategy_registry or DEFAULT_MARKET_STRATEGY_REGISTRY
     binding = registry.resolve(identity.symbol, direction.value)
     if binding is None:
         return None, None, "market_direction_engine_unavailable"
+
+    # Parameters belong to the exact market+direction binding and directly
+    # control its protective geometry; invalid configuration fails closed.
+    try:
+        atr_period = int(binding.parameters.get("atr_period", 14))
+        stop_atr = float(binding.parameters.get("stop_atr", 1.0))
+        reward_risk = float(binding.parameters.get("reward_risk", 2.0))
+    except (TypeError, ValueError, OverflowError):
+        return None, None, "market_direction_engine_parameters_invalid"
+    if (atr_period < 2 or not math.isfinite(stop_atr) or stop_atr <= 0
+            or not math.isfinite(reward_risk) or reward_risk <= 0):
+        return None, None, "market_direction_engine_parameters_invalid"
+    atr = _atr(candles, atr_period)
+    if atr is None:
+        return None, None, "m5_atr_unavailable_for_protection"
     entry = _number(market_data.get("ask" if direction is Direction.BUY else "bid"))
     if entry is None or entry <= 0:
         entry = close_price
-    risk_distance = atr
+    risk_distance = atr * stop_atr
+    reward_distance = risk_distance * reward_risk
     if direction is Direction.BUY:
-        stop, target = entry - risk_distance, entry + 2.0 * risk_distance
+        stop, target = entry - risk_distance, entry + reward_distance
     else:
-        stop, target = entry + risk_distance, entry - 2.0 * risk_distance
+        stop, target = entry + risk_distance, entry - reward_distance
     if min(entry, stop, target) <= 0:
         return None, None, "protective_price_geometry_invalid"
 
@@ -119,8 +131,9 @@ def _open_candle_signal(
         {
             "entry_rule": "closed_m5_close_vs_open",
             "atr_m5": atr,
-            "protective_stop_atr": 1.0,
-            "protective_target_r_multiple": 2.0,
+            "atr_period": atr_period,
+            "protective_stop_atr": stop_atr,
+            "protective_target_r_multiple": reward_risk,
             "alpha_filters": "disabled",
             "market_engine_id": binding.engine_id,
             "market_profile_version": registry.profile(identity.symbol).version,

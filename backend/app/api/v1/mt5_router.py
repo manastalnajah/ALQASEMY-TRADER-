@@ -30,6 +30,7 @@ from app.services.broker_contracts import load_contract_spec, build_feed_key
 from app.repositories.trade_repo import TradeRepository
 from app.repositories.position_command_repo import PositionCommandRepository
 from app.services import trade_service
+from app.services.risk_manager import record_account_equity_snapshot
 
 
 logger = logging.getLogger("mt5_router")
@@ -302,6 +303,20 @@ async def sync_account(
                 "ea_version": account_data.ea_version or "",
             })
 
+        account_row = (await db.execute(text("""
+            SELECT id FROM trading_accounts
+            WHERE broker_key=:broker_key AND server_key=:server_key
+              AND account_number=CAST(:account AS BIGINT)
+            FOR UPDATE
+        """), {
+            "broker_key": broker_key, "server_key": server_key,
+            "account": account_data.account_number,
+        })).mappings().first()
+        if not account_row:
+            raise RuntimeError("ACCOUNT_UPSERT_DID_NOT_PERSIST")
+        await record_account_equity_snapshot(
+            db, str(account_row["id"]), float(account_data.equity)
+        )
         await db.commit()
         return {"status": "success", "account_number": account_data.account_number}
 
@@ -371,6 +386,20 @@ async def account_heartbeat(
         if result.rowcount == 0:
             raise HTTPException(404, "Trading account not found; sync account before heartbeat")
 
+        account_row = (await db.execute(text("""
+            SELECT id FROM trading_accounts
+            WHERE broker_key=:broker_key AND server_key=:server_key
+              AND account_number=CAST(:account AS BIGINT)
+            FOR UPDATE
+        """), {
+            "broker_key": broker_key, "server_key": server_key,
+            "account": account_data.account_number,
+        })).mappings().first()
+        if not account_row:
+            raise RuntimeError("ACCOUNT_HEARTBEAT_TARGET_DISAPPEARED")
+        await record_account_equity_snapshot(
+            db, str(account_row["id"]), float(account_data.equity)
+        )
         await db.commit()
         return {"status": "success", "account_number": account_data.account_number}
 

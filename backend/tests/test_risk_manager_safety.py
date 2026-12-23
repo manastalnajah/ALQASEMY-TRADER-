@@ -155,3 +155,34 @@ def test_pending_order_limit_counts_the_whole_account_not_only_one_symbol():
     assert len(db.queries) == 2
     assert all("symbol" not in params for _, params in db.queries)
     assert all("symbol =" not in sql for sql, _ in db.queries)
+
+
+
+def test_account_equity_snapshot_initializes_baseline_and_preserves_it():
+    class SnapshotDB:
+        def __init__(self):
+            self.calls = []
+            self.rows = [{
+                "day_start_equity": 100.0,
+                "high_water_equity": 100.0,
+                "trading_halted": False,
+                "halt_reason": "",
+            }]
+        async def execute(self, statement, params=None):
+            sql = str(statement)
+            self.calls.append((sql, params))
+            if "SELECT * FROM risk_state" in sql:
+                return _Result(self.rows[0])
+            return _Result()
+
+    db = SnapshotDB()
+    state = asyncio.run(risk_manager.record_account_equity_snapshot(db, "account", 95.0))
+    assert state["day_start_equity"] == 100.0
+    assert state["high_water_equity"] == 100.0
+    assert any("ON CONFLICT" in sql for sql, _ in db.calls)
+    assert any("trading_halted = :halted" in sql for sql, _ in db.calls)
+
+
+def test_account_equity_snapshot_rejects_invalid_equity():
+    with pytest.raises(ValueError, match="INVALID_ACCOUNT_EQUITY_SNAPSHOT"):
+        asyncio.run(risk_manager.record_account_equity_snapshot(None, "account", float("nan")))

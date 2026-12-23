@@ -129,7 +129,12 @@ def build_default_market_strategy_registry() -> MarketStrategyRegistry:
                 engine_id=f"{symbol.lower()}_{direction.lower()}_open_intraday",
                 strategy_id="open_intraday",
                 strategy_version="1.0.0",
-                parameters={"entry_rule": "closed_m5_close_vs_open"},
+                parameters={
+                    "entry_rule": "closed_m5_close_vs_open",
+                    "atr_period": 14,
+                    "stop_atr": 1.0,
+                    "reward_risk": 2.0,
+                },
             ))
     return registry
 

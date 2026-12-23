@@ -65,6 +65,77 @@ async def _fresh_account(db: AsyncSession, account_id: str):
 
 
 # 🛠️ تحويل إلى async
+async def record_account_equity_snapshot(
+    db: AsyncSession, account_id: str, equity: float
+) -> dict:
+    """Initialize/update the UTC-day risk baseline on every account sync/heartbeat.
+
+    The first observed equity of a UTC day becomes the immutable day-start
+    baseline. Subsequent snapshots can only raise the high-water mark. Any
+    threshold breach is persisted before the caller commits the account sync.
+    """
+    try:
+        equity = float(equity)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("INVALID_ACCOUNT_EQUITY_SNAPSHOT") from exc
+    if not math.isfinite(equity) or equity <= 0:
+        raise ValueError("INVALID_ACCOUNT_EQUITY_SNAPSHOT")
+
+    now = _utcnow()
+    day_key = now.strftime("%Y-%m-%d")
+    await db.execute(text("""
+        INSERT INTO risk_state (
+            account_id, day_key, day_start_equity, high_water_equity,
+            trading_halted, halt_reason, updated_at
+        )
+        VALUES (:account_id, :day_key, :equity, :equity, false, '', :now)
+        ON CONFLICT (account_id, day_key) WHERE account_id IS NOT NULL DO NOTHING
+    """), {
+        "account_id": account_id, "day_key": day_key,
+        "equity": equity, "now": now,
+    })
+    state = (await db.execute(text("""
+        SELECT * FROM risk_state
+        WHERE account_id = :account_id AND day_key = :day_key
+        FOR UPDATE
+    """), {"account_id": account_id, "day_key": day_key})).mappings().first()
+    if not state:
+        raise RuntimeError("RISK_STATE_PERSISTENCE_FAILED")
+
+    day_start = float(state["day_start_equity"] or 0.0)
+    previous_high = float(state["high_water_equity"] or 0.0)
+    if (not math.isfinite(day_start) or not math.isfinite(previous_high)
+            or day_start <= 0 or previous_high <= 0):
+        raise RuntimeError("INVALID_PERSISTED_RISK_STATE")
+
+    high = max(previous_high, equity)
+    daily_loss_pct = max(0.0, (day_start - equity) / day_start * 100.0)
+    drawdown_pct = max(0.0, (high - equity) / high * 100.0)
+    reason = str(state.get("halt_reason") or "")
+    halted = bool(state.get("trading_halted"))
+    if not halted and daily_loss_pct >= config.max_daily_loss_pct:
+        halted, reason = True, "DAILY_LOSS_LIMIT"
+    elif not halted and drawdown_pct >= config.max_drawdown_pct:
+        halted, reason = True, "MAX_DRAWDOWN"
+
+    await db.execute(text("""
+        UPDATE risk_state
+        SET high_water_equity = :high,
+            trading_halted = :halted,
+            halt_reason = :reason,
+            updated_at = :now
+        WHERE account_id = :account_id AND day_key = :day_key
+    """), {
+        "high": high, "halted": halted, "reason": reason,
+        "now": now, "account_id": account_id, "day_key": day_key,
+    })
+    return {
+        "day_key": day_key, "day_start_equity": day_start,
+        "high_water_equity": high, "trading_halted": halted,
+        "halt_reason": reason,
+    }
+
+
 async def _get_or_create_risk_state(db: AsyncSession, account_id: str, equity: float):
     """إدارة حالة المخاطر بطريقة آمنة بالكامل"""
     day_key = _utcnow().strftime("%Y-%m-%d")

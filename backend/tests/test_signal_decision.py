@@ -151,3 +151,48 @@ def test_open_intraday_score_and_confidence_are_explicitly_uncalibrated():
     assert candidate["confidence"] == 0.0
     assert candidate["confidence_calibrated"] is False
     assert result["selection_policy"]["score_semantics"] == "unscored_not_used_for_candidate_admission"
+
+
+
+def test_direction_engine_parameters_change_protective_geometry_independently():
+    from app.services.market_strategy_profiles import (
+        DirectionEngineBinding, MarketStrategyProfile, MarketStrategyRegistry,
+    )
+    registry = MarketStrategyRegistry()
+    registry.register_profile(MarketStrategyProfile("EURUSD", "eur/1"))
+    registry.register_engine(DirectionEngineBinding(
+        symbol="EURUSD", direction="BUY", engine_id="eur_buy_custom",
+        strategy_id="open_intraday", strategy_version="1.0.0",
+        parameters={"atr_period": 14, "stop_atr": 1.5, "reward_risk": 3.0},
+    ))
+    result = evaluate_signal_decision(
+        _market("BUY"), {}, {}, "snapshot-1", STAMP,
+        market_strategy_registry=registry,
+    )
+    candidate = result["strategy_candidates"]["open_intraday"]
+    evidence = candidate["evidence"]
+    assert evidence["protective_stop_atr"] == 1.5
+    assert evidence["protective_target_r_multiple"] == 3.0
+    assert evidence["market_engine_id"] == "eur_buy_custom"
+    distance = candidate["entry_reference"] - candidate["invalidation_reference"]
+    reward = candidate["target_reference"] - candidate["entry_reference"]
+    assert reward == pytest.approx(distance * 3.0)
+
+
+def test_invalid_direction_engine_parameters_fail_closed():
+    from app.services.market_strategy_profiles import (
+        DirectionEngineBinding, MarketStrategyProfile, MarketStrategyRegistry,
+    )
+    registry = MarketStrategyRegistry()
+    registry.register_profile(MarketStrategyProfile("EURUSD", "eur/1"))
+    registry.register_engine(DirectionEngineBinding(
+        symbol="EURUSD", direction="BUY", engine_id="eur_buy_bad",
+        strategy_id="open_intraday", strategy_version="1.0.0",
+        parameters={"atr_period": 14, "stop_atr": 0, "reward_risk": 2.0},
+    ))
+    result = evaluate_signal_decision(
+        _market("BUY"), {}, {}, "snapshot-1", STAMP,
+        market_strategy_registry=registry,
+    )
+    assert result["approved"] is False
+    assert result["reason"] == "market_direction_engine_parameters_invalid"

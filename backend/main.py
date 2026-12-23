@@ -63,18 +63,23 @@ async def lifespan(app: FastAPI):
     workers_enabled = os.getenv("ENABLE_TRADING_WORKERS", "false").strip().lower() == "true"
     worker_task = None
     position_manager_task = None
+    position_manager_owner = os.getenv("POSITION_MANAGEMENT_OWNER", "ea").strip().lower()
+    if position_manager_owner not in {"ea", "backend"}:
+        raise RuntimeError("POSITION_MANAGEMENT_OWNER must be 'ea' or 'backend'")
 
     if workers_enabled:
         worker_task = asyncio.create_task(
             start_background_worker(),
             name="trading_worker",
         )
-        position_manager_task = asyncio.create_task(
-            start_position_manager_worker(),
-            name="position_manager_worker",
-        )
+        if position_manager_owner == "backend":
+            position_manager_task = asyncio.create_task(
+                start_position_manager_worker(),
+                name="position_manager_worker",
+            )
         logger.warning(
-            "Trading workers explicitly enabled: trading_worker, position_manager_worker"
+            "Trading worker enabled; position management owner=%s",
+            position_manager_owner,
         )
     else:
         logger.info(
@@ -195,9 +200,13 @@ async def health_check():
         "status": "healthy",
         "database": "connected",
         "workers_enabled": workers_enabled,
+        "position_management_owner": os.getenv("POSITION_MANAGEMENT_OWNER", "ea").strip().lower(),
         "workers": (
-            ["trading_worker", "position_manager_worker"]
-            if workers_enabled else []
+            ["trading_worker"] + (
+                ["position_manager_worker"]
+                if os.getenv("POSITION_MANAGEMENT_OWNER", "ea").strip().lower() == "backend"
+                else []
+            ) if workers_enabled else []
         ),
         "new_trade_commands_enabled": new_trade_commands_enabled(),
     }
