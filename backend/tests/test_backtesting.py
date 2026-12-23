@@ -322,15 +322,19 @@ def test_backtest_enforces_five_minute_reentry_cooldown():
     ]
     signals = [
         {"direction": "BUY", "stop_distance": 0.001, "target_distance": 0.001},
-        None, None, {"direction": "BUY", "stop_distance": 0.001, "target_distance": 0.001},
-        None,
+        {"direction": "BUY", "stop_distance": 0.001, "target_distance": 0.001},
+        {"direction": "BUY", "stop_distance": 0.001, "target_distance": 0.001},
+        None, None,
     ]
-    # The first position is stopped in the next bar. A new signal at the
-    # following decision is eligible only after the configured 300 seconds.
     result = run_backtest(bars, signals, BacktestConfig(
         initial_balance=10000, risk_pct=0.5, tick_size=0.00001,
         tick_value=1.0, volume_min=0.01, volume_max=1.0,
-        volume_step=0.01, max_volume=1.0, trade_cooldown_seconds=300,
+        volume_step=0.01, max_volume=1.0, trade_cooldown_seconds=600,
         bar_interval_seconds=300,
     ))
-    assert len(result.trades) <= 2
+    # First trade exits on bar 1. The signal at bar 1 would re-enter only
+    # 300 seconds later and is blocked; the signal at bar 2 is 600 seconds
+    # after exit and is eligible.
+    assert len(result.trades) == 2
+    assert result.trades[0]["signal_time"] == bars[0]["time"]
+    assert result.trades[1]["signal_time"] == bars[2]["time"]
