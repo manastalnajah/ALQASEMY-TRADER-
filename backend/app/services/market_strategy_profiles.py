@@ -113,3 +113,25 @@ class MarketStrategyRegistry:
 
     def bindings(self) -> tuple[DirectionEngineBinding, ...]:
         return tuple(self._bindings[key] for key in sorted(self._bindings))
+
+
+def build_default_market_strategy_registry() -> MarketStrategyRegistry:
+    """Build four explicit, independently switchable EURUSD/GBPUSD side engines."""
+    registry = MarketStrategyRegistry()
+    for symbol in ("EURUSD", "GBPUSD"):
+        registry.register_profile(MarketStrategyProfile(
+            symbol=symbol, version=f"{symbol.lower()}-profile/1.0.0",
+        ))
+        for direction in ("BUY", "SELL"):
+            registry.register_engine(DirectionEngineBinding(
+                symbol=symbol,
+                direction=direction,
+                engine_id=f"{symbol.lower()}_{direction.lower()}_open_intraday",
+                strategy_id="open_intraday",
+                strategy_version="1.0.0",
+                parameters={"entry_rule": "closed_m5_close_vs_open"},
+            ))
+    return registry
+
+
+DEFAULT_MARKET_STRATEGY_REGISTRY = build_default_market_strategy_registry()

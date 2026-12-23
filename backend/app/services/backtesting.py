@@ -20,6 +20,8 @@ class BacktestConfig:
     daily_loss_limit_pct: float = 3.0
     max_drawdown_pct: float = 10.0
     max_trades: int = 100000
+    trade_cooldown_seconds: int = 300
+    bar_interval_seconds: int = 300
     symbol: str = ""
     broker_key: str = ""
     server_key: str = ""
@@ -66,7 +68,9 @@ def _validate(c):
     if (not all(isfinite(float(value)) for value in costs)
             or c.volume_max < c.volume_min
             or min(c.spread, c.slippage, c.commission_per_lot_round_turn) < 0
-            or c.max_trades <= 0):
+            or c.max_trades <= 0
+            or c.trade_cooldown_seconds < 0
+            or c.bar_interval_seconds <= 0):
         raise ValueError("invalid or non-finite execution configuration")
     if not (0 < c.risk_pct <= 100):
         raise ValueError("risk_pct must be in (0, 100]")
@@ -263,6 +267,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
     min_margin_level = float("inf")
     entry_gap_invalidations = 0
     previous_utc = None
+    last_exit_bar_index = None
 
     for i, bar in enumerate(bars):
         stamp = str(bar.get("time", i))
@@ -359,6 +364,7 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
                     "net_pnl": net, "equity_after": equity,
                 })
                 margin_used = max(0.0, margin_used - float(pos.get("margin_used", 0.0)))
+                last_exit_bar_index = i
                 pos = None
 
         # Mark the account at executable close and at the adverse/favorable
@@ -432,11 +438,16 @@ def run_backtest(bars: Sequence[Mapping], signals: Sequence[Mapping|None], confi
             else:
                 daily_loss_forced_closures += 1
             margin_used = max(0.0, margin_used - float(pos.get("margin_used", 0.0)))
+            last_exit_bar_index = i
             pos = None
             # The position is now flat; subsequent equity marks are realized.
             close_marked_equity = adverse_equity = favorable_equity = equity
 
-        if (pos is None and not daily_halted and not max_drawdown_halted
+        cooldown_clear = (
+            last_exit_bar_index is None
+            or (i + 1 - last_exit_bar_index) * c.bar_interval_seconds >= c.trade_cooldown_seconds
+        )
+        if (pos is None and cooldown_clear and not daily_halted and not max_drawdown_halted
                 and i < len(bars) - 1 and signals[i] is not None
                 and len(trades) < c.max_trades):
             signal = signals[i]

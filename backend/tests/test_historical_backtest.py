@@ -223,7 +223,7 @@ def test_historical_replay_passes_feed_identity_and_emits_strategy_specific_geom
     assert evaluated[0]["reason"] == "test_candidate"
     assert evaluated[0]["selected_strategy"] == "trend_following"
     assert set(evaluated[0]["strategy_candidates"]) == {"trend_following"}
-    assert set(matrix) == {"trend_following"}
+    assert set(matrix) == {"trend_following", "open_intraday"}
     trend_emitted = [item for item in matrix["trend_following"] if item is not None]
     assert trend_emitted
     assert all(item["strategy_version"] == "3.1.0" for item in trend_emitted)
@@ -279,3 +279,50 @@ def test_historical_snapshot_uses_close_spread_not_open_spread():
     )
     assert market["spread_points"] == pytest.approx(20.0)
     assert market["spread_pips"] == pytest.approx(2.0)
+
+
+def test_open_intraday_candidate_is_retained_in_strategy_signal_matrix(monkeypatch):
+    start = datetime(2025, 12, 1, tzinfo=timezone.utc)
+    m5 = _bars(start, 250, 5)
+    m15 = _bars(start - timedelta(hours=25), 100, 15)
+    h1 = _bars(start - timedelta(hours=100), 100, 60)
+
+    class FakeQuantAnalyzer:
+        def analyze_single_asset(self, closes):
+            return {"status": "success"}
+
+    class FakeStructureEngine:
+        def __init__(self, quant):
+            pass
+        def analyze_structure(self, *args):
+            return {}
+
+    def fake_decision(*args, **kwargs):
+        return {
+            "approved": True, "direction": "BUY",
+            "reason": "open_intraday_candidate_selected",
+            "selected_strategy": "open_intraday",
+            "strategy_candidates": {
+                "open_intraday": {
+                    "strategy_version": "1.0.0", "direction": "BUY",
+                    "entry_reference": 1.101, "invalidation_reference": 1.100,
+                    "target_reference": 1.103, "confidence": 1.0,
+                    "candidate_score": 100.0, "selection_eligible": True,
+                    "selected_for_portfolio": True, "reason": "closed_m5_direction",
+                    "evidence": {"market_engine_id": "eurusd_buy_open_intraday"},
+                }
+            },
+        }
+
+    monkeypatch.setattr(historical_backtest, "QuantAnalyzer", FakeQuantAnalyzer)
+    monkeypatch.setattr(historical_backtest, "MarketStructureEngine", FakeStructureEngine)
+    monkeypatch.setattr(historical_backtest, "evaluate_signal_decision", fake_decision)
+    matrix = build_strategy_signals(
+        m5, m15, h1, "EURUSD", spread_price=0.0001, point=0.00001,
+        feed_key="demo-feed", broker_key="demo-broker", server_key="demo-server",
+        return_strategy_signals=True,
+    )
+    emitted = [item for item in matrix["open_intraday"] if item is not None]
+    assert emitted
+    assert all(item["strategy_id"] == "open_intraday" for item in emitted)
+    assert all(item["strategy_version"] == "1.0.0" for item in emitted)

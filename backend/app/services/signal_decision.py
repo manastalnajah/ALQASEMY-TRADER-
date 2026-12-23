@@ -16,6 +16,9 @@ from app.services.regime_strategy_engine import (
 )
 from app.services.market_pricing import spread_points_to_pips
 from app.services.regime_strategy_engine import _spread_is_acceptable
+from app.services.market_strategy_profiles import (
+    DEFAULT_MARKET_STRATEGY_REGISTRY, MarketStrategyRegistry,
+)
 
 ACTIVE_STRATEGY_ID = "open_intraday"
 ACTIVE_STRATEGY_VERSION = "1.0.0"
@@ -56,8 +59,10 @@ def _atr(candles: list[dict], period: int = 14) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def _open_candle_signal(market_data: dict, snapshot_id: str,
-                        candle_time: str) -> tuple[StrategySignal | None, RegimeAssessment | None, str]:
+def _open_candle_signal(
+    market_data: dict, snapshot_id: str, candle_time: str,
+    market_strategy_registry: MarketStrategyRegistry | None = None,
+) -> tuple[StrategySignal | None, RegimeAssessment | None, str]:
     """Emit BUY/SELL from the last closed M5 candle without alpha filters."""
     identity = MarketIdentity.from_market(market_data, snapshot_id, candle_time)
     if not identity.valid():
@@ -87,6 +92,10 @@ def _open_candle_signal(market_data: dict, snapshot_id: str,
         return None, None, "m5_atr_unavailable_for_protection"
 
     direction = Direction.BUY if close_price > open_price else Direction.SELL
+    registry = market_strategy_registry or DEFAULT_MARKET_STRATEGY_REGISTRY
+    binding = registry.resolve(identity.symbol, direction.value)
+    if binding is None:
+        return None, None, "market_direction_engine_unavailable"
     entry = _number(market_data.get("ask" if direction is Direction.BUY else "bid"))
     if entry is None or entry <= 0:
         entry = close_price
@@ -104,7 +113,7 @@ def _open_candle_signal(market_data: dict, snapshot_id: str,
         classifier_version="open-intraday/1.0.0",
     )
     signal = StrategySignal(
-        ACTIVE_STRATEGY_ID, ACTIVE_STRATEGY_VERSION, identity, direction, 1.0,
+        binding.strategy_id, binding.strategy_version, identity, direction, 1.0,
         "latest_closed_m5_candle_direction_only",
         Regime.UNKNOWN, entry, stop, target, direction.value,
         {
@@ -113,6 +122,9 @@ def _open_candle_signal(market_data: dict, snapshot_id: str,
             "protective_stop_atr": 1.0,
             "protective_target_r_multiple": 2.0,
             "alpha_filters": "disabled",
+            "market_engine_id": binding.engine_id,
+            "market_profile_version": registry.profile(identity.symbol).version,
+            "direction_engine_parameters": dict(binding.parameters),
         },
     )
     return signal, assessment, "open_intraday_candidate_generated"
@@ -127,10 +139,11 @@ def evaluate_signal_decision(
     *,
     strategy_manager: Any = None,
     settings: Any = None,
+    market_strategy_registry: MarketStrategyRegistry | None = None,
 ) -> dict:
     """Create an open alpha candidate; independent safety gates remain downstream."""
     signal, assessment, generation_reason = _open_candle_signal(
-        market_data, snapshot_id, candle_time
+        market_data, snapshot_id, candle_time, market_strategy_registry
     )
     structure_gate = {
         "approved": signal is not None,

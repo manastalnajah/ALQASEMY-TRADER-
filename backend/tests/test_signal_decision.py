@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from app.services.signal_decision import evaluate_signal_decision, enabled_strategy_names
+from app.services.market_strategy_profiles import build_default_market_strategy_registry
 
 
 STAMP = "2025-12-01T10:00:00+00:00"
@@ -115,3 +116,29 @@ def test_legacy_strategy_settings_cannot_reactivate_retired_engines():
     assert enabled_strategy_names({"enabled_strategies": ["mean_reversion"]}) == (
         "open_intraday",
     )
+
+
+def test_directional_market_engine_binding_is_written_to_candidate_evidence():
+    result = _run(_market("BUY"))
+    evidence = result["strategy_candidates"]["open_intraday"]["evidence"]
+    assert evidence["market_engine_id"] == "eurusd_buy_open_intraday"
+    assert evidence["market_profile_version"] == "eurusd-profile/1.0.0"
+
+
+def test_missing_or_disabled_market_direction_engine_fails_closed():
+    registry = build_default_market_strategy_registry()
+    registry.disable_engine("EURUSD", "BUY")
+    result = evaluate_signal_decision(
+        _market("BUY"), {}, {}, "snapshot-1", STAMP,
+        market_strategy_registry=registry,
+    )
+    assert result["approved"] is False
+    assert result["reason"] == "market_direction_engine_unavailable"
+
+
+def test_four_market_direction_engines_are_registered_independently():
+    registry = build_default_market_strategy_registry()
+    assert {item.engine_id for item in registry.bindings()} == {
+        "eurusd_buy_open_intraday", "eurusd_sell_open_intraday",
+        "gbpusd_buy_open_intraday", "gbpusd_sell_open_intraday",
+    }

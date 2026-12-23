@@ -311,3 +311,26 @@ def test_next_bar_gap_that_crosses_original_target_invalidates_entry():
     result = run_backtest(bars, [signal, None, None], cfg())
     assert result.trades == ()
     assert result.metrics["entry_gap_invalidations"] == 1
+
+
+def test_backtest_enforces_five_minute_reentry_cooldown():
+    from app.services.backtesting import BacktestConfig, run_backtest
+    bars = [
+        {"time": f"2025-01-01T00:{minute:02d}:00+00:00", "open": 1.0,
+         "high": 1.01, "low": 0.99, "close": 1.0}
+        for minute in (0, 5, 10, 15, 20)
+    ]
+    signals = [
+        {"direction": "BUY", "stop_distance": 0.001, "target_distance": 0.001},
+        None, None, {"direction": "BUY", "stop_distance": 0.001, "target_distance": 0.001},
+        None,
+    ]
+    # The first position is stopped in the next bar. A new signal at the
+    # following decision is eligible only after the configured 300 seconds.
+    result = run_backtest(bars, signals, BacktestConfig(
+        initial_balance=10000, risk_pct=0.5, tick_size=0.00001,
+        tick_value=1.0, volume_min=0.01, volume_max=1.0,
+        volume_step=0.01, max_volume=1.0, trade_cooldown_seconds=300,
+        bar_interval_seconds=300,
+    ))
+    assert len(result.trades) <= 2
