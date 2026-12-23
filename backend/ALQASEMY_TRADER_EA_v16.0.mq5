@@ -91,7 +91,7 @@ input long Magic                     = 2026082801;
 input bool AllowTrading              = true;
 input int  DeviationPoints           = 200;
 input int  MinCommandAgeSeconds      = 0;
-input int  MaxCommandAgeSeconds      = 3600;
+input int  MaxCommandAgeSeconds      = 300;
 input int  MutexTTLSeconds           = 45;
 input int  TradeCooldownSeconds      = 300;
 

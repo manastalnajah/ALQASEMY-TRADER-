@@ -152,7 +152,9 @@ def evaluate_signal_decision(
             if signal is not None else generation_reason
         ),
     }
-    score = 100.0 if signal is not None else 0.0
+    # The open candle rule has no calibrated quality model. Keep the candidate
+    # unscored instead of presenting a constant 100/1.0 as predictive quality.
+    score = 0.0
     eligible = signal is not None
     selected = signal if eligible else None
     direction = selected.direction.value if selected else "HOLD"
@@ -170,7 +172,9 @@ def evaluate_signal_decision(
             "regime": "UNKNOWN",
             "decision": direction,
             "signal": direction,
-            "confidence": 1.0 if selected else 0.0,
+            "confidence": 0.0,
+            "confidence_calibrated": False,
+            "score_interpretation": "unscored_open_candidate_not_a_win_probability",
             "candidate_available": selected is not None,
             "enabled": True,
             "candidate_score": score,
@@ -183,7 +187,8 @@ def evaluate_signal_decision(
         candidates[ACTIVE_STRATEGY_ID] = {
             "strategy_version": selected.strategy_version,
             "direction": selected.direction.value,
-            "confidence": selected.confidence,
+            "confidence": 0.0,
+            "confidence_calibrated": False,
             "entry_reference": selected.entry_reference,
             "invalidation_reference": selected.stop_reference,
             "target_reference": selected.target_reference,
@@ -224,7 +229,8 @@ def evaluate_signal_decision(
     )
     regime_payload = {
         "name": "UNKNOWN",
-        "confidence": 1.0 if selected else 0.0,
+        "confidence": 0.0,
+        "confidence_calibrated": False,
         "reason": assessment.reason if assessment else generation_reason,
         "evidence": {},
         "classifier_version": "open-intraday/1.0.0",
@@ -254,7 +260,7 @@ def evaluate_signal_decision(
         "selection_policy": {
             "name": "open_intraday_no_alpha_quality_filter",
             "version": "1.0.0",
-            "score_semantics": "not_used_for_candidate_admission",
+            "score_semantics": "unscored_not_used_for_candidate_admission",
             "candidate_count": int(selected is not None),
             "eligible_candidate_count": int(selected is not None),
             "minimum_candidate_score": 0.0,
@@ -264,7 +270,8 @@ def evaluate_signal_decision(
                 "strategy_id": ACTIVE_STRATEGY_ID,
                 "direction": direction,
                 "score": score,
-                "confidence": 1.0,
+                "confidence": 0.0,
+                "confidence_calibrated": False,
                 "selection_eligible": True,
             }] if selected else []),
         },

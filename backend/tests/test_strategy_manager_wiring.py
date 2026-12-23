@@ -44,3 +44,10 @@ def test_stale_environment_cannot_reactivate_retired_strategies():
         )
 
     assert enabled_strategy_names(OldDeploymentConfig()) == ("open_intraday",)
+
+
+def test_m5_command_ttl_is_one_bar_and_recovery_lease_is_shorter():
+    from app.config import TradingConfig
+    settings = TradingConfig()
+    assert settings.max_command_age_minutes == 5
+    assert settings.command_processing_lease_seconds < settings.max_command_age_minutes * 60

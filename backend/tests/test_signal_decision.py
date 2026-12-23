@@ -142,3 +142,12 @@ def test_four_market_direction_engines_are_registered_independently():
         "eurusd_buy_open_intraday", "eurusd_sell_open_intraday",
         "gbpusd_buy_open_intraday", "gbpusd_sell_open_intraday",
     }
+
+
+def test_open_intraday_score_and_confidence_are_explicitly_uncalibrated():
+    result = _run(_market("BUY"))
+    candidate = result["strategy_candidates"]["open_intraday"]
+    assert candidate["candidate_score"] == 0.0
+    assert candidate["confidence"] == 0.0
+    assert candidate["confidence_calibrated"] is False
+    assert result["selection_policy"]["score_semantics"] == "unscored_not_used_for_candidate_admission"
